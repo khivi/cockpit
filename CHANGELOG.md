@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.0](https://github.com/khivi/cockpit/compare/v4.12.0...v4.13.0) (2026-11-29)
+
+
+### Features
+
+* resume conversations on respawn, show dev-server ports and 7-day usage ([#681](https://github.com/khivi/cockpit/issues/681)) ([358d118](https://github.com/khivi/cockpit/commit/358d1181f1b9c255e83d9d0aa0f94c008fc28e3f))
+
 ## [4.12.0](https://github.com/khivi/cockpit/compare/v4.11.0...v4.12.0) (2026-11-29)
 
 
