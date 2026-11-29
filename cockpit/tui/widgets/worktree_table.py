@@ -118,6 +118,7 @@ from cockpit.lib.starship import (
     ICON_UNSTAGED,
     ICON_UNTRACKED,
 )
+from cockpit.tui.widgets.tickets_screen import _age
 
 # Header glyph for the PR-state column (was the word "Approval"). The merge
 # arrows read as "pull-request / review verdict" and collide with none of the
@@ -283,6 +284,8 @@ _WAIT_GLYPHS: dict[str, tuple[str, str]] = {
     "question": ("❓", "Waiting on your answer to a question"),
     "plan": ("📋", "Waiting on plan approval"),
 }
+_ANSWER_UNREAD = "●"
+_ANSWER_READ = "○"
 
 # Worktree rows hang under their repo's header row. Both write into the same
 # Workspace column, so this indent is the only thing that reads as nesting.
@@ -674,11 +677,32 @@ def _dirty_cell(wt: Worktree) -> Text:
     return Text(" ").join(segs) if segs else Text("")
 
 
-def _session_wait_cell(raw: str) -> Text:
+def _session_wait_cell(raw: str, answer_state: str = "") -> Text:
     """The ✋ column: the glyph for what the session's dialog waits on, from the
-    daemon-written `session-wait` cell. Blank when nothing waits."""
+    daemon-written `session-wait` cell. With nothing waiting, ● marks an unread
+    answer and ○ a read one (`session-answer-state`)."""
     glyph = _WAIT_GLYPHS.get(raw)
-    return Text(glyph[0], style="bold yellow") if glyph else Text("")
+    if glyph:
+        return Text(glyph[0], style="bold yellow")
+    read = answer_state.partition(" ")[0]
+    if read == "unread":
+        return Text(_ANSWER_UNREAD, style="bold cyan")
+    if read == "read":
+        return Text(_ANSWER_READ, style="grey50")
+    return Text("")
+
+
+def _session_wait_tooltip(raw: str, answer: str, answer_state: str) -> str | None:
+    """What the session waits on, else its latest answer and how old it is."""
+    glyph = _WAIT_GLYPHS.get(raw)
+    if glyph:
+        return glyph[1]
+    read, _, at = answer_state.partition(" ")
+    if read not in ("unread", "read") or not answer:
+        return None
+    lead = "New answer" if read == "unread" else "Last answer"
+    age = _age(at)
+    return f"{lead}{f' ({age} ago)' if age else ''}: {answer}"
 
 
 def _diff_comments_cell(raw: str) -> Text:
@@ -953,7 +977,7 @@ def worktree_cells(
             snoozed=bool(cell("pr-snoozed")),
             depth=depth,
         ),
-        _session_wait_cell(cell("session-wait")),
+        _session_wait_cell(cell("session-wait"), cell("session-answer-state")),
         Text(f"#{num}") if num else Text(""),
         _dirty_cell(wt),
         _diff_comments_cell(cell("diff-comments")),
@@ -990,7 +1014,10 @@ def worktree_cells(
 
 _HEADER_TOOLTIPS: dict[str, str] = {
     "Workspace": "Workspace / branch name",
-    _WAIT_ICON: "What the session waits on: ✋ permission, ❓ question, 📋 plan",
+    _WAIT_ICON: (
+        "What the session waits on: ✋ permission, ❓ question, 📋 plan;"
+        " else ● unread answer, ○ read (hover for the answer)"
+    ),
     "PR": "Pull-request number",
     "Author": "PR author (blank when it's mine)",
     _APPROVAL_ICON: "PR review state",
@@ -1134,7 +1161,11 @@ def row_tooltips(
 
     tips: list[str | None] = [
         workspace,
-        _WAIT_GLYPHS.get(cell("session-wait"), (None, None))[1],
+        _session_wait_tooltip(
+            cell("session-wait"),
+            cell("session-answer"),
+            cell("session-answer-state"),
+        ),
         None,  # PR #
         _dirty_tooltip(wt),
         _diff_comments_tooltip(cell("diff-comments")),

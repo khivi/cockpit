@@ -678,6 +678,17 @@ def write_session_wait_cache(cwd: os.PathLike[str] | str, reason: str) -> None:
     atomic_write(cwd_cache("session-wait", cwd), reason)
 
 
+def write_session_answer_cache(
+    cwd: os.PathLike[str] | str, body: str, state: str
+) -> None:
+    """Snapshot the latest answer of the session at `cwd`: its first lines into
+    `session-answer`, `"unread <iso>"` / `"read <iso>"` into
+    `session-answer-state`. Both "" with no answer. Display-only; nothing
+    reads it back."""
+    atomic_write(cwd_cache("session-answer", cwd), body)
+    atomic_write(cwd_cache("session-answer-state", cwd), state)
+
+
 def write_diff_comments_cache(cwd: os.PathLike[str] | str, count: int) -> None:
     """Snapshot `cwd`'s pending (undelivered) cmux diff-viewer comment count into
     the `diff-comments` flat cell — advisory only, so the TUI can show "there's

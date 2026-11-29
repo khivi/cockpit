@@ -163,7 +163,7 @@ Every cell naming something on the web is an OSC 8 hyperlink (`worktree_table.py
 `lib/starship.py` field printers are strictly read-only.
 
 - Slow tick (300s), `cycle.py::cycle_all`: full reconcile (gh fetch, base-distance, per-PR JSON, PR flat cells, git-state cells, pills).
-- Fast tick (30s), `cockpit.py::_fast_tick`: pidfile re-assert, then a network-free republish of git-state, cost, `session-wait` and PR cells, plus name and colour reconcile, trailing-fold restore and the `idle=` pill re-assert. The last three write into live cmux and are `dry`-gated. It ends with the diff-comment hand-over and the seed-queue drain, each `dry`-gated through `nudge_if_idle`'s own `dry=`.
+- Fast tick (30s), `cockpit.py::_fast_tick`: pidfile re-assert, then a network-free republish of git-state, cost, `session-wait`, `session-answer` and PR cells, plus name and colour reconcile, trailing-fold restore and the `idle=` pill re-assert. The last three write into live cmux and are `dry`-gated. It ends with the diff-comment hand-over and the seed-queue drain, each `dry`-gated through `nudge_if_idle`'s own `dry=`.
 
 A new cell needs a writer in `cache.py` and a call site in a tick. **Never** let a renderer read source state directly.
 
@@ -398,7 +398,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 - Queued ask (`lib/ask_queue.py`, `cockpit.py::_drain_ask_queue`): when `a`/`A` meets a session refused only as busy (`cmux.rest_pending`, never `parked`), queue the line and re-offer it through `nudge_if_idle` on the fast tick. Use its own directory, not the seed queue's, since both key on ref. Drain after the seed drain. The marker pins the cwd at enqueue and is dropped if the ref moved. A queued ref leaves the retry set (`_ask_misses`). The toast keeps the gate's reason. `STALE_SECONDS` is 600 and is correctness. A failed enqueue keeps the draft.
 - Diff-comment hand-over (`cockpit.py::_nudge_diff_comments`): sends `DIFF_COMMENTS_NUDGE` through `nudge_if_idle` to the session in a worktree with pending notes. **Do not** give it a second send path or generalise it into a fan-out. Pass no `pref_key`, since a note the user wrote is not noise. Dedup on the comment-id set, not the worktree. Record only on an accepted send. Run after `reassert_idle_pills`. Gate `dry` through the gate's own `dry=`.
 - Seed retry (`lib/seed_queue.py`): one durable JSON marker per workspace under `$COCKPIT_RUNTIME_DIR/seed-requests/`. Queue only where the body did not reach the composer, never on a failed Enter, which would type a second copy. `cmux.py::_queue_retry` is the one writer and always returns False. Key by ref, so a respawn supersedes. `STALE_SECONDS` is 300 and is correctness. **Do not** lengthen it. Drop a marker whose ref is not live. Retire only on an accepted send. Isolate `seed_queue.STATE_DIR` in `tests/conftest.py::_isolate_runtime_dir`, since it binds `COCKPIT_RUNTIME_DIR` at import.
-- The 📝 column is a cue, never an input. Nothing reads the cell back. The same holds for ✋ (`session-wait`, the fast tick's copy of the `blocked=` value).
+- The 📝 column is a cue, never an input. Nothing reads the cell back. The same holds for ✋ (`session-wait`, the fast tick's copy of the `blocked=` value) and its ●/○ (`session-answer`, the newest `Completed` entry of `cmux list-notifications`). cmux owns read state. **Do not** mark a notification read from cockpit.
 
 ### `actions.jsonl` — an append-only log nothing reads back
 

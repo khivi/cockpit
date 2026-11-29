@@ -44,6 +44,11 @@ and the rationale behind each rule.
   imports nothing from `gh`. It touches nothing in `git.py` beyond the
   `GitStatusCounts` data type.
 
+- [cache.session-answer~1] The fast tick writes each worktree's newest
+  `Completed` notification body and its read state, matched by exact cwd.
+  `Waiting` entries never count. A worktree with no answer gets "". An
+  unreadable notification list writes nothing.
+
 ## Worktree cost
 
 - [wt-cost.gate~2] `cost_reporting_available` stays False while every session

@@ -3727,3 +3727,63 @@ def test_rename_group_anchor_retitles_the_anchor_and_skips_a_missing_one():
     call.assert_called_once_with(
         "rename-workspace", "--workspace", "workspace:8", "💤 (5) Envesya", check=False
     )
+
+
+@pytest.mark.covers("cache.session-answer~1")
+def test_answers_by_cwd_keeps_the_newest_completed_answer_per_cwd(monkeypatch):
+    from cockpit.lib.cmux import Answer, answers_by_cwd
+
+    monkeypatch.setenv("CMUX_WORKSPACE_ID", "SELF")
+    workspaces = [
+        {"id": "W1", "current_directory": "/r/feat"},
+        {"id": "W2", "current_directory": "/r/feat"},
+        {"id": "W3", "current_directory": "/r/other"},
+        {"id": "SELF", "current_directory": "/r/cockpit"},
+    ]
+    notifications = [
+        {
+            "workspace_id": "W1",
+            "subtitle": "Completed in feat",
+            "body": "old",
+            "created_at": "2026-11-29T10:00:00Z",
+            "is_read": True,
+        },
+        {
+            "workspace_id": "W2",
+            "subtitle": "Completed in feat",
+            "body": "new",
+            "created_at": "2026-11-29T11:00:00Z",
+            "is_read": False,
+        },
+        {
+            "workspace_id": "W1",
+            "subtitle": "Waiting",
+            "body": "ping",
+            "created_at": "2026-11-29T12:00:00Z",
+            "is_read": False,
+        },
+        {
+            "workspace_id": "W3",
+            "subtitle": "Waiting",
+            "body": "ping",
+            "created_at": "2026-11-29T12:00:00Z",
+            "is_read": False,
+        },
+        {
+            "workspace_id": "SELF",
+            "subtitle": "Completed in cockpit",
+            "body": "x",
+            "created_at": "2026-11-29T12:00:00Z",
+            "is_read": False,
+        },
+        {
+            "workspace_id": "GONE",
+            "subtitle": "Completed in gone",
+            "body": "y",
+            "created_at": "2026-11-29T12:00:00Z",
+            "is_read": False,
+        },
+    ]
+    assert answers_by_cwd(notifications, workspaces) == {
+        Path("/r/feat"): Answer("new", "2026-11-29T11:00:00Z", False)
+    }

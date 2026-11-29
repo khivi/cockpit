@@ -551,7 +551,7 @@ flowchart LR
   FAST -.re-stamp in_flight only.-> INBOX
   INBOX --> IKEY["TUI T — TicketsScreen"]
 
-  SLOW --> CELLS["daemon cells<br/>pr-* · git-* · base-distance/ahead · wt-cost · diff-comments · session-wait"]
+  SLOW --> CELLS["daemon cells<br/>pr-* · git-* · base-distance/ahead · wt-cost · diff-comments · session-wait · session-answer"]
   FAST --> CELLS
 
   STDIN["Claude statusLine"] --> SESS["session cells<br/>context · model · cost · rate-limit"]

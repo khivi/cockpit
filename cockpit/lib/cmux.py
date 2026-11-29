@@ -1443,6 +1443,55 @@ def workspace_cwds(*, include_self: bool = False) -> dict[str, Path]:
     return cwds
 
 
+@dataclass(frozen=True)
+class Answer:
+    """A session's latest finished turn, from cmux's `Completed in …` notification."""
+
+    body: str
+    created_at: str
+    is_read: bool
+
+
+def answers_by_cwd(
+    notifications: Iterable[Mapping], workspaces: Iterable[Mapping]
+) -> dict[Path, Answer]:
+    """Newest `Completed` notification per workspace cwd. `Waiting` entries are
+    cmux's idle ping, not an answer, so they never count."""
+    self_id = os.environ.get("CMUX_WORKSPACE_ID")
+    cwd_by_id = {
+        ws["id"]: Path(ws["current_directory"])
+        for ws in workspaces
+        if ws.get("id") and ws.get("current_directory") and ws.get("id") != self_id
+    }
+    out: dict[Path, Answer] = {}
+    for n in notifications:
+        cwd = cwd_by_id.get(n.get("workspace_id"))
+        if cwd is None or not str(n.get("subtitle", "")).startswith("Completed"):
+            continue
+        answer = Answer(
+            str(n.get("body", "")), str(n.get("created_at", "")), bool(n.get("is_read"))
+        )
+        if cwd not in out or answer.created_at > out[cwd].created_at:
+            out[cwd] = answer
+    return out
+
+
+def latest_answers() -> dict[Path, Answer] | None:
+    """`answers_by_cwd` over the live notification and workspace lists. None
+    when cmux couldn't be asked (or isn't the backend), so a failed read never
+    blanks every row."""
+    if not tool.is_cmux():
+        return None
+    try:
+        notifications = json.loads(cmux("list-notifications", "--json", check=True))
+        workspaces = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+    except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
+        return None
+    if not isinstance(notifications, list):
+        return None
+    return answers_by_cwd(notifications, workspaces.get("workspaces", []))
+
+
 def workspace_state() -> tuple[dict[str, str], dict[str, Path]]:
     """Fetch names and cwds in parallel."""
     with ThreadPoolExecutor(max_workers=2) as ex:

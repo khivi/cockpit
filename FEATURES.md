@@ -34,6 +34,9 @@ Run `cockpit watch`. You get one row per change, across every repo you've regist
 
 - `✋` shows when a session has a dialog open: `✋` a permission prompt, `❓` a question,
   `📋` a plan to approve. It clears within about 30 seconds of your answer.
+- With no dialog open, the same column shows the session's last answer: `●` you haven't
+  read it yet, `○` you have. Hover it to read the answer's first lines and how old it is.
+  cmux decides what counts as read, the same way as its own sidebar badge. cmux only.
 
 - `💬` is red `N/T` while threads wait on you, and green `0/T` once you've handled them all.
 - The ticket columns appear only when a repo has a [ticket tracker](#tickets) configured.
