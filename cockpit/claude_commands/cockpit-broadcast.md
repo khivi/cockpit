@@ -36,8 +36,10 @@ Don't reimplement the fan-out loop or the idle check in bash —
   It and `--repo` are mutually exclusive.
 - The command skips any workspace that's mid-turn, awaiting a permission
   prompt, or parked — that's the whole safety story, and it's built in. It
-  also never sends to the caller's own session. Skipped workspaces are
-  printed, not queued; re-run to retry them.
+  also never sends to the caller's own session. Under `--worktree`, a session
+  that is only busy gets the line queued, and the dashboard sends it once that
+  session is idle (within 10 minutes, while `cockpit watch` runs). Every other
+  skip is printed, not queued; re-run to retry it.
 
 ## The one hazard: slash commands and autocomplete
 

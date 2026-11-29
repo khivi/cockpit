@@ -79,6 +79,10 @@
   `.bare`, `--repo .bare` resolves to neither. The path basename is not a
   second spelling of the name. An unknown name exits 2 and lists the configured
   repos.
+- [broadcast.queue~1] Given `--worktree` and a busy session, broadcast queues
+  the line in `ask_queue` for that worktree. It reports the line as queued, not
+  skipped. A `parked` refusal queues nothing. A dry run queues nothing. The
+  other scopes queue nothing.
 
 ## Nudge prefs, snooze and wake
 

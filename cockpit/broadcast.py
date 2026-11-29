@@ -33,10 +33,12 @@ a parallel send path:
     report an accurate breakdown without a second `list-status` or a second
     copy of the gate.
 
-This module writes NOTHING durable: no cache cell, no pill, no `pill_state`,
-no config. It is outside the "only the daemon writes the cache" invariant —
-there is no queue and no retry of skipped sessions; a skipped ref is printed
-and forgotten, and re-running the command is the retry.
+This module writes no cache cell, pill, `pill_state` or config. Under
+`--worktree` a ref refused only as busy (`rest_pending`) is handed to
+`ask_queue`, so the daemon delivers it once the session is at rest, exactly as
+for `a`. That is what lets one agent hand a line to a sibling's session. The
+wider scopes still print skips and forget them: one marker per ref means a
+fan-out would overwrite any `a` line already queued there.
 """
 
 from __future__ import annotations
@@ -46,10 +48,12 @@ import os
 import sys
 from pathlib import Path
 
+from cockpit.lib import ask_queue
 from cockpit.lib.cmux import (
     CmuxUnavailable,
     nudge_if_idle,
     refs_at,
+    rest_pending,
     skip_summary,
     workspace_cwds,
 )
@@ -132,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     scope = ""
+    target: Path | None = None
     refs = sorted(cwds)
     if args.repo:
         try:
@@ -171,6 +176,17 @@ def main(argv: list[str] | None = None) -> int:
         if nudge_if_idle(ref, args.message, dry=args.dry, tag="broadcast", skips=skips)
     )
 
+    queued = []
+    if target is not None and not args.dry:
+        queued = [
+            ref
+            for ref, reason in sorted(skips.items())
+            if rest_pending(reason)
+            and ask_queue.enqueue(ref, args.message, str(target)) is not None
+        ]
+        for ref in queued:
+            del skips[ref]
+
     if args.dry:
         # Under `dry` nothing is sent, so eligibility is the complement of the
         # skip set — not `sent`, which is empty by construction.
@@ -180,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         print(f"cockpit broadcast: sent to {sent}/{len(refs)} workspace(s){scope}")
+    if queued:
+        print(f"  queued until idle ({len(queued)}): {', '.join(queued)}")
     _print_skips(skips, retry=not args.dry)
     return 0
 

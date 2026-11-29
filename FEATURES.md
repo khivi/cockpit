@@ -531,7 +531,9 @@ session about a decision.
 - `--repo` takes the repo name as the dashboard shows it, in any case. An unknown name
   lists the valid ones instead of sending anywhere.
 - `--worktree` targets exactly the session in that directory — handy for trying a command
-  on one session before sending it everywhere.
+  on one session before sending it everywhere, or for one session to hand a line to another.
+  If that session is busy, the line is queued and the dashboard sends it once the session is
+  idle, the same as `a`.
 
 `cockpit setup` installs `/cockpit-new`, `/cockpit-close`, `/cockpit-broadcast`,
 `/cockpit-nudge` and `/cockpit-diff` into Claude Code, so you can run all of these from
