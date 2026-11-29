@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.2](https://github.com/khivi/cockpit/compare/v4.13.1...v4.13.2) (2026-11-29)
+
+
+### Documentation
+
+* **todo:** zellij as a third workspace backend ([#685](https://github.com/khivi/cockpit/issues/685)) ([a11929a](https://github.com/khivi/cockpit/commit/a11929a2a463e620ee89e1526fdcc42927e8b813))
+
 ## [4.13.1](https://github.com/khivi/cockpit/compare/v4.13.0...v4.13.1) (2026-11-29)
 
 
