@@ -120,6 +120,23 @@
   - Rejected: Rune-style edit-the-patch review in `$EDITOR`. The ask is a better
     viewer, not an editor round-trip.
 
+- **[zellij](https://zellij.dev/) as a third backend** (`tool: zellij`), beside cmux and
+  limux, not a replacement. A zellij session stands in for a cmux workspace. Target the
+  limux tier: the existing `_CMUX_ONLY_VERBS` / `is_cmux()` gates already no-op what
+  zellij lacks.
+  - **Maps** (unverified, no install yet): list via `zellij list-sessions`, cwd via
+    `action dump-layout`, spawn via `attach -b -c <name>` with a generated layout,
+    close via `kill-session`, send via `action write-chars` plus `write 13`,
+    `read-screen` via `action dump-screen` (focused pane only), rename via
+    `rename-session`.
+  - **No equivalent**: pills, colours, workspace groups (stack, review and snoozed
+    folds), `cmux events`, `cmux diff`, notifications, native `claude_code=` state.
+  - **The real design work is the idle gate.** With no native state and no pills, the
+    `idle=` / `blocked=` flags that `cmux-idle-pill.sh` writes need a file-backed home,
+    and `nudge_if_idle` must stay fail-closed on it.
+  - A sidebar would need a WASM plugin. Out of scope.
+  - Plan first, per AGENTS.md: list the spec bullets added or bumped before code.
+
 ## Closed unbuilt
 
 - **A generated `SPEC.md`** — rejected. The `covers()` markers now claim hand-owned
