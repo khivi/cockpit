@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.12.0](https://github.com/khivi/cockpit/compare/v4.11.0...v4.12.0) (2026-11-29)
+
+
+### Features
+
+* **tui:** show each session's latest answer in the wait column ([#679](https://github.com/khivi/cockpit/issues/679)) ([9d4088d](https://github.com/khivi/cockpit/commit/9d4088d800224daa438c721dc89b4a00495d2325))
+
 ## [4.11.0](https://github.com/khivi/cockpit/compare/v4.10.0...v4.11.0) (2026-11-29)
 
 
