@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.11.0](https://github.com/khivi/cockpit/compare/v4.10.0...v4.11.0) (2026-11-29)
+
+
+### Features
+
+* **broadcast:** queue a line for a busy session under --worktree ([#677](https://github.com/khivi/cockpit/issues/677)) ([87f60a9](https://github.com/khivi/cockpit/commit/87f60a9eacbf45b9d9211fa45757ca01e976e6e1))
+
 ## [4.10.0](https://github.com/khivi/cockpit/compare/v4.9.0...v4.10.0) (2026-11-19)
 
 
