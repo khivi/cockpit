@@ -735,6 +735,7 @@ The backend has no path to redirect: `cmux create` and `cmux send` act on the li
 
 `tests/test_invariant_coverage.py` fails on a marker naming an unknown id and on an unwaived bullet no test claims. Editing the spec is how you demand a test. Bullets flow spec to test, never the other way.
 
+- A plan for a behaviour change lists the bullets it adds or bumps (`<id>~<rev>`), what is out of scope, and the open questions. Write it before any code, so the design review judges the promises, not the diff.
 - Bump `~<rev>` only when a bullet's claim changes. That fails every test still claiming the old revision until you re-check it and bump its marker.
 - `(untested: <reason>)` waives a bullet nothing runnable can assert. Waivers count against `WAIVED_COUNT`, so adding one is a deliberate edit there. A test claiming a waived bullet fails.
 - A claim proves a guard exists, not that it is strong. The `spec-audit` skill is the advisory check. It proposes, never edits, and never gates a merge.
