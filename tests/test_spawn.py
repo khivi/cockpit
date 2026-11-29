@@ -933,6 +933,19 @@ def test_both_plan_gates_persist_the_plan_and_forbid_committing_it():
         assert "never `git add` or commit it" in prompt
 
 
+def test_plan_prompts_offer_a_split_without_creating_tickets():
+    """Both plan gates ask for a per-PR split of oversized work and forbid the
+    session from filing the pieces itself."""
+    import cockpit.spawn as spawn
+
+    for prompt in (
+        spawn._plan_only_prompt("khivi/feature", None),
+        spawn._linear_prompt("khivi/pe-1", "PE-1"),
+    ):
+        assert "too large for one reviewable PR, propose a split" in prompt
+        assert "Do not\n  create tickets or branches for the pieces" in prompt
+
+
 def test_plan_only_branch_mode_seeds_configured_skills_plan_command(
     spawn_main, cockpit_repo
 ):

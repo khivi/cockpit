@@ -6,7 +6,7 @@ Six session-scoped caches get populated:
 
   - `context[-$sid]`         : "<pct> <limit>"
   - `transcript-path[-$sid]` : path to the current session JSONL
-  - `rate-limit-5h[-$sid]`   : "<pct> <resets_at>"
+  - `rate-limit-5h[-$sid]`   : "<pct5> <resets5> [<pct7> <resets7>]", "-" for a missing window
   - `model[-$sid]`           : display name with trailing "( ... )" stripped
   - `permission-mode[-$sid]` : raw mode string (default / plan / acceptEdits / bypassPermissions)
   - `cost[-$sid]`            : "<usd>" — running session spend in USD
@@ -89,25 +89,28 @@ def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
 
     rate_limits = data.get("rate_limits")
     if isinstance(rate_limits, dict):
-        five = rate_limits.get("five_hour")
-        if isinstance(five, dict):
-            pct = five.get("used_percentage")
-            resets = five.get("resets_at")
+        fields: list[str] = []
+        for window in ("five_hour", "seven_day"):
+            w = rate_limits.get(window)
+            pct = w.get("used_percentage") if isinstance(w, dict) else None
+            resets = w.get("resets_at") if isinstance(w, dict) else None
             if isinstance(pct, int | float) and resets not in (None, ""):
-                atomic_write(
-                    session_cache("rate-limit-5h", sid),
-                    f"{int(round(pct))} {resets}",
-                )
+                fields += [str(int(round(pct))), str(resets)]
+            else:
+                fields += ["-", "-"]
             # cship 1.7.x parses Claude Code's JSON itself and rejects the
             # WHOLE render (blank stdout, error to stderr) if any field
             # type-mismatches its expectations — e.g. `resets_at` as an
             # ISO string when it expects u64. Coerce ISO → epoch in the
             # outgoing blob so cship can't blackout the footer.
-            if isinstance(resets, str):
+            if isinstance(w, dict) and isinstance(resets, str):
                 epoch = iso_to_epoch(resets)
                 if epoch is not None:
-                    five["resets_at"] = epoch
+                    w["resets_at"] = epoch
                     mutated = True
+        if fields[:2] != ["-", "-"] or fields[2:] != ["-", "-"]:
+            value = " ".join(fields if fields[2] != "-" else fields[:2])
+            atomic_write(session_cache("rate-limit-5h", sid), value)
 
     if not mutated:
         return blob, sid

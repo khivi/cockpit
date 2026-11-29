@@ -2725,6 +2725,57 @@ def test_spawn_orphan_workspace_dry_run_prints_line_and_calls_nothing():
     assert calls == []
 
 
+@pytest.fixture(autouse=True)
+def _no_prior_conversation(monkeypatch):
+    monkeypatch.setattr(cmux_mod.transcript, "has_conversation", lambda cwd: False)
+
+
+def _resumed_spawn(spawn, *args):
+    """Run `spawn` with a prior conversation; return (claude cmd, deliver mock)."""
+    with (
+        patch.object(cmux_mod.transcript, "has_conversation", return_value=True),
+        patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:r") as sw,
+        patch("cockpit.lib.cmux.deliver_followup") as deliver,
+        patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
+    ):
+        assert spawn(*args, strip_env=(), deny=()) == "workspace:r"
+    return sw.call_args.args[2], deliver
+
+
+@pytest.mark.covers("spawn.resume~1")
+def test_spawn_pr_workspace_resumes_prior_conversation_without_seeding():
+    cmd, deliver = _resumed_spawn(cmux_mod.spawn_pr_workspace, _pr(), _wt())
+    assert cmd == "claude --continue"
+    deliver.assert_not_called()
+
+
+@pytest.mark.covers("spawn.resume~1")
+def test_spawn_orphan_workspace_resumes_prior_conversation_without_seeding():
+    cmd, deliver = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt())
+    assert cmd == "claude --continue"
+    deliver.assert_not_called()
+
+
+@pytest.mark.covers("spawn.resume~1")
+def test_spawn_workspaces_without_prior_conversation_seed_the_prompt():
+    for spawn, args in (
+        (cmux_mod.spawn_pr_workspace, (_pr(), _wt())),
+        (cmux_mod.spawn_orphan_workspace, (_wt(),)),
+    ):
+        with (
+            patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n") as sw,
+            patch("cockpit.lib.cmux.deliver_followup"),
+            patch("cockpit.lib.cmux.apply_pills"),
+            patch("cockpit.lib.cmux._set_status"),
+            patch("cockpit.lib.cmux.apply_wip_pill"),
+        ):
+            spawn(*args, strip_env=(), deny=())
+        cmd = sw.call_args.args[2]
+        assert cmd.startswith("claude ") and "--continue" not in cmd
+
+
 def _patched_pr_spawn(
     *,
     followup: str | None,
@@ -3787,3 +3838,34 @@ def test_answers_by_cwd_keeps_the_newest_completed_answer_per_cwd(monkeypatch):
     assert answers_by_cwd(notifications, workspaces) == {
         Path("/r/feat"): Answer("new", "2026-11-29T11:00:00Z", False)
     }
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        ([], []),
+        ([3000, 3001], [3000, 3001]),
+        ([{"port": 5173, "pid": 1}, "3000", 3000], [3000, 5173]),
+        (["x", None, True, 0, 70000, {"nope": 1}], []),
+        (None, []),
+    ],
+)
+def test_parse_ports_accepts_ints_strings_and_objects(raw, want):
+    assert cmux_mod.parse_ports(raw) == want
+
+
+def test_workspace_ports_keys_by_ref():
+    payload = json.dumps(
+        {
+            "workspaces": [
+                {"ref": "workspace:1", "listening_ports": [3000]},
+                {"ref": "workspace:2", "listening_ports": []},
+                {"listening_ports": [1]},
+            ]
+        }
+    )
+    with (
+        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
+        patch("cockpit.lib.cmux.cmux", return_value=payload),
+    ):
+        assert cmux_mod.workspace_ports() == {"workspace:1": [3000], "workspace:2": []}

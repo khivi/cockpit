@@ -42,6 +42,19 @@ from .cache import CLAUDE_PROJECTS_DIR, _claude_project_slug
 LIVE_WINDOW_SECONDS = 86_400.0
 
 
+def has_conversation(
+    cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR
+) -> bool:
+    """Whether Claude Code has ever recorded a conversation rooted at `cwd`.
+
+    Any age counts, unlike `_session_files`: this decides `claude --continue`.
+    """
+    try:
+        return any((projects_dir / _claude_project_slug(cwd)).glob("*.jsonl"))
+    except OSError:
+        return False
+
+
 def _session_files(cwd: os.PathLike[str] | str) -> list[Path]:
     """Every recently-written transcript for `cwd`, newest first.
 

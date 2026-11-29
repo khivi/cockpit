@@ -1686,3 +1686,25 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     else:
         assert got.startswith(tip)
         assert got.endswith("Merged #31.") or wait
+
+
+@pytest.mark.covers("table.ports~1")
+def test_ports_suffix_links_first_port_and_tooltip_lists_all(cache_dir):
+    wt = _wt()
+    cache_mod.write_ports_cache(wt.path, [3000, 3001])
+    cell = worktree_cells(wt, "repo", None, "none", show_tickets=False)[0]
+    assert cell.plain.endswith(" :3000 +1")
+    links = {str(s.style) for s in cell.spans if "link" in str(s.style)}
+    assert links == {"cyan link http://localhost:3000"}
+    tip = row_tooltips(wt, "repo", "none", show_tickets=False)[0]
+    assert tip == "Listening on :3000, :3001 — http://localhost:3000"
+
+
+@pytest.mark.covers("table.ports~1")
+def test_blank_ports_cell_has_no_suffix_or_link(cache_dir):
+    wt = _wt()
+    cache_mod.write_ports_cache(wt.path, [])
+    cell = worktree_cells(wt, "repo", None, "none", show_tickets=False)[0]
+    assert ":" not in cell.plain
+    assert not [s for s in cell.spans if "link" in str(s.style)]
+    assert row_tooltips(wt, "repo", "none", show_tickets=False)[0] is None

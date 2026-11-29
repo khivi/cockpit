@@ -119,6 +119,41 @@ def test_stash_leaves_unparseable_resets_at_alone(cache_dir):
     assert out["rate_limits"]["five_hour"]["resets_at"] == "garbage"
 
 
+def _rate_blob(**windows):
+    return json.dumps({"session_id": "r", "rate_limits": windows}).encode()
+
+
+def test_stash_rate_limit_both_windows(cache_dir):
+    claude_mod.stash_from_stdin(
+        _rate_blob(
+            five_hour={"used_percentage": 4, "resets_at": "2026-05-21T15:00:00Z"},
+            seven_day={"used_percentage": 30.6, "resets_at": "2026-05-25T00:00:00Z"},
+        )
+    )
+    assert (cache_dir / "rate-limit-5h-r").read_text() == (
+        "4 2026-05-21T15:00:00Z 31 2026-05-25T00:00:00Z"
+    )
+
+
+def test_stash_rate_limit_seven_day_only(cache_dir):
+    mutated, _ = claude_mod.stash_from_stdin(
+        _rate_blob(
+            seven_day={"used_percentage": 12, "resets_at": "2026-05-22T15:00:00Z"}
+        )
+    )
+    assert (cache_dir / "rate-limit-5h-r").read_text() == "- - 12 2026-05-22T15:00:00Z"
+    assert json.loads(mutated)["rate_limits"]["seven_day"]["resets_at"] == 1779462000
+
+
+def test_stash_rate_limit_five_hour_only_keeps_legacy_format(cache_dir):
+    claude_mod.stash_from_stdin(
+        _rate_blob(
+            five_hour={"used_percentage": 4, "resets_at": "2026-05-21T15:00:00Z"}
+        )
+    )
+    assert (cache_dir / "rate-limit-5h-r").read_text() == "4 2026-05-21T15:00:00Z"
+
+
 # ── stash: model + permission_mode caches ──────────────────────────────────
 
 

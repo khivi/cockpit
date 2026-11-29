@@ -1492,6 +1492,39 @@ def latest_answers() -> dict[Path, Answer] | None:
     return answers_by_cwd(notifications, workspaces.get("workspaces", []))
 
 
+def parse_ports(raw: object) -> list[int]:
+    """Ports from a workspace's `listening_ports`, whose element shape cmux does
+    not document: accept ints, numeric strings and `{"port": N}` objects."""
+    if not isinstance(raw, list):
+        return []
+    found: set[int] = set()
+    for item in raw:
+        if isinstance(item, dict):
+            item = item.get("port")
+        if isinstance(item, int | str) and not isinstance(item, bool):
+            try:
+                found.add(int(item))
+            except ValueError:
+                continue
+    return sorted(p for p in found if 0 < p < 65536)
+
+
+def workspace_ports() -> dict[str, list[int]]:
+    """{ref: listening ports} from `cmux rpc workspace.list`. cmux only; limux
+    reports no ports. Raises `CmuxUnavailable` like `workspace_cwds`."""
+    if tool.is_limux():
+        return {}
+    try:
+        data = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+    except (RuntimeError, FileNotFoundError, json.JSONDecodeError) as e:
+        raise CmuxUnavailable(f"rpc workspace.list (ports) failed: {e}") from e
+    return {
+        ws["ref"]: parse_ports(ws.get("listening_ports"))
+        for ws in data.get("workspaces", [])
+        if ws.get("ref")
+    }
+
+
 def workspace_state() -> tuple[dict[str, str], dict[str, Path]]:
     """Fetch names and cwds in parallel."""
     with ThreadPoolExecutor(max_workers=2) as ex:
@@ -1913,11 +1946,16 @@ def spawn_pr_workspace(
         for key, value, _ in status_pills(pr, wt, self_user, pref):
             print(f"  [dry]   pill {key}={value}", flush=True)
         return None
-    initial, followup = split_prompt_prefix(build_pr_prompt(pr))
+    resume = transcript.has_conversation(wt.path)
+    initial, followup = (
+        (None, None) if resume else split_prompt_prefix(build_pr_prompt(pr))
+    )
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
-        claude_command(initial, strip_env=strip_env, deny=deny, review=not pr.mine),
+        claude_command(
+            initial, strip_env=strip_env, deny=deny, review=not pr.mine, resume=resume
+        ),
     )
     if ref is None:
         print(
@@ -1930,7 +1968,7 @@ def spawn_pr_workspace(
         deliver_followup(ref, followup, cwd=wt.path)
     apply_pills(ref, pr, wt, self_user, pref)
     print(
-        f"  {verb('spawned')} {bold(wt.short)} ({ref})  #{pr.number}"
+        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  #{pr.number}"
         f"  [{issue_color(pr.display_issue)(pr.display_issue)}]",
         flush=True,
     )
@@ -1944,11 +1982,14 @@ def spawn_orphan_workspace(
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
-    initial, followup = split_prompt_prefix(build_orphan_prompt(wt))
+    resume = transcript.has_conversation(wt.path)
+    initial, followup = (
+        (None, None) if resume else split_prompt_prefix(build_orphan_prompt(wt))
+    )
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
-        claude_command(initial, strip_env=strip_env, deny=deny),
+        claude_command(initial, strip_env=strip_env, deny=deny, resume=resume),
     )
     if ref is None:
         print(
@@ -1962,7 +2003,7 @@ def spawn_orphan_workspace(
     _set_status(ref, ORPHAN_KEY, ORPHAN_ICON, ORANGE)
     apply_wip_pill(ref, wt.dirty_count)
     print(
-        f"  {verb('spawned')} {bold(wt.short)} ({ref})  {dim(f'orphan branch={wt.branch}')}",
+        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  {dim(f'orphan branch={wt.branch}')}",
         flush=True,
     )
     return ref

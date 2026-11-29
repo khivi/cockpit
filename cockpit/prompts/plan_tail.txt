@@ -5,6 +5,9 @@
 - Output a written plan: goal · approach · files to touch · risks · open questions.
 - Write that same plan to `plan.md` in the worktree root, so it outlives a
   compact or a lost session. Leave it untracked — never `git add` or commit it.
+- If the work is too large for one reviewable PR, propose a split instead:
+  one piece per PR, in merge order, each with its own goal and files. Do not
+  create tickets or branches for the pieces — the user decides.
 - Ask clarifying questions if the task is ambiguous.
 - Wait for the user to approve or refine before implementing.
 

@@ -1434,3 +1434,24 @@ def test_fast_tick_writes_latest_answer_per_worktree_by_exact_cwd(
     monkeypatch.setattr(cockpit, "latest_answers", lambda: None)
     cockpit._write_session_answer_cells(wts)
     assert written == {}
+
+
+def test_ports_cells_match_by_exact_cwd_not_prefix(tmp_path, monkeypatch):
+    import cockpit.cockpit as cockpit
+    from cockpit.lib.git import Worktree
+
+    importlib.reload(cockpit)
+
+    serving, quiet = tmp_path / "feat", tmp_path / "other"
+    serving.mkdir()
+    quiet.mkdir()
+    written: dict = {}
+    monkeypatch.setattr(cockpit, "write_ports_cache", written.__setitem__)
+
+    cockpit._write_ports_cells(
+        [Worktree(path=serving, branch="a"), Worktree(path=quiet, branch="b")],
+        {"workspace:1": serving, "workspace:2": serving, "workspace:3": quiet / "sub"},
+        {"workspace:1": [3000], "workspace:2": [3001, 3000], "workspace:3": [9]},
+    )
+
+    assert written == {serving: [3000, 3001], quiet: []}

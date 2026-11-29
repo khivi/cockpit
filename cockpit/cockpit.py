@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import shutil
 import subprocess
@@ -41,6 +42,7 @@ from cockpit.lib.cache import (
     stamp_inbox_in_flight,
     write_diff_comments_cache,
     write_git_state_cache,
+    write_ports_cache,
     write_session_answer_cache,
     write_session_wait_cache,
     write_worktree_cost_cache,
@@ -53,6 +55,7 @@ from cockpit.lib.cmux import (
     reassert_idle_pills,
     reconcile_workspace_names,
     set_workspace_color,
+    workspace_ports,
     workspace_state,
 )
 from cockpit.lib.cmux_config import disable_native_pr_row
@@ -357,6 +360,18 @@ def _write_session_answer_cells(wts: Iterable[Worktree]) -> None:
             write_session_answer_cache(wt.path, a.body, f"{read} {a.created_at}")
 
 
+def _write_ports_cells(
+    wts: Iterable[Worktree], cwds: dict[str, Path], ports: dict[str, list[int]]
+) -> None:
+    """Write each worktree's `ports` cell from the workspaces at its exact cwd.
+    Always writes, "" included, so a stopped server clears."""
+    by_cwd: dict[Path, set[int]] = {}
+    for ref, cwd in cwds.items():
+        by_cwd.setdefault(cwd.resolve(), set()).update(ports.get(ref, ()))
+    for wt in wts:
+        write_ports_cache(wt.path, sorted(by_cwd.get(wt.path.resolve(), ())))
+
+
 def _fast_tick(state: dict) -> None:
     """Cheap, local-only refresh: reconcile each workspace's name and sidebar
     colour to its worktree, write git-state cells for every worktree of every
@@ -459,6 +474,9 @@ def _fast_tick(state: dict) -> None:
     _write_worktree_cells(pending)
     _write_session_wait_cells(pending, cwds)
     _write_session_answer_cells(pending)
+    if cwds:
+        with contextlib.suppress(CmuxUnavailable):
+            _write_ports_cells(pending, cwds, workspace_ports())
     republish_pr_caches_from_disk({str(wt.path): wt.branch for wt in pending})
     # The inbox's `in_flight` flags, re-derived from the worktrees this tick just
     # listed plus the PR snapshots on disk. Local and free — the *fetch* that

@@ -66,6 +66,7 @@ def claude_command(
     strip_env: Iterable[str],
     deny: Iterable[str],
     review: bool = False,
+    resume: bool = False,
 ) -> str:
     """Build the `claude [prompt]` shell command for the *initial* turn.
 
@@ -88,11 +89,17 @@ def claude_command(
     `review` adds `REVIEW_CLAUDE_FLAGS` and `REVIEW_SETTINGS`, for a session on
     a PR head that is not the user's own.
 
+    `resume` emits `claude --continue` and drops the prompt: the session picks up
+    the worktree's previous conversation instead of seeding a new one.
+
     `deny` is Claude Code permission rules (`config.deny_tools`) passed as
     `permissions.deny` in one `--settings` JSON. Required for the same reason
     as `strip_env`; a caller with nothing to deny passes `()`.
     """
     flag = " -p" if print_mode else ""
+    if resume:
+        flag += " --continue"
+        prompt = None
     settings: dict = {}
     if review:
         flag += f" {REVIEW_CLAUDE_FLAGS}"

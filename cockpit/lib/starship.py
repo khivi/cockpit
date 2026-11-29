@@ -12,6 +12,7 @@ the per-PR JSON snapshots), so no renderer-side refresh fork exists.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -324,13 +325,14 @@ def print_rate_limit(sid: str | None = None) -> str:
     if not raw:
         return ""
     parts = raw.split()
-    if not parts:
+    windows = []
+    for label, i in (("5h", 0), ("7d", 2)):
+        with contextlib.suppress(IndexError, ValueError):
+            windows.append((int(parts[i]), label))
+    if not windows:
         return ""
-    try:
-        pct = int(parts[0])
-    except ValueError:
-        return ""
-    return _pct_tier(pct)(f"{ICON_SESSION} {pct}%/5h")
+    text = " ".join(f"{pct}%/{label}" for pct, label in windows)
+    return _pct_tier(max(pct for pct, _ in windows))(f"{ICON_SESSION} {text}")
 
 
 def print_model(sid: str | None = None) -> str:

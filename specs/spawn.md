@@ -53,6 +53,10 @@
   global `tickets` block at all, its bare ticket id still routes to it. The
   routing gate asks the matched candidates about their provider. It never asks
   the global block.
+- [spawn.resume~1] Given a worktree that already holds a Claude Code
+  conversation and no workspace, the daemon and `f` start the session with
+  `claude --continue`. They seed no first-turn prompt and queue no seed marker.
+  A worktree with no conversation spawns as before.
 - [spawn.unhide~1] Given a spawn into a parked repo by any mode (`--pr`, an
   existing branch, a named branch, a ticket ref), one shared gate un-parks it.
   The gate keys on the resolved repo root. It never keys on the new worktree's
