@@ -9,6 +9,9 @@
   their label at the same cell column. The status glyph sits in a fixed-width
   slot. A glyphless row pays in blanks. The slot is measured in cells, not
   bytes.
+- [table.answer-glyph~1] With no dialog open, the ✋ column shows ● for an
+  unread answer and ○ for a read one. Its tooltip starts with "New answer"
+  or "Last answer" and carries the body. A dialog glyph wins over both.
 - [table.ticket-link~1] The ticket cell's link is the `url` the daemon cached.
   A renderer never resolves its own. Asserted structurally: `worktree_table.py`
   never calls the live ticket-URL resolver.

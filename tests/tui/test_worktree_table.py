@@ -1661,3 +1661,28 @@ def test_wait_column_shows_what_the_dialog_waits_on(cache_dir, raw, glyph, tip):
     cache_mod.write_session_wait_cache(wt.path, raw)
     assert _plain(wt)[_col(_WAIT_ICON)] == glyph
     assert row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)] == tip
+
+
+@pytest.mark.parametrize(
+    ("wait", "state", "glyph", "tip"),
+    [
+        ("", "unread 2000-01-01T00:00:00Z", "●", "New answer ("),
+        ("", "read 2000-01-01T00:00:00Z", "○", "Last answer ("),
+        ("question", "unread 2000-01-01T00:00:00Z", "❓", "Waiting on your answer"),
+        ("", "", "", None),
+    ],
+)
+@pytest.mark.covers("table.answer-glyph~1")
+def test_wait_column_shows_the_latest_answer_when_nothing_waits(
+    cache_dir, wait, state, glyph, tip
+):
+    wt = _wt()
+    cache_mod.write_session_wait_cache(wt.path, wait)
+    cache_mod.write_session_answer_cache(wt.path, "Merged #31." if state else "", state)
+    assert _plain(wt)[_col(_WAIT_ICON)] == glyph
+    got = row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)]
+    if tip is None:
+        assert got is None
+    else:
+        assert got.startswith(tip)
+        assert got.endswith("Merged #31.") or wait

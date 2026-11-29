@@ -1394,3 +1394,43 @@ def test_fast_tick_writes_session_wait_per_worktree_by_exact_cwd(tmp_path, monke
     )
 
     assert written == {waiting: "question", quiet: ""}
+
+
+@pytest.mark.covers("cache.session-answer~1")
+def test_fast_tick_writes_latest_answer_per_worktree_by_exact_cwd(
+    tmp_path, monkeypatch
+):
+    """A worktree gets its session's newest answer and read state, every other
+    worktree "", and an unreadable notification list writes nothing."""
+    import cockpit.cockpit as cockpit
+    from cockpit.lib.cmux import Answer
+    from cockpit.lib.git import Worktree
+
+    importlib.reload(cockpit)
+
+    answered, quiet = tmp_path / "a", tmp_path / "b"
+    answered.mkdir()
+    quiet.mkdir()
+    wts = [Worktree(path=answered, branch="a"), Worktree(path=quiet, branch="b")]
+    written: dict = {}
+    monkeypatch.setattr(
+        cockpit,
+        "write_session_answer_cache",
+        lambda p, body, state: written.__setitem__(p, (body, state)),
+    )
+
+    monkeypatch.setattr(
+        cockpit,
+        "latest_answers",
+        lambda: {answered: Answer("done", "2026-11-29T19:00:00Z", False)},
+    )
+    cockpit._write_session_answer_cells(wts)
+    assert written == {
+        answered: ("done", "unread 2026-11-29T19:00:00Z"),
+        quiet: ("", ""),
+    }
+
+    written.clear()
+    monkeypatch.setattr(cockpit, "latest_answers", lambda: None)
+    cockpit._write_session_answer_cells(wts)
+    assert written == {}

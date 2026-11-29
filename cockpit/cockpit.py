@@ -41,12 +41,14 @@ from cockpit.lib.cache import (
     stamp_inbox_in_flight,
     write_diff_comments_cache,
     write_git_state_cache,
+    write_session_answer_cache,
     write_session_wait_cache,
     write_worktree_cost_cache,
 )
 from cockpit.lib.cmux import (
     CmuxUnavailable,
     blocked_reasons,
+    latest_answers,
     nudge_if_idle,
     reassert_idle_pills,
     reconcile_workspace_names,
@@ -338,6 +340,23 @@ def _write_session_wait_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) ->
         write_session_wait_cache(wt.path, by_cwd.get(wt.path.resolve(), ""))
 
 
+def _write_session_answer_cells(wts: Iterable[Worktree]) -> None:
+    """Write each worktree's latest-answer cells from cmux's notifications,
+    matched by exact cwd. "" for a worktree with none, so a cleared
+    notification clears the row. An unreadable list writes nothing."""
+    answers = latest_answers()
+    if answers is None:
+        return
+    by_cwd = {p.resolve(): a for p, a in answers.items()}
+    for wt in wts:
+        a = by_cwd.get(wt.path.resolve())
+        if a is None:
+            write_session_answer_cache(wt.path, "", "")
+        else:
+            read = "read" if a.is_read else "unread"
+            write_session_answer_cache(wt.path, a.body, f"{read} {a.created_at}")
+
+
 def _fast_tick(state: dict) -> None:
     """Cheap, local-only refresh: reconcile each workspace's name and sidebar
     colour to its worktree, write git-state cells for every worktree of every
@@ -439,6 +458,7 @@ def _fast_tick(state: dict) -> None:
         print(f"  queued ask delivered to {ref}", flush=True)
     _write_worktree_cells(pending)
     _write_session_wait_cells(pending, cwds)
+    _write_session_answer_cells(pending)
     republish_pr_caches_from_disk({str(wt.path): wt.branch for wt in pending})
     # The inbox's `in_flight` flags, re-derived from the worktrees this tick just
     # listed plus the PR snapshots on disk. Local and free — the *fetch* that
