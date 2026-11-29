@@ -393,7 +393,7 @@ The `$` column totals what every session at a worktree has spent. Sessions are k
 
 ### The daemon makes exactly THREE automatic sends, and only one of them is a new message
 
-The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenced by `m`/`z` via `pref_key`), the diff-comment hand-over, and the seed retry (`cockpit.py::_drain_seed_queue`). Everything else is typed by the user (`a`, `A`, `cockpit broadcast`) and passes no `pref_key`. A fourth must derive from an actionable defect the session can fix. Judge it by whether it originates with cockpit or finishes something the user started. The queued ask below is a retry of a typed line, not a fourth send.
+The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenced by `m`/`z` via `pref_key`), the diff-comment hand-over, and the seed retry (`cockpit.py::_drain_seed_queue`). Everything else is typed by the user or a session (`a`, `A`, `cockpit broadcast`) and passes no `pref_key`. A fourth must derive from an actionable defect the session can fix. Judge it by whether it originates with cockpit or finishes something the user started. The queued ask below is a retry of a typed line, not a fourth send.
 
 - Queued ask (`lib/ask_queue.py`, `cockpit.py::_drain_ask_queue`): when `a`/`A` meets a session refused only as busy (`cmux.rest_pending`, never `parked`), queue the line and re-offer it through `nudge_if_idle` on the fast tick. Use its own directory, not the seed queue's, since both key on ref. Drain after the seed drain. The marker pins the cwd at enqueue and is dropped if the ref moved. A queued ref leaves the retry set (`_ask_misses`). The toast keeps the gate's reason. `STALE_SECONDS` is 600 and is correctness. A failed enqueue keeps the draft.
 - Diff-comment hand-over (`cockpit.py::_nudge_diff_comments`): sends `DIFF_COMMENTS_NUDGE` through `nudge_if_idle` to the session in a worktree with pending notes. **Do not** give it a second send path or generalise it into a fan-out. Pass no `pref_key`, since a note the user wrote is not noise. Dedup on the comment-id set, not the worktree. Record only on an accepted send. Run after `reassert_idle_pills`. Gate `dry` through the gate's own `dry=`.
@@ -414,7 +414,9 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 ### `cockpit broadcast` reuses the nudge gate — no second send path, no cache cell
 
-`cockpit/broadcast.py` is a one-shot gesture: no cell, pill or `pill_state`, and skipped refs are printed, never queued. **Do not** give it its own send path, idle check or cache cell. Extend `nudge_if_idle`.
+`cockpit/broadcast.py` is a one-shot gesture: no cell, pill or `pill_state`. **Do not** give it its own send path, idle check or cache cell. Extend `nudge_if_idle`.
+
+- Under `--worktree`, a ref refused only as busy (`cmux.rest_pending`) goes to `ask_queue`, as `a` does. That is how one agent hands a line to a sibling's session. The wider scopes print skips and never queue, because the queue holds one marker per ref and a fan-out would overwrite a pending `a` line.
 
 - `--repo` and `--worktree` filter the one loop. **Never** make either a second scope.
 - `--repo` matches workspace cwds against the repo's own `worktrees()` via `_repo_paths` (cwd match, see Shared rules). Name the repo by `_repo_label`, casefolded. **Do not** accept the path basename, which is `.bare` for every bare clone. An unknown name exits 2 and lists the repos.

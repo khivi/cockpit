@@ -515,3 +515,66 @@ def test_worktree_scope_does_not_read_the_config(monkeypatch, tmp_path):
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--worktree", str(tmp_path)]) == 0
+
+
+def _busy_worktree(monkeypatch, tmp_path, reason):
+    target = tmp_path / "wt"
+    target.mkdir()
+    monkeypatch.setattr(
+        broadcast,
+        "workspace_cwds",
+        lambda *, include_self=False: {"workspace:a": target},
+    )
+
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+        skips[ref] = reason
+        return False
+
+    monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
+    return target
+
+
+@pytest.mark.covers("broadcast.queue~1")
+def test_worktree_queues_a_line_a_busy_session_refused(monkeypatch, tmp_path, capsys):
+    target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+
+    assert broadcast.main(["review my branch", "--worktree", str(target)]) == 0
+
+    [(_, req)] = broadcast.ask_queue.iter_pending()
+    assert (req.ref, req.text, req.cwd) == (
+        "workspace:a",
+        "review my branch",
+        str(target),
+    )
+    out = capsys.readouterr().out
+    assert "queued until idle (1): workspace:a" in out
+    assert "skipped" not in out
+
+
+@pytest.mark.covers("broadcast.queue~1")
+def test_worktree_does_not_queue_a_parked_session(monkeypatch, tmp_path, capsys):
+    target = _busy_worktree(monkeypatch, tmp_path, "parked")
+
+    assert broadcast.main(["hi", "--worktree", str(target)]) == 0
+
+    assert broadcast.ask_queue.iter_pending() == []
+    assert "parked (1): workspace:a" in capsys.readouterr().out
+
+
+@pytest.mark.covers("broadcast.queue~1")
+def test_worktree_dry_run_queues_nothing(monkeypatch, tmp_path):
+    target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+
+    assert broadcast.main(["hi", "--dry", "--worktree", str(target)]) == 0
+
+    assert broadcast.ask_queue.iter_pending() == []
+
+
+@pytest.mark.covers("broadcast.queue~1")
+def test_unscoped_busy_session_is_not_queued(monkeypatch, tmp_path, capsys):
+    _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+
+    assert broadcast.main(["/compact"]) == 0
+
+    assert broadcast.ask_queue.iter_pending() == []
+    assert "re-run to retry" in capsys.readouterr().out
