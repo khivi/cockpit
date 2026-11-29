@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.1](https://github.com/khivi/cockpit/compare/v4.13.0...v4.13.1) (2026-11-29)
+
+
+### Documentation
+
+* **agents:** plans name the spec bullets they add or bump before code ([#683](https://github.com/khivi/cockpit/issues/683)) ([ad481e4](https://github.com/khivi/cockpit/commit/ad481e444a34148b685bac23640d9e282a37d4e7))
+
 ## [4.13.0](https://github.com/khivi/cockpit/compare/v4.12.0...v4.13.0) (2026-11-29)
 
 
