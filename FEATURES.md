@@ -40,6 +40,8 @@ Run `cockpit watch`. You get one row per change, across every repo you've regist
 
 - `💬` is red `N/T` while threads wait on you, and green `0/T` once you've handled them all.
 - The ticket columns appear only when a repo has a [ticket tracker](#tickets) configured.
+- A dev server listening in a worktree's workspace shows as `:3000` after the name
+  (`:3000 +1` for several). It links to `http://localhost:3000`, and hover lists every port.
 - `$` appears only when your plan reports per-session cost. A blank means "not reported",
   not zero.
 
@@ -113,7 +115,7 @@ the piles.
 
 | Key | Does |
 |---|---|
-| `f` | Focus this row's terminal, opening one if it has none |
+| `f` | Focus this row's terminal, opening one if it has none. After a reboot or cmux restart, a reopened terminal resumes the worktree's previous Claude conversation instead of starting a new one |
 | `p` | Open the PR in your browser |
 | `t` | Open the linked ticket (Linear / Jira / GitHub / Trello) |
 | `a` | Ask — send a line to this row's session; on a repo header, to every session in the repo |
@@ -507,11 +509,11 @@ Cockpit can drive Claude Code's statusLine, so a session shows where it stands w
 switching to the dashboard. Budget on the first line, the change on the second:
 
 ```text
-🤖 Opus 4.7   🧠 7%/1M   ⌛ 4%/5h   khivi/fix-login   ✓ clean
+🤖 Opus 4.7   🧠 7%/1M   ⌛ 4%/5h 31%/7d   khivi/fix-login   ✓ clean
 TICKET-123   APPROVED   #9999   ✓   Add login flow
 ```
 
-Model, context used, rate-limit budget, session cost, repo, branch, uncommitted state,
+Model, context used, rate-limit budget (5-hour and 7-day windows, whichever your plan reports), session cost, repo, branch, uncommitted state,
 permission mode, ticket, review state, PR number, comments, CI, and title. Hide any of them
 with `statusline_hide`. Turn it on with `use_cship: true`, or accept the prompt in
 `cockpit setup`. The repo segment uses the repo's `sidebar_tag` as its icon, so it matches

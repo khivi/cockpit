@@ -689,6 +689,12 @@ def write_session_answer_cache(
     atomic_write(cwd_cache("session-answer-state", cwd), state)
 
 
+def write_ports_cache(cwd: os.PathLike[str] | str, ports: list[int]) -> None:
+    """Snapshot the dev-server ports cmux sees listening in `cwd`'s workspaces
+    into the `ports` flat cell, space-separated. "" when none."""
+    atomic_write(cwd_cache("ports", cwd), " ".join(map(str, ports)))
+
+
 def write_diff_comments_cache(cwd: os.PathLike[str] | str, count: int) -> None:
     """Snapshot `cwd`'s pending (undelivered) cmux diff-viewer comment count into
     the `diff-comments` flat cell — advisory only, so the TUI can show "there's

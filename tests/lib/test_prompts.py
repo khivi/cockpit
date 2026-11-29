@@ -314,3 +314,16 @@ def test_every_launch_path_requires_strip_env():
         param = inspect.signature(fn).parameters["strip_env"]
         assert param.default is inspect.Parameter.empty, fn.__name__
         assert param.kind is inspect.Parameter.KEYWORD_ONLY, fn.__name__
+
+
+def test_claude_command_resume_continues_and_drops_prompt():
+    cmd = claude_command(
+        "ignored", strip_env=("TOK",), deny=("Bash(rm *)",), review=True, resume=True
+    )
+    assert cmd.startswith("env -u 'TOK' claude --continue")
+    assert " --continue" in cmd
+    assert "ignored" not in cmd
+    assert "--settings" in cmd
+    assert claude_command(None, strip_env=(), deny=(), resume=True) == (
+        "claude --continue"
+    )

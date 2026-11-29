@@ -168,7 +168,9 @@ flowchart TD
   WT -->|yes| WS{"workspace<br/>attached?"}
   WS -->|no| AGE{"worktree age ≥<br/>adopt grace (120s)?"}
   AGE -->|"no (cockpit new<br/>still finishing)"| WAIT["skip attach this cycle<br/>(avoid duplicate workspace)"]
-  AGE -->|yes| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan)"]
+  AGE -->|yes| CONV{"worktree has a prior<br/>Claude conversation?"}
+  CONV -->|yes| RES["spawn workspace running<br/>claude --continue<br/>(no seed prompt, pills as usual)"]
+  CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt)"]
 
   WS -->|yes| REUSE{"merged/closed PR but<br/>HEAD past head_oid?<br/>(branch reused)"}
   REUSE -->|yes| SUP["suppress: clear pills +<br/>blank PR cells (show no PR)"]
@@ -551,7 +553,7 @@ flowchart LR
   FAST -.re-stamp in_flight only.-> INBOX
   INBOX --> IKEY["TUI T — TicketsScreen"]
 
-  SLOW --> CELLS["daemon cells<br/>pr-* · git-* · base-distance/ahead · wt-cost · diff-comments · session-wait · session-answer"]
+  SLOW --> CELLS["daemon cells<br/>pr-* · git-* · base-distance/ahead · wt-cost · diff-comments · session-wait · session-answer · ports"]
   FAST --> CELLS
 
   STDIN["Claude statusLine"] --> SESS["session cells<br/>context · model · cost · rate-limit"]
@@ -643,8 +645,10 @@ Why two ticks:
      so the sessions it heals are reachable;
   5. the three sends, each through `nudge_if_idle`'s own `dry=`: the diff-comment
      hand-over, the seed-queue drain, then the ask-queue drain;
-  6. write each worktree's git-state and `wt-cost` cells
-     (`write_git_state_cache`, `write_worktree_cost_cache`), then republish PR
+  6. write each worktree's git-state, `wt-cost` and `ports` cells
+     (`write_git_state_cache`, `write_worktree_cost_cache`,
+     `write_ports_cache` from cmux's `listening_ports`, matched by exact cwd),
+     then republish PR
      flat cells from the persistent JSON (`republish_pr_caches_from_disk`),
      skipping any snapshot stamped with a worktree that now holds another
      branch;

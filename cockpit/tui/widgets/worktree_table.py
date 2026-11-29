@@ -705,6 +705,21 @@ def _session_wait_tooltip(raw: str, answer: str, answer_state: str) -> str | Non
     return f"{lead}{f' ({age} ago)' if age else ''}: {answer}"
 
 
+def _ports(raw: str) -> list[str]:
+    return [p for p in raw.split() if p.isdigit()]
+
+
+def _ports_suffix(raw: str) -> Text:
+    """Dev-server ports listening in this worktree's workspace, for the end of
+    the Workspace cell: `:3000`, or `:3000 +1` for several. Links to the first
+    port on localhost. Blank, with no link, when none."""
+    ports = _ports(raw)
+    if not ports:
+        return Text("")
+    label = f" :{ports[0]}" + (f" +{len(ports) - 1}" if len(ports) > 1 else "")
+    return Text(label, style=f"cyan link http://localhost:{ports[0]}")
+
+
 def _diff_comments_cell(raw: str) -> Text:
     """The 📝 column: pending (undelivered) cmux diff-viewer comments, from the
     daemon-written `diff-comments` cell. Local only — never reaches GitHub, and
@@ -985,6 +1000,7 @@ def worktree_cells(
         Text(ci, style=_CI_STYLE.get(ci, "white")) if ci else Text(""),
         comments,
     ]
+    cells[0].append(_ports_suffix(cell("ports")))
     if show_tickets:
         cells += [ticket, ticket_status]
     cells += [
@@ -1158,6 +1174,13 @@ def row_tooltips(
     full_label = _full_label(wt)
     if full_label != _display_label(wt):
         workspace = f"{full_label} — {workspace}" if workspace else full_label
+    ports = _ports(cell("ports"))
+    if ports:
+        listening = (
+            f"Listening on {', '.join(':' + p for p in ports)}"
+            f" — http://localhost:{ports[0]}"
+        )
+        workspace = f"{workspace} — {listening}" if workspace else listening
 
     tips: list[str | None] = [
         workspace,

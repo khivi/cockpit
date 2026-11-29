@@ -1696,3 +1696,10 @@ def test_warm_all_from_a_subdirectory_reads_the_worktree_snapshot(
     monkeypatch.setattr(cache_mod, "_seed_transcript_from_project_dir", lambda: None)
     cache_mod.warm_all()
     assert cache_mod.cwd_cache("pr-num", root).read_text() == "9"
+
+
+def test_write_ports_cache_roundtrips_and_blank_for_none(tmp_path):
+    cache_mod.write_ports_cache(tmp_path, [3000, 3001])
+    assert cache_mod.read_text(cache_mod.cwd_cache("ports", tmp_path)) == "3000 3001"
+    cache_mod.write_ports_cache(tmp_path, [])
+    assert cache_mod.read_text(cache_mod.cwd_cache("ports", tmp_path)) == ""

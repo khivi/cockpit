@@ -5,6 +5,11 @@
 - [table.links~1] A `link` span in a rendered DataTable line comes out as a
   real OSC 8 escape. The test pins this against the actual render. The hover
   tooltip names the destination.
+- [table.ports~1] A worktree whose workspace has dev servers listening shows
+  `:<first port>` after its name, plus `+N` for the rest, linked to
+  `http://localhost:<first port>`. The tooltip lists every port. A worktree
+  with none shows nothing and no link. The daemon writes the cell from the
+  workspaces whose cwd is exactly the worktree's.
 - [table.status-slot~1] A belled row, a muted row and a quiet row all start
   their label at the same cell column. The status glyph sits in a fixed-width
   slot. A glyphless row pays in blanks. The slot is measured in cells, not

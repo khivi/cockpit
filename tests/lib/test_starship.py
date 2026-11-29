@@ -114,6 +114,25 @@ def test_print_rate_limit(cache_dir):
     assert out == slate("⌛ 8%/5h")
 
 
+def test_print_rate_limit_both_windows(cache_dir):
+    (cache_dir / "rate-limit-5h").write_text(
+        "4 2026-05-21T15:00:00Z 31 2026-05-25T00:00:00Z"
+    )
+    assert starship.print_rate_limit() == slate("⌛ 4%/5h 31%/7d")
+
+
+def test_print_rate_limit_seven_day_only(cache_dir):
+    (cache_dir / "rate-limit-5h").write_text("- - 31 2026-05-25T00:00:00Z")
+    assert starship.print_rate_limit() == slate("⌛ 31%/7d")
+
+
+def test_print_rate_limit_tier_follows_highest_window(cache_dir):
+    (cache_dir / "rate-limit-5h").write_text(
+        "4 2026-05-21T15:00:00Z 95 2026-05-25T00:00:00Z"
+    )
+    assert starship.print_rate_limit() == crimson("⌛ 4%/5h 95%/7d")
+
+
 def test_print_rate_limit_missing_cache_empty(cache_dir):
     assert starship.print_rate_limit() == ""
 
