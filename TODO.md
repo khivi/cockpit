@@ -137,6 +137,29 @@
   - A sidebar would need a WASM plugin. Out of scope.
   - Plan first, per AGENTS.md: list the spec bullets added or bumped before code.
 
+- **[lmux](https://github.com/sooftware/lmux) as a backend** (`tool: lmux`), beside cmux
+  and limux. A native macOS terminal on libghostty with a socket CLI. Target the limux
+  tier.
+  - **Why it is worth it: the idle gate.** lmux's `needs input` comes only from a real
+    dialog (`PermissionRequest`, `AskUserQuestion`, `ExitPlanMode`, MCP elicitation).
+    A session parked at the prompt reads `done` or `idle`. cmux's `Needs input`
+    covers both, so on lmux the safe-to-send check needs no `idle=` / `blocked=` pills.
+    Unverified: whether `lmux list --json` reports `done` or `idle` after a `Stop`.
+    Accept both.
+  - **Maps**: list via `lmux list --json` (pane state, agent, session), spawn via
+    `new-workspace --background --cwd --cmd`, send via `send --pane`.
+  - **Delivery check**: `lmux wait <pane> --until any --timeout N` counts only a state
+    reached after the last typed Return. It can confirm a seeded turn started without
+    scraping the screen. It cannot confirm the body arrived intact, so
+    `_warn_if_body_garbled` stays.
+  - **No equivalent**: close, rename, pills, colours, workspace groups (stack, review
+    and snoozed folds), `read-screen`, an events stream, `diff`. Close and rename
+    are the blockers: teardown and naming need them. Ask upstream first.
+  - **Setup footprint**: the daemon sends from outside lmux, which needs
+    `defaults write dev.lmux.app allowExternalSend -bool true`. `cockpit setup` writes
+    it and `teardown` reverts it, but never reverts a value the user set.
+  - Start with a `docs/cmux-surface-audit.md` column, then plan per AGENTS.md.
+
 ## Closed unbuilt
 
 - **A generated `SPEC.md`** — rejected. The `covers()` markers now claim hand-owned
