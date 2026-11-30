@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.3](https://github.com/khivi/cockpit/compare/v4.13.2...v4.13.3) (2026-11-30)
+
+
+### Documentation
+
+* **todo:** lmux as a backend ([#687](https://github.com/khivi/cockpit/issues/687)) ([a409b86](https://github.com/khivi/cockpit/commit/a409b86de7288446f6806165a079638d2570a154))
+
 ## [4.13.2](https://github.com/khivi/cockpit/compare/v4.13.1...v4.13.2) (2026-11-29)
 
 
