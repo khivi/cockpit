@@ -41,8 +41,8 @@ DEFAULTS = SCRIPTS / "defaults"
 PLACEHOLDER = "__COCKPIT_STARSHIP__"
 # The render command starship invokes, mirroring install_starship_default_config()
 # (lib.config.STARSHIP_CMD): the venv interpreter + module dispatch.
-STARSHIP_CMD = f"{sys.executable} -m cockpit.cli starship"
-STATUSLINE_CMD = [sys.executable, "-m", "cockpit.cli", "statusline"]
+STARSHIP_CMD = f"{sys.executable} -P -m cockpit.cli starship"
+STATUSLINE_CMD = [sys.executable, "-P", "-m", "cockpit.cli", "statusline"]
 # The `format` of the decoy config the fixture points STARSHIP_CONFIG at.
 HOSTILE_MARKER = "HOSTILE-SHELL-PROMPT"
 
@@ -55,8 +55,9 @@ def footer_env(tmp_path):
     config_dir.mkdir(parents=True)
     tmpdir = tmp_path / "tmp"
     tmpdir.mkdir()
-    cache_dir = tmpdir / "cockpit-cache"
-    cache_dir.mkdir()
+    # Mirrors cache.FLAT_CACHE_DIR: per-user name, private mode.
+    cache_dir = tmpdir / f"cockpit-cache-{os.getuid()}"
+    cache_dir.mkdir(mode=0o700)
 
     # Substitute __COCKPIT_STARSHIP__ → the module-dispatch render command,
     # mirroring install_starship_default_config().
