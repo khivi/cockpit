@@ -49,6 +49,9 @@
 - [release.main-provenance~1] `release.yml` and `publish.yml` fail before
   any secret or OIDC use unless the tagged commit is an ancestor of
   `origin/main`.
+- [release.pinned-merge~1] The release-please auto-merge reads the release
+  PR's head sha before it waits on checks. It merges with
+  `--match-head-commit` on that sha, so a later push aborts the merge.
 - [release.please-guard~1] (untested: process rule) The release-please skip
   guard keys off the commit subject. The title pattern and the guard change
   together.

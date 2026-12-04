@@ -101,7 +101,10 @@ jobs:
         run: |
           [ -n "$PR_JSON" ] || exit 0
           n="$(jq -r .number <<<"$PR_JSON")"
+          # Pin the head this run just wrote: `--admin` skips review, so a push
+          # to the release branch during the wait must abort the merge.
+          sha="$(gh pr view "$n" --json headRefOid -q .headRefOid)"
           # `--admin` skips the approval, not required status checks.
           sleep 30
           gh pr checks "$n" --watch --required --fail-fast --interval 20
-          gh pr merge "$n" --squash --admin
+          gh pr merge "$n" --squash --admin --match-head-commit "$sha"
