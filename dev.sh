@@ -19,7 +19,7 @@
 #                 PID or steals the pidfile, after which every `cockpit close`
 #                 in every worktree routes into the dev build.
 #   TMPDIR        the statusline/starship flat cells live in
-#                 `$TMPDIR/cockpit-cache` (cache.py::FLAT_CACHE_DIR), NOT under
+#                 `$TMPDIR/cockpit-cache-<uid>` (cache.py::FLAT_CACHE_DIR), NOT under
 #                 COCKPIT_HOME. Leave it shared and a dev build repaints your
 #                 live footer.
 #   tool: none    no workspace backend, so every cmux write — spawn, close,

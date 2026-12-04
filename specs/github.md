@@ -7,6 +7,10 @@
   fetches, the ruleset read, the update-branch mutation, the login lookup and
   the issue transport. A github.com repo's calls carry no host at all. An
   unparsable remote reads as github.com.
+- [gh.host-from-gh~1] The slow cycle takes a repo's host from the same `gh
+  repo view` answer as its owner and name. An ssh alias remote therefore never
+  pairs a tenant repo with github.com. The remote text is the fallback only
+  when gh reports no url.
 - [gh.host-required~1] `_graphql` cannot be called without a stated host. A new
   GraphQL call site never inherits the default host silently.
 - [gh.host-unauthenticated-warns~1] Given a configured repo on a host where
@@ -33,9 +37,22 @@
   the relevant-PR query routes it by its embedded number. It uses
   `pullRequest(number:)` and no `headRefName` variable. An ordinary branch
   keeps its head-ref alias. A `main`-headed PR never joins by branch name.
+- [gh.fork-head~1] Given a cross-repo PR the user did not author, its worktree
+  branch is `pr-<N>-<head-slug>`, never the head name. A PR fetch therefore
+  never moves a local branch the user owns. The user's own fork PR keeps its
+  head name. An unknown login counts as not the user's.
 - [gh.review-decision~1] (untested: design rationale) PR construction derives
   the null-`reviewDecision` fallback once. No renderer or gate re-derives an
   approval.
+
+- [gh.review-decision-trusted~1] The null-`reviewDecision` fallback counts
+  only reviews from an owner, member or collaborator. A stranger's approval or
+  change request never sets the verdict.
+
+- [gh.trusted-commenter~1] On the user's own PR, a thread comment or review
+  counts toward `unaddressed` only from an owner, member, collaborator, bot or
+  null author. Anyone else's comment is dropped before counting. Their reply
+  neither raises a thread nor answers a collaborator's comment.
 
 ## CI rollup
 

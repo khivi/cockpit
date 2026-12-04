@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -2719,7 +2720,9 @@ def test_spawn_orphan_workspace_dry_run_prints_line_and_calls_nothing():
             side_effect=lambda *a, **k: calls.append(("apply_wip_pill", a, k)),
         ),
     ):
-        result = cmux_mod.spawn_orphan_workspace(_wt(), dry=True, strip_env=(), deny=())
+        result = cmux_mod.spawn_orphan_workspace(
+            _wt(), dry=True, strip_env=(), deny=(), review=False
+        )
 
     assert result is None
     assert calls == []
@@ -2730,7 +2733,7 @@ def _no_prior_conversation(monkeypatch):
     monkeypatch.setattr(cmux_mod.transcript, "has_conversation", lambda cwd: False)
 
 
-def _resumed_spawn(spawn, *args):
+def _resumed_spawn(spawn, *args, **kw):
     """Run `spawn` with a prior conversation; return (claude cmd, deliver mock)."""
     with (
         patch.object(cmux_mod.transcript, "has_conversation", return_value=True),
@@ -2740,7 +2743,7 @@ def _resumed_spawn(spawn, *args):
         patch("cockpit.lib.cmux._set_status"),
         patch("cockpit.lib.cmux.apply_wip_pill"),
     ):
-        assert spawn(*args, strip_env=(), deny=()) == "workspace:r"
+        assert spawn(*args, strip_env=(), deny=(), **kw) == "workspace:r"
     return sw.call_args.args[2], deliver
 
 
@@ -2753,17 +2756,18 @@ def test_spawn_pr_workspace_resumes_prior_conversation_without_seeding():
 
 @pytest.mark.covers("spawn.resume~1")
 def test_spawn_orphan_workspace_resumes_prior_conversation_without_seeding():
-    cmd, deliver = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt())
+    cmd, deliver = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt(), review=False)
     assert cmd == "claude --continue"
     deliver.assert_not_called()
 
 
 @pytest.mark.covers("spawn.resume~1")
 def test_spawn_workspaces_without_prior_conversation_seed_the_prompt():
-    for spawn, args in (
-        (cmux_mod.spawn_pr_workspace, (_pr(), _wt())),
-        (cmux_mod.spawn_orphan_workspace, (_wt(),)),
-    ):
+    cases: list[tuple[Any, tuple, dict[str, Any]]] = [
+        (cmux_mod.spawn_pr_workspace, (_pr(), _wt()), {}),
+        (cmux_mod.spawn_orphan_workspace, (_wt(),), {"review": False}),
+    ]
+    for spawn, args, kw in cases:
         with (
             patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n") as sw,
             patch("cockpit.lib.cmux.deliver_followup"),
@@ -2771,7 +2775,7 @@ def test_spawn_workspaces_without_prior_conversation_seed_the_prompt():
             patch("cockpit.lib.cmux._set_status"),
             patch("cockpit.lib.cmux.apply_wip_pill"),
         ):
-            spawn(*args, strip_env=(), deny=())
+            spawn(*args, strip_env=(), deny=(), **kw)
         cmd = sw.call_args.args[2]
         assert cmd.startswith("claude ") and "--continue" not in cmd
 
@@ -2883,7 +2887,9 @@ def _patched_orphan_spawn(
 def test_spawn_orphan_workspace_delivers_followup_when_prompt_splits_in_two():
     ctx, calls = _patched_orphan_spawn(followup="fresh worktree, no PR yet")
     with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4], ctx[5], ctx[6]:
-        result = cmux_mod.spawn_orphan_workspace(_wt(), strip_env=(), deny=())
+        result = cmux_mod.spawn_orphan_workspace(
+            _wt(), strip_env=(), deny=(), review=False
+        )
 
     assert result == "workspace:orphan"
     delivered = [c for c in calls if c[0] == "deliver_followup"]
@@ -2895,7 +2901,9 @@ def test_spawn_orphan_workspace_delivers_followup_when_prompt_splits_in_two():
 def test_spawn_orphan_workspace_skips_delivery_when_followup_is_empty():
     ctx, calls = _patched_orphan_spawn(followup=None)
     with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4], ctx[5], ctx[6]:
-        result = cmux_mod.spawn_orphan_workspace(_wt(), strip_env=(), deny=())
+        result = cmux_mod.spawn_orphan_workspace(
+            _wt(), strip_env=(), deny=(), review=False
+        )
 
     assert result == "workspace:orphan"
     assert [c for c in calls if c[0] == "deliver_followup"] == []
@@ -2905,7 +2913,9 @@ def test_spawn_orphan_workspace_sets_orphan_status_and_wip_pill_from_dirty_count
     ctx, calls = _patched_orphan_spawn(followup=None)
     wt = _wt(dirty=3)
     with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4], ctx[5], ctx[6]:
-        result = cmux_mod.spawn_orphan_workspace(wt, strip_env=(), deny=())
+        result = cmux_mod.spawn_orphan_workspace(
+            wt, strip_env=(), deny=(), review=False
+        )
 
     assert result == "workspace:orphan"
     status_calls = [c for c in calls if c[0] == "_set_status"]
@@ -2930,7 +2940,9 @@ def test_spawn_orphan_workspace_none_ref_warns_and_skips_everything(capsys):
         followup="fresh worktree, no PR yet", spawned_ref=None
     )
     with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4], ctx[5], ctx[6]:
-        result = cmux_mod.spawn_orphan_workspace(_wt(), strip_env=(), deny=())
+        result = cmux_mod.spawn_orphan_workspace(
+            _wt(), strip_env=(), deny=(), review=False
+        )
 
     assert result is None
     assert calls == []
@@ -3869,3 +3881,10 @@ def test_workspace_ports_keys_by_ref():
         patch("cockpit.lib.cmux.cmux", return_value=payload),
     ):
         assert cmux_mod.workspace_ports() == {"workspace:1": [3000], "workspace:2": []}
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("review", [True, False])
+def test_spawn_orphan_workspace_confines_only_when_told_the_head_is_foreign(review):
+    cmd, _ = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt(), review=review)
+    assert ("--setting-sources user" in cmd) is review

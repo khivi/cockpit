@@ -85,7 +85,10 @@ def _parse_ref(ref: str, repo_nwo: str | None) -> tuple[str | None, int | None]:
     """
     url = GITHUB_ISSUE_URL_RE.fullmatch(ref)
     if url:
-        return url.group(1), int(url.group(2))
+        try:
+            return url.group(1), int(url.group(2))
+        except ValueError:  # past CPython's int_max_str_digits
+            return None, None
     if "#" in ref:
         left, _, num = ref.partition("#")
         try:

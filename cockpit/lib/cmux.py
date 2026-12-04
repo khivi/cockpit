@@ -1976,9 +1976,17 @@ def spawn_pr_workspace(
 
 
 def spawn_orphan_workspace(
-    wt: Worktree, *, dry: bool = False, strip_env: Iterable[str], deny: Iterable[str]
+    wt: Worktree,
+    *,
+    dry: bool = False,
+    strip_env: Iterable[str],
+    deny: Iterable[str],
+    review: bool,
 ) -> str | None:
-    """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills."""
+    """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
+
+    `review` is required: an orphan carries no PR to say whose tree it is, so
+    the caller must decide (`gh.head_is_foreign`)."""
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
@@ -1989,7 +1997,9 @@ def spawn_orphan_workspace(
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
-        claude_command(initial, strip_env=strip_env, deny=deny, resume=resume),
+        claude_command(
+            initial, strip_env=strip_env, deny=deny, resume=resume, review=review
+        ),
     )
     if ref is None:
         print(

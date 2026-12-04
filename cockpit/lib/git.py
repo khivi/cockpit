@@ -475,6 +475,27 @@ def is_ancestor(wt_path: Path, sha: str) -> bool:
     return _git(wt_path, "merge-base", "--is-ancestor", sha, "HEAD").returncode == 0
 
 
+def local_commits_past(wt_path: Path, sha: str) -> int | None:
+    """Non-merge commits on HEAD past `sha` that no remote ref holds. None on a
+    git error.
+
+    Zero means nothing beyond `sha` exists only here: main pulled in on top is
+    on a remote, unpushed new work is not. The local merge commit that pulling
+    main creates carries no work of its own, so it does not count."""
+    res = _git(
+        wt_path,
+        "rev-list",
+        "--count",
+        "--no-merges",
+        "HEAD",
+        f"^{sha}",
+        "--not",
+        "--remotes",
+    )
+    out = res.stdout.strip()
+    return int(out) if res.returncode == 0 and out.isdigit() else None
+
+
 def has_unique_commits(wt_path: Path, base: str) -> bool:
     """True if the worktree has committed work not in `base`.
 

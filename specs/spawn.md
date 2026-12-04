@@ -65,10 +65,25 @@
   head), the command carries `enableAllProjectMcpServers: false` as flag
   settings. A user-level auto-enable never starts a server the PR tree's own
   .mcp.json declares.
-- [spawn.foreign-head~1] Given `cockpit new` on a PR head whose author is not
+- [spawn.foreign-head~2] Given `cockpit new` on a PR head whose author is not
   the user, the launch loads only user settings, with or without `--review`. A
   login that cannot be resolved, or a `--pr` whose fetch failed, counts as
-  someone else's.
+  someone else's. Branch mode with no open-PR answer asks about every PR on the
+  head. `--cwd` and `--skill` ask about the checkout's branch; a non-git dir or
+  detached head is not confined. Actions mode spawns on a fresh branch and is
+  not asked.
+- [spawn.orphan-trust~1] An orphan respawn and the TUI `f` fallback launch
+  with no PR payload. Such a launch loads only user settings when any PR on its
+  head is someone else's. A failed lookup, an unknown login or a detached head
+  counts as someone else's. A trunk branch never does.
+- [spawn.name-match-at-worktree~1] `cockpit new` attaches to an existing
+  workspace by name only when that workspace sits at the target worktree. A
+  same-named workspace elsewhere gets no prompt, and a fresh one is spawned. An
+  unreadable workspace list counts as elsewhere.
+- [spawn.related-pr-not-foreign~1] A spawn without `--pr` attaches an open
+  PR found by head name only when that PR is not someone else's fork PR. A
+  stranger's fork PR never seeds the session's prompt. An unknown login counts
+  as someone else's.
 - [spawn.deny-tools~1] Given `deny_tools` rules globally and on the repo, every
   claude launch carries their union as `permissions.deny` flag settings. A
   repo's list never drops a global rule. Every launch path must pass a deny

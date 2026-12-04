@@ -1231,7 +1231,7 @@ def test_prepare_cycle_skips_repo_on_cmux_unavailable(tmp_path, monkeypatch, cap
     repo_path.mkdir()
     repo_entry = {"path": str(repo_path), "name": "repo"}
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
         cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
     )
@@ -1279,7 +1279,7 @@ def test_prepare_cycle_prunes_worktrees_before_listing(tmp_path, monkeypatch):
         calls.append("list")
         return []
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(cycle, "prune_worktrees", _record_prune)
     monkeypatch.setattr(cycle, "worktrees", _record_list)
     monkeypatch.setattr(cycle, "workspace_state", lambda: ({}, {}))
@@ -1309,7 +1309,7 @@ def test_prepare_cycle_warns_when_review_prs_fetch_fails(tmp_path, monkeypatch, 
     repo_path.mkdir()
     repo_entry = {"path": str(repo_path), "name": "repo", "review_prs": True}
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
         cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
     )
@@ -1619,7 +1619,7 @@ def test_reconcile_worktree_lifecycle_autocloses_then_reaps_branch_refs(tmp_path
 
     autoclose.assert_called_once_with(
         ctx.repo_path,
-        ctx.name,
+        ctx.key,
         ctx.wts,
         ctx.merged_branches,
         ctx.cwds,
@@ -2563,6 +2563,12 @@ def _pr_n(number: int, branch: str, *, author: str = "khivi") -> PR:
         total_from_others=0,
         state="OPEN",
     )
+
+
+@pytest.fixture(autouse=True)
+def _own_heads(monkeypatch):
+    """Orphan spawns ask gh who owns the head. No test here may reach real gh."""
+    monkeypatch.setattr(cycle, "head_is_foreign", lambda *_a: False)
 
 
 def _spawn_ctx(
@@ -3927,7 +3933,7 @@ def test_refresh_nudges_open_pr_with_failing_ci(tmp_path):
     )
 
     nudge_mock.assert_called_once()
-    assert nudge_mock.call_args.kwargs["pref_key"] == "n__1"
+    assert nudge_mock.call_args.kwargs["pref_key"] == "o_n__1"
 
 
 def test_nudge_desc_covers_every_actionable_issue():
@@ -4670,7 +4676,7 @@ def _prepare_cycle_with_state_failure(tmp_path, *, is_cmux: bool):
     repo = tmp_path / "repo"
     repo.mkdir()
     with (
-        patch.object(cycle, "repo_nwo", return_value=("o", "n")),
+        patch.object(cycle, "repo_identity", return_value=("o", "n", "")),
         patch.object(cycle, "prune_worktrees"),
         patch.object(cycle, "worktrees", return_value=[]),
         patch.object(
@@ -7142,7 +7148,7 @@ def _teardown_dirty_check_clean(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("partial", "recorded"), [(False, ["o_r__pr-1"]), (True, None)]
+    ("partial", "recorded"), [(False, ["x_o_r__pr-1"]), (True, None)]
 )
 @pytest.mark.covers("brief.live~1")
 def test_cycle_all_records_only_prs_a_configured_repo_reported_open(partial, recorded):
@@ -7164,7 +7170,7 @@ def test_cycle_all_records_only_prs_a_configured_repo_reported_open(partial, rec
         patch.object(
             cycle,
             "load_pr_payloads",
-            lambda: {"o_r__pr-1": {}, "o_r__pr-2": {}, "old_x__pr-3": {}},
+            lambda: {"x_o_r__pr-1": {}, "x_o_r__pr-2": {}, "old_x__pr-3": {}},
         ),
         patch.object(
             cycle.brief, "record", lambda p, _today, **_k: calls.append(list(p))
@@ -7200,3 +7206,59 @@ def test_cycle_all_records_the_brief_only_on_a_full_live_cycle(only_repo, dry, r
         )
 
     assert bool(calls) is records
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("foreign", [True, False])
+def test_spawn_missing_orphan_review_mode_follows_head_ownership(
+    tmp_path, monkeypatch, foreign
+):
+    """A fork PR head named `<login>/x` passes the prefix test and is dropped
+    from ctx.prs, so the orphan loop must ask who owns it, not trust the name."""
+    wt_path = tmp_path / "x"
+    wt_path.mkdir()
+    asked: list[tuple] = []
+
+    def _ask(branch, repo, me):
+        asked.append((branch, repo, me))
+        return foreign
+
+    monkeypatch.setattr(cycle, "head_is_foreign", _ask)
+    ctx = _spawn_ctx(tmp_path, wts=[Worktree(path=wt_path, branch="khivi/x")])
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace"),
+        patch.object(cycle, "spawn_orphan_workspace") as orphan,
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    assert asked == [("khivi/x", tmp_path, "khivi")]
+    assert orphan.call_args.kwargs["review"] is foreign
+
+
+@pytest.mark.covers("cycle.repo-error-isolated~1")
+@pytest.mark.parametrize(
+    "exc", [ValueError("Invalid IPv6 URL"), OverflowError("int too large")]
+)
+def test_cycle_all_a_parser_error_in_one_repo_still_runs_the_next(exc, capsys):
+    """Author-controlled PR text can make a parser raise anything; one repo's
+    bad PR body must not stop the slow cycle for every repo after it."""
+    cfg = {"repos": [{"name": "a", "path": "/a"}, {"name": "b", "path": "/b"}]}
+    ran: list[str] = []
+
+    def _repo(repo_entry, *_a, **_k):
+        ran.append(repo_entry["name"])
+        if repo_entry["name"] == "a":
+            raise exc
+
+    patches = _patch_cycle_all_collaborators()
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patches[3],
+        patch.object(cycle, "cycle_repo", _repo),
+    ):
+        cycle.cycle_all(cfg, "khivi", dry=False, pr_cache={}, pill_state={})
+    assert ran == ["a", "b"]
+    assert "cycle error for a" in capsys.readouterr().err

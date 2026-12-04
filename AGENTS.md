@@ -53,9 +53,10 @@ Each cycle re-reads `git worktree list` and cmux's workspace list. Only PR paylo
 - **Version:** static in `pyproject.toml`, read via `importlib.metadata`. `preflight._warn_cockpit_not_on_path` only warns.
 - **Claude footprint:** `cockpit setup` idempotently writes the statusLine command, idle-pill hooks, command templates under `~/.claude/commands/`, and cmux's `sidebar.showPullRequests` (see the `pr` pill section). Each has an inverse in `teardown_claude_integration`.
 - **`_COCKPIT_HOOKS` is exactly six hooks:** `Stop` and `StopFailure` (a turn ended by an API error) → `idle-pill stop`, `PostToolUse` and `PostToolUseFailure` → `idle-pill resume` (clears `blocked=` only), `UserPromptSubmit` → `idle-pill prompt` and `PermissionRequest` → `idle-pill blocked`. Only those have a reader; **do not** add one without a reader. The drop pass in `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names. An event left with no groups is deleted. `_COCKPIT_HOOK_CMD_RE` still matches `statusline` to clean older installs.
-- **`{python}` pin:** starship configs use `{python} -m cockpit.cli <sub>`, pinned at setup to `config.stable_python`, which maps a brew `Cellar/<formula>/<version>` interpreter to its unversioned `opt/<formula>` symlink so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**, because it bakes in an ephemeral `.venv/bin/python` that dies on cleanup.
-- **Pin self-heals:** `cockpit watch` re-pins at startup via `config.repin_interpreter_if_stale`, rewriting only the interpreter prefix.
-- **idle-pill hook:** `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit.
+- **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python`, which maps a brew `Cellar/<formula>/<version>` interpreter to its unversioned `opt/<formula>` symlink so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**, because it bakes in an ephemeral `.venv/bin/python` that dies on cleanup.
+- **`-P` stays.** Both commands run in the shell's or session's cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. `_repin_text` adds `-P` to an older pin. **Do not** drop it.
+- **Pin self-heals:** `cockpit watch` re-pins at startup via `config.repin_interpreter_if_stale`, rewriting only the interpreter prefix and its `-P`.
+- **idle-pill hook:** `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit. Its `python3` helpers run with `-I`, because the hook runs in the session cwd, often a PR head.
 
 **Slash commands are user commands, not a plugin.** `cockpit/claude_commands/*.md` wrap `cockpit new/close/broadcast/nudge/diff $ARGUMENTS`. A template documents the CLI and **never** reimplements it. `parse_args` **errors** on a bare `--context`, because an unexpanded flag means the substitution failed. **Do not** teach the CLI to synthesize its own context. Templates install as flat, hyphenated files (`cockpit-new.md` → `/cockpit-new`), since colon-namespacing is plugin-only. hatchling ships only VCS-tracked files, so `git add` a new template.
 
@@ -329,6 +330,8 @@ The per-branch alias returns the newest PR in any state, so `gh._pr_rank` prefer
 
 `gh.py::pr_worktree_branch(number, head, base)` is the single normalizer: a head in `MAIN_BRANCHES` becomes `pr-<N>-<base-slug>`, else the head verbatim. Apply it at the four join points, which must agree: `_pr_from_node`, `resolve_pr_branch` (fetches `refs/pull/N/head`, never touching local `main`), `list_open_pr_heads`, and `_relevant_pr_query`/`_collect_nodes` (which rejoin by embedded number). `branch_label` strips the token. **Do not** thread `headRefName` straight into a worktree branch.
 
+A cross-repo head the user did not author (`foreign_fork=True`) becomes `pr-<N>-<head-slug>` the same way. Used verbatim it could name a local branch the user owns, and the PR fetch would fast-forward that branch onto the fork. `_pr_from_node` drops such PRs before naming. `resolve_pr_branch` and `list_open_pr_heads` pass the flag. The user's own fork PR keeps its head name.
+
 ### Slack thread source — codename branch, MCP-delegated fetch, no `claude mcp list` probe
 
 A Slack permalink classifies as `slack` mode, user-initiated only. Spawn synthesizes a codename branch seeded on the thread's identity (channel id + message ts), not the URL, so re-spawns are idempotent. `_slack_prompt` delegates the read to the in-session MCP. **Never** add a `claude mcp list` pre-flight gate: it reads managed connectors as absent while they handshake and would silently disable the feature. The prompt's retry-then-STOP logic handles an absent connector, in `prompts/linear.txt` as in `prompts/jira.txt`. **Do not** reintroduce a gating pre-flight for any provider. The one sanctioned reader is `lib/mcp.py`, which decides nothing.
@@ -425,10 +428,11 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 ### Nudge prefs are keyed per repo — a PR number alone is not an identity
 
-`NudgePref` persists one JSON file per PR at `$COCKPIT_HOME/cache/nudges/<repo>__<number>.json`, keyed by the git nwo name, as the PR cache files are. Every entry point threads it, including `_resolve_row_pref` (via `_cache_repo_name`, not the config `name`) and `cockpit nudge`'s `_resolve_pr`, which exits 2 rather than fall back to a bare number.
+`NudgePref` persists one JSON file per PR at `$COCKPIT_HOME/cache/nudges/<owner>_<name>__<number>.json`, keyed by the git `owner/name`, as the PR cache files are (`cache.repo_slug`, `RepoCycle.key`). Every entry point threads it, including `_resolve_row_pref` (via `_cache_repo_name`, not the config `name`) and `cockpit nudge`'s `_resolve_pr`, which exits 2 rather than fall back to a bare number.
 
 - Keyed by number alone, two repos' PR #10 share a file: a mute silences both, and each cycle wakes the other's snooze. **Do not** add a call site that invents a key without a repo. **Do not** default `repo_name` to `""`.
-- `load_pref` falls back to a legacy `<number>.json` and never unlinks it, since several repos may read it.
+- Keyed by the bare name, a fork and its upstream, or one name in two orgs, share files the same way. **Do not** key by `repo_nwo(...)[1]` alone.
+- `load_pref` falls back to a bare-name `<name>__<number>.json`, then a legacy `<number>.json`, and never unlinks either, since several repos may read it. The slow tick drops bare-name PR snapshots (`drop_bare_name_pr_caches`) and rewrites them under the owner key.
 - A worktree with no PR gets no pref and no nudge. `_refresh_orphan` applies pills only. **Do not** answer "an abandoned worktree should nag" with a send. Use a derived cell.
 
 ### Backend capability gate — probed once at startup, warns and degrades, never dies

@@ -254,6 +254,9 @@ It is safe to leave on:
   a permission prompt. A session waiting on a dialog shows a `blocked` pill in the sidebar
   until it moves on. The pill says what it waits on: `permission`, `question` or `plan`.
 - **Only your own PRs.** A coworker's PR shows its problems in the row but is never nudged.
+- **Only reviewers who can push.** A comment counts as an open review thread only from an
+  owner, member or collaborator of the repo, or from an installed review bot. A stranger's
+  comment on a public repo never starts a session that may commit and push.
 - **You can quiet it.**
   - `m` mutes a PR indefinitely.
   - `z` snoozes it until the PR changes: someone else comments or reviews, or there's new

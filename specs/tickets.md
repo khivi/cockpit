@@ -19,6 +19,10 @@
   classifies it into the same mode as the bare id. It extracts the identifier.
   The worktree branch derives from the id, never the URL.
 
+- [tickets.footer-parse-total~1] A PR-body footer the parsers cannot read is
+  dropped, never raised. This covers a malformed link host, an issue number
+  past the int digit limit, and a Linear id too large for a float.
+
 ## Credentials
 
 - [tickets.credential-envs~1] Every variable that a provider's

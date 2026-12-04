@@ -69,7 +69,7 @@ def test_resolves_cwd_worktree_and_enqueues(repo_cfg, captured, monkeypatch):
     assert req.branch == "khivi/foo"
     # repo_name is the git nwo, NOT the config "myrepo" label — teardown keys the
     # PR cache by it (find_pr_payload / delete_pr_caches_for_branch).
-    assert req.repo_name == "beta"
+    assert req.repo_name == "acme/beta"
     assert req.forced is False
 
 

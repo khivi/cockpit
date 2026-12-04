@@ -56,7 +56,9 @@ from cockpit.lib.cache import (
     load_spawn_failures,
     load_ticket_inboxes,
     read_text,
+    repo_slug,
     restamp_pref,
+    strip_control_keep_sgr,
 )
 from cockpit.lib.cmux import (
     BLUE,
@@ -95,11 +97,12 @@ from cockpit.lib.config import (
 from cockpit.lib.daemon import release_pidfile
 from cockpit.lib.daemon_signal import enqueue
 from cockpit.lib.events import watch_workspace_events
-from cockpit.lib.gh import PR, repo_nwo
+from cockpit.lib.gh import PR, head_is_foreign, repo_nwo, self_user_for_host
 from cockpit.lib.git import (
     Worktree,
     log_since,
     origin_head_branch,
+    origin_host,
     repo_worktree_paths,
     user_name,
     worktrees,
@@ -275,7 +278,7 @@ class _QueueWriter(io.TextIOBase):
 
     def write(self, s: str) -> int:
         if s and s.strip():
-            self._q.put(s.rstrip("\n"))
+            self._q.put(strip_control_keep_sgr(s.rstrip("\n")))
         return len(s)
 
     def flush(self) -> None:
@@ -726,8 +729,8 @@ class CockpitApp(App[None]):
             self._log_path.write_text("\n".join(self._log_tail) + "\n")
 
     def _cache_repo_name(self, repo: dict) -> str:
-        """The repo's git nwo name — the key the daemon writes PR cache files
-        under (`{name}__pr-N.json`, `cache._repo_slug`), NOT the config `name`
+        """The repo's git `owner/name` — the key the daemon writes PR cache
+        files under (`cache.repo_slug`), NOT the config `name`
         label. The label is arbitrary/mutable (`docs/config.md`) and differs
         from the nwo whenever it's set (e.g. label "Envesya" vs repo "beta"), so
         keying the cache by the label misses every file and blanks the
@@ -742,7 +745,7 @@ class CockpitApp(App[None]):
         if cached is not None:
             return cached
         try:
-            name = repo_nwo(path)[1]
+            name = "/".join(repo_nwo(path))
         except RuntimeError:
             return path.name
         self._repo_nwo_cache[key] = name
@@ -1473,7 +1476,7 @@ class CockpitApp(App[None]):
                 if not wait and any(t == "error" for t, _ in turns):
                     start.append(("session", subject, "stopped on an API error"))
             if since:
-                cache_name = self._cache_repo_name(repo)
+                cache_name = repo_slug(self._cache_repo_name(repo))
                 covered = {
                     brief.repo_and_number(c.key)[1]
                     for c in changes
@@ -2002,8 +2005,15 @@ class CockpitApp(App[None]):
                 deny=deny_tools(repo_entry=repo),
             )
         else:
+            # No payload is also what a coworker's fork-PR worktree looks like:
+            # the daemon never caches a foreign cross-repo PR.
             new_ref = spawn_orphan_workspace(
-                wt, strip_env=credential_env_names(), deny=deny_tools(repo_entry=repo)
+                wt,
+                strip_env=credential_env_names(),
+                deny=deny_tools(repo_entry=repo),
+                review=head_is_foreign(
+                    wt.branch, wt.path, self_user_for_host(origin_host(wt.path))
+                ),
             )
         if new_ref is None:
             self._notify(f"open failed: {wt.label or wt.short}", severity="error")

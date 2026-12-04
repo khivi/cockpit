@@ -419,6 +419,7 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
     # origin is a local path, and these answers match what CI's tokenless `gh`
     # returns for it.
     monkeypatch.setattr(spawn, "pr_for_branch", lambda *_a, **_kw: None)
+    monkeypatch.setattr(spawn, "head_is_foreign", lambda *_a: False)
     monkeypatch.setattr(registry, "gh_self_user", lambda: "")
     monkeypatch.setattr(registry, "default_branch", lambda _r: "main")
     monkeypatch.setattr(spawn, "self_user_for_host", lambda _h: "me")
@@ -1017,7 +1018,7 @@ def _stub_pr(monkeypatch, author: str | None) -> None:
     monkeypatch.setattr(spawn, "pr_for_branch", lambda *_a, **_kw: info)
 
 
-@pytest.mark.covers("spawn.foreign-head~1")
+@pytest.mark.covers("spawn.foreign-head~2")
 @pytest.mark.parametrize(
     ("author", "me", "hardened"),
     [
@@ -1044,7 +1045,70 @@ def test_someone_elses_pr_head_loads_only_user_settings(
     assert ("--setting-sources user" in cmd) is hardened
 
 
-@pytest.mark.covers("spawn.foreign-head~1")
+@pytest.mark.covers("spawn.foreign-head~2")
+def test_branch_with_no_open_pr_answer_asks_who_owns_the_head(
+    spawn_main, push_branch, monkeypatch
+):
+    """`pr_for_branch` answers None for "gh failed" and "no open PR" alike, so
+    branch mode must ask about every PR on the head, not read None as mine."""
+    import cockpit.spawn as spawn
+
+    asked: list[str] = []
+
+    def _ask(branch, *_a):
+        asked.append(branch)
+        return True
+
+    monkeypatch.setattr(spawn, "head_is_foreign", _ask)
+    push_branch("khivi/theirs")
+    code, _out, _err = spawn_main(["--branch", "khivi/theirs", "--repo", "testrepo"])
+    assert code == 0
+    assert asked == ["khivi/theirs"]
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "--setting-sources user" in cmd
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
+@pytest.mark.parametrize("foreign", [True, False])
+def test_cwd_on_a_checked_out_branch_asks_who_owns_it(
+    spawn_main, cockpit_repo, monkeypatch, foreign
+):
+    import cockpit.spawn as spawn
+
+    asked: list[str] = []
+
+    def _ask(branch, *_a):
+        asked.append(branch)
+        return foreign
+
+    monkeypatch.setattr(spawn, "head_is_foreign", _ask)
+    import subprocess
+
+    tree = cockpit_repo.repo
+    subprocess.run(["git", "-C", str(tree), "checkout", "-qb", "khivi/x"], check=True)
+    code, _out, err = spawn_main(["--cwd", str(tree), "--name", "x"])
+    assert code == 0, err
+    assert asked == ["khivi/x"]
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert ("--setting-sources user" in cmd) is foreign
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
+def test_cwd_on_a_non_git_dir_is_not_confined(spawn_main, tmp_path, monkeypatch):
+    import cockpit.spawn as spawn
+
+    monkeypatch.setattr(
+        spawn, "head_is_foreign", lambda *_a: pytest.fail("no branch to ask about")
+    )
+    plain = tmp_path / "notes"
+    plain.mkdir()
+    code, _out, _err = spawn_main(["--cwd", str(plain), "--name", "x"])
+    assert code == 0
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "--setting-sources user" not in cmd
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
 def test_pr_spawn_whose_fetch_failed_loads_only_user_settings(
     spawn_main, cockpit_repo, monkeypatch, push_branch
 ):
@@ -1804,6 +1868,27 @@ def _send_calls(calls):
     return [c for c in calls if c and c[0] == "send"]
 
 
+def _workspace_at_worktree(monkeypatch, ref):
+    """Make `ref` an existing workspace rooted at whatever worktree the spawn
+    resolves, so a name match passes the same-worktree check."""
+    import cockpit.spawn as spawn
+
+    real = spawn.resolve_worktree
+    seen: dict = {}
+
+    def capture(*a, **kw):
+        out = real(*a, **kw)
+        seen["wt"] = out[0]
+        return out
+
+    monkeypatch.setattr(spawn, "resolve_worktree", capture)
+    monkeypatch.setattr(
+        spawn,
+        "workspace_cwds",
+        lambda *, include_self=False: {ref: seen["wt"]} if "wt" in seen else {},
+    )
+
+
 def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
     """Re-spawning onto an EXISTING workspace must deliver the seeded prompt
     into the running Claude via `cmux send` + Enter — not silently drop it,
@@ -1813,6 +1898,7 @@ def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
     monkeypatch.setattr(
         spawn, "workspace_names", lambda: {"workspace:7": "attach-only"}
     )
+    _workspace_at_worktree(monkeypatch, "workspace:7")
     # `-- text` makes this a sourced spawn → a plan prompt exists to deliver.
     code, _out, err = spawn_main(["attach-only", "--repo", "testrepo", "--", "do X"])
     assert code == 0
@@ -1838,6 +1924,7 @@ def test_blank_attach_delivers_nothing(spawn_main, monkeypatch):
     monkeypatch.setattr(
         spawn, "workspace_names", lambda: {"workspace:7": "attach-only"}
     )
+    _workspace_at_worktree(monkeypatch, "workspace:7")
     code, _out, err = spawn_main(["attach-only", "--repo", "testrepo"])
     assert code == 0
     assert not _send_calls(spawn_main.cmux_calls), "blank attach must not send"
@@ -1852,6 +1939,7 @@ def test_attach_delivers_addendum_and_context(spawn_main, monkeypatch):
     import cockpit.spawn as spawn
 
     monkeypatch.setattr(spawn, "workspace_names", lambda: {"workspace:9": "ctx-attach"})
+    _workspace_at_worktree(monkeypatch, "workspace:9")
     spawn_main(
         [
             "ctx-attach",
@@ -2547,35 +2635,33 @@ def test_path_fallback_attaches_when_name_mismatches(
     assert "delivered prompt to existing workspace daemon-slug" in err
 
 
-def test_path_fallback_not_triggered_when_name_matches(
-    spawn_main, monkeypatch, cockpit_repo, tmp_path
+@pytest.mark.covers("spawn.name-match-at-worktree~1")
+@pytest.mark.parametrize("same_worktree", [True, False])
+def test_name_match_attaches_only_at_the_same_worktree(
+    spawn_main, monkeypatch, cockpit_repo, same_worktree
 ):
-    """When name lookup already hits, workspace_cwds() is never consulted."""
+    """A coworker's `fix-login` labels like the user's `khivi/fix-login`. A
+    name hit whose workspace sits elsewhere must not receive this prompt."""
     import cockpit.spawn as spawn
 
-    wt_path = cockpit_repo.repo.parent / "named-match"
+    wt_path = cockpit_repo.repo.parent / "fix-login-2"
     wt_path.mkdir(exist_ok=True)
-
-    cwds_called = []
-
-    def fake_cwds(*, include_self=False):
-        cwds_called.append(1)
-        return {}
-
+    mine = cockpit_repo.repo.parent / "fix-login"
+    mine.mkdir(exist_ok=True)
     monkeypatch.setattr(
-        spawn,
-        "resolve_worktree",
-        lambda *a, **kw: (wt_path, "khivi/named-match", False),
+        spawn, "resolve_worktree", lambda *a, **kw: (wt_path, "fix-login", False)
     )
-    monkeypatch.setattr(spawn, "workspace_names", lambda: {"ws:5": "named-match"})
-    monkeypatch.setattr(spawn, "workspace_cwds", fake_cwds)
-
-    code, _out, _err = spawn_main(["khivi/named-match", "--repo", "testrepo"])
-    assert code == 0
-    assert (
-        not cwds_called
-    ), "workspace_cwds must not be called when name already matched"
-    assert not any("new-workspace" in str(c) for c in spawn_main.cmux_calls)
+    monkeypatch.setattr(spawn, "workspace_names", lambda: {"ws:5": "fix-login"})
+    at = wt_path if same_worktree else mine
+    monkeypatch.setattr(
+        spawn, "workspace_cwds", lambda *, include_self=False: {"ws:5": at}
+    )
+    code, _out, err = spawn_main(["fix-login", "--repo", "testrepo", "--", "do Y"])
+    assert code == 0, err
+    spawned = any("new-workspace" in str(c) for c in spawn_main.cmux_calls)
+    sent_to_ws5 = any(c[2] == "ws:5" for c in _send_calls(spawn_main.cmux_calls))
+    assert spawned is not same_worktree
+    assert sent_to_ws5 is same_worktree
 
 
 def test_path_fallback_deduplicates_cwd_spawn(spawn_main, monkeypatch, tmp_path):

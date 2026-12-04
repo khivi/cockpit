@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -71,7 +72,7 @@ def snoozed_payload(pref: NudgePref | None) -> str:
 # ── JSON per-PR cache (cockpit's primary state) ────────────────────────────
 
 
-def _repo_slug(repo_name: str) -> str:
+def repo_slug(repo_name: str) -> str:
     """Filesystem-safe prefix for a repo's per-PR cache files (`owner/name`)."""
     return repo_name.replace("/", "_")
 
@@ -135,7 +136,7 @@ def write_pr_cache(
     `self_user`.
     """
     ensure_state_dirs()
-    path = CACHE_DIR / f"{_repo_slug(repo_name)}__pr-{pr.number}.json"
+    path = CACHE_DIR / f"{repo_slug(repo_name)}__pr-{pr.number}.json"
     payload = {
         "number": pr.number,
         "title": pr.title,
@@ -198,7 +199,7 @@ def restamp_pref(
 
     No-op when the snapshot is missing; the kicked cycle rebuilds it.
     """
-    path = CACHE_DIR / f"{_repo_slug(repo_name)}__pr-{number}.json"
+    path = CACHE_DIR / f"{repo_slug(repo_name)}__pr-{number}.json"
     try:
         payload = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -252,7 +253,7 @@ def find_pr_payload(branch: str, repo_name: str | None = None) -> dict | None:
     share `branch` (reused branch, old PR's JSON still cached), the
     highest-ranked one wins — see `_pr_payload_rank`.
     """
-    pattern = f"{_repo_slug(repo_name)}__pr-*.json" if repo_name else "*.json"
+    pattern = f"{repo_slug(repo_name)}__pr-*.json" if repo_name else "*.json"
     best: dict | None = None
     for _, payload in _iter_cache(pattern):
         if payload.get("branch") != branch:
@@ -302,7 +303,7 @@ def load_pr_payloads_by_branch(repo_name: str) -> dict[str, dict]:
     branch (the per-call cost is O(P); calling it per-PR is O(P^2)).
     """
     best: dict[str, dict] = {}
-    for _, payload in _iter_cache(f"{_repo_slug(repo_name)}__pr-*.json"):
+    for _, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
         branch = payload.get("branch")
         if not branch:
             continue
@@ -319,10 +320,21 @@ def load_pr_payloads() -> dict[str, dict]:
 
 def delete_pr_caches_for_branch(repo_name: str, branch: str) -> None:
     """Remove cached PR snapshots for `repo_name` whose payload `branch` matches."""
-    prefix = _repo_slug(repo_name)
+    prefix = repo_slug(repo_name)
     for path, data in _iter_cache(f"{prefix}__pr-*.json"):
         if data.get("branch") == branch:
             path.unlink(missing_ok=True)
+
+
+def drop_bare_name_pr_caches(owner: str, name: str) -> None:
+    """Unlink snapshots written before cache files carried the owner
+    (`<name>__pr-N.json`). Left in place, `find_pr_payload_for_cwd`, which
+    scans every snapshot, could prefer a stale one. The daemon rewrites every
+    live snapshot under the new name each slow tick, so nothing is lost."""
+    if repo_slug(f"{owner}/{name}") == name:
+        return
+    for path, _ in _iter_cache(f"{name}__pr-*.json"):
+        path.unlink(missing_ok=True)
 
 
 def prune_superseded_pr_caches(repo_name: str) -> list[Path]:
@@ -341,7 +353,7 @@ def prune_superseded_pr_caches(repo_name: str) -> list[Path]:
     rewritten current snapshots). Keyed by `repo_name` so one repo's cycle
     never touches another's snapshots.
     """
-    prefix = _repo_slug(repo_name)
+    prefix = repo_slug(repo_name)
     by_branch: dict[str, list[tuple[Path, dict]]] = {}
     for path, payload in _iter_cache(f"{prefix}__pr-*.json"):
         branch = payload.get("branch")
@@ -372,7 +384,7 @@ def prune_closed_pr_caches(
     Call only after a successful fetch, never on a failed one.
     """
     pruned: list[Path] = []
-    for path, payload in _iter_cache(f"{_repo_slug(repo_name)}__pr-*.json"):
+    for path, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
         if payload.get("number") in live or payload.get("branch") in wt_branches:
             continue
         path.unlink(missing_ok=True)
@@ -383,7 +395,9 @@ def prune_closed_pr_caches(
 # ── flat-file render cache (read by starship field printers) ───────────────
 
 
-FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / "cockpit-cache"
+# Per-user name and 0700: `gettempdir()` is a shared `/tmp` on Linux and under
+# a stripped launchd env, where another user could pre-create the directory.
+FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / f"cockpit-cache-{os.getuid()}"
 
 
 # ── ticket inbox payloads (one per org bucket) ─────────────────────────────
@@ -396,7 +410,7 @@ FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / "cockpit-cache"
 
 
 def _inbox_path(bucket: str) -> Path:
-    return CACHE_DIR / f"{_repo_slug(bucket)}__tickets.json"
+    return CACHE_DIR / f"{repo_slug(bucket)}__tickets.json"
 
 
 def write_ticket_inbox(bucket: str, tickets: list[dict]) -> None:
@@ -522,19 +536,31 @@ def load_spawn_failures() -> list[dict]:
 
 
 def _ensure_flat_cache_dir() -> Path:
-    FLAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    """The flat cache dir, created 0700. Raises PermissionError when it is a
+    symlink or another user's: its cells feed the footer and the TUI."""
+    FLAT_CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = FLAT_CACHE_DIR.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{FLAT_CACHE_DIR} is not a directory this user owns")
+    if st.st_mode & 0o077:
+        FLAT_CACHE_DIR.chmod(0o700)
     return FLAT_CACHE_DIR
 
 
 def atomic_write(path: Path, payload: str) -> None:
-    """Write `payload` to `path` via a PID-suffixed tmp + rename.
+    """Write `payload` to `path` via a unique tmp file + rename.
 
-    The PID suffix keeps concurrent writers (daemon + a renderer-spawned
-    refresher) from racing on the same tmp name — mirrors `_atomic_write_json`.
-    """
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(payload)
-    tmp.replace(path)
+    `mkstemp` creates the tmp exclusively, so concurrent writers (daemon + a
+    renderer-spawned refresher) never share one, and a link planted at a
+    predictable name is never followed."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.tmp.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(payload)
+        Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 # C0 controls, DEL, and the C1 block — every codepoint a terminal may read as
@@ -561,6 +587,26 @@ def strip_control(text: str) -> str:
     the terminal lays down.
     """
     return _CONTROL_RE.sub("�", text)
+
+
+# cockpit's own colour codes (`colors.py`): plain SGR, nothing else.
+_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_CONTROL_BUT_LINES_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_control_keep_sgr(text: str) -> str:
+    """`strip_control` for multi-line text that carries cockpit's own colour.
+
+    Tick output is rendered with `Text.from_ansi` and written raw to
+    watch.log, and it interpolates names a session can set (its workspace
+    name) and error text from gh and trackers. Only SGR colour, newlines and
+    tabs survive; an OSC 8 link or any other escape becomes U+FFFD."""
+    parts = _SGR_RE.split(text)
+    codes = _SGR_RE.findall(text)
+    out = [_CONTROL_BUT_LINES_RE.sub("�", parts[0])]
+    for code, part in zip(codes, parts[1:], strict=True):
+        out += [code, _CONTROL_BUT_LINES_RE.sub("�", part)]
+    return "".join(out)
 
 
 def read_text(path: Path) -> str:

@@ -70,3 +70,14 @@ def test_tag_consumers_require_main_ancestry_before_secrets(name: str) -> None:
     assert body.index(check) < min(
         body.index(m) for m in ("secrets.", "uv build") if m in body
     ), f"{name} checks ancestry after a secret or build step"
+
+
+@pytest.mark.covers("release.pinned-merge~1")
+def test_release_please_admin_merge_is_pinned_to_the_head_it_read() -> None:
+    """`--admin` skips review, so the merge must fail if the release branch
+    moved after this run wrote it."""
+    body = (WORKFLOWS_DIR / "release-please.yml").read_text(encoding="utf-8")
+    read = 'sha="$(gh pr view "$n" --json headRefOid -q .headRefOid)"'
+    merge = 'gh pr merge "$n" --squash --admin --match-head-commit "$sha"'
+    assert read in body and merge in body
+    assert body.index(read) < body.index("sleep 30") < body.index(merge)

@@ -79,6 +79,11 @@
 
 ## Palette, global keys, footer
 
+- [tui.output-escapes~1] Captured tick output keeps only SGR colour, newlines
+  and tabs before it reaches the Output overlay or watch.log. Any other escape,
+  an OSC 8 link included, becomes U+FFFD. The overlay applies the same filter
+  to every body it shows.
+
 - [palette.order~1] `discover` yields `COMMANDS` in tuple order. That order
   runs in-app overlays, then `$EDITOR`, then the browser pair. An entry
   appended to the end fails.

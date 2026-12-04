@@ -139,6 +139,7 @@ from cockpit.lib.daemon_signal import kick_running
 from cockpit.lib.gh import (
     fetch_pr_info,
     fetch_run_info,
+    head_is_foreign,
     pr_for_branch,
     repo_nwo,
     resolve_pr_branch,
@@ -150,6 +151,7 @@ from cockpit.lib.git import (
     collision_free,
     create_new_branch_worktree,
     create_worktree,
+    current_branch,
     exclude_plan_file,
     main_worktree_path,
     origin_host,
@@ -433,6 +435,16 @@ def _pr_author(pr_info: dict) -> str:
     nested lookup rather than assuming a dict.
     """
     return str((pr_info.get("author") or {}).get("login", "unknown"))
+
+
+def _foreign_tree(wt: Path) -> bool:
+    """Trust for `--cwd` / `--skill`, which name a directory, not a branch. A
+    git checkout on a branch is asked about like any head. A non-git dir or a
+    detached head has no PR to be someone else's."""
+    branch = current_branch(wt)
+    if not branch:
+        return False
+    return head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
 
 
 def _untrusted_head(pr_info: dict | None, me: str) -> bool:
@@ -1277,12 +1289,14 @@ def _run(args: argparse.Namespace) -> int:
             prompt = skill_prompt
         attached_wt = True
         branch_display = None
+        untrusted = _foreign_tree(wt)
     elif cwd and not branch and not pr_num:
         wt = Path(cwd).expanduser().resolve()
         if not short:
             short = slugify(wt.name)
         attached_wt = True
         branch_display = None
+        untrusted = _foreign_tree(wt)
     else:
         try:
             wt, branch, attached_wt = resolve_worktree(
@@ -1316,7 +1330,9 @@ def _run(args: argparse.Namespace) -> int:
             # Actions mode synthesizes a fresh `ci-...` branch, so query the
             # PR against the run's original headBranch instead.
             pr_lookup_branch = actions_head_branch or branch
-            pr_info = pr_for_branch(pr_lookup_branch, wt)
+            pr_info = pr_for_branch(
+                pr_lookup_branch, wt, self_user_for_host(origin_host(wt))
+            )
             if pr_info is not None:
                 pr_num = str(pr_info["number"])
                 author = _pr_author(pr_info)
@@ -1332,6 +1348,10 @@ def _run(args: argparse.Namespace) -> int:
             untrusted = True
         elif pr_info is not None:
             untrusted = _untrusted_head(pr_info, self_user_for_host(origin_host(wt)))
+        elif actions_run_info is None:
+            # No open PR, or gh could not say: `pr_for_branch` answers None for
+            # both, so ask about every PR on the head instead.
+            untrusted = head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
 
         if actions_run_info is not None:
             prompt = _actions_prompt(
@@ -1381,23 +1401,26 @@ def _run(args: argparse.Namespace) -> int:
     ws_name = tag_workspace_name(short, sidebar_tag)
     require_workspace_binary()
     ws_refs = workspace_names()  # {ref: name}
-    # Match by name first, then fall back to worktree path. The path check
-    # catches the case where the daemon already spawned a workspace for this
-    # worktree under a different slug (e.g. cockpit auto-spawned before the
-    # user ran cockpit new), preventing a duplicate workspace.
+    # Match by name, then by worktree path. The path match catches a workspace
+    # the daemon spawned for this worktree under a different slug. A name match
+    # must also sit at this worktree: the label drops the branch prefix and a
+    # ticket token, so a coworker's `fix-login` names the user's own
+    # `khivi/fix-login` session, and the prompt would be typed into it.
     existing_ref = next((ref for ref, n in ws_refs.items() if n == ws_name), None)
-    if existing_ref is None and wt is not None:
+    if wt is not None:
         try:
-            cwds = workspace_cwds()
             resolved_wt = wt.resolve()
-            existing_ref = next(
-                (ref for ref, cwd in cwds.items() if cwd.resolve() == resolved_wt),
-                None,
-            )
+            at_wt = {
+                ref
+                for ref, cwd in workspace_cwds(include_self=True).items()
+                if cwd.resolve() == resolved_wt
+            }
+        except Exception:
+            at_wt = set()  # cannot verify: never attach by name alone
+        if existing_ref not in at_wt:
+            existing_ref = next(iter(sorted(at_wt)), None)
             if existing_ref is not None:
                 ws_name = ws_refs.get(existing_ref, ws_name)
-        except Exception:  # noqa: S110 - best-effort cwd match, fails open to a fresh spawn
-            pass
     attached_ws = existing_ref is not None
     if existing_ref is None:
         # A configured `prompt_prefix` (e.g. a session-setup slash command)

@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import run
 from .constants import MAIN_BRANCHES
-from .git import slugify
+from .git import origin_host, slugify
 
 # A synthesized trunk-headed-PR branch (`pr-<N>-<slug>`, see `pr_worktree_branch`).
 # The `\d+` capture is the PR number the daemon rejoins to GitHub by (the head
@@ -23,7 +24,9 @@ from .git import slugify
 _SYNTH_PR_BRANCH_RE = re.compile(r"^pr-(\d+)-")
 
 
-def pr_worktree_branch(number: int | str, head_ref: str, base_ref: str) -> str:
+def pr_worktree_branch(
+    number: int | str, head_ref: str, base_ref: str, *, foreign_fork: bool = False
+) -> str:
     """Local worktree/branch identity for a PR.
 
     Normally a PR's head is a dedicated feature branch, used verbatim as the
@@ -37,7 +40,14 @@ def pr_worktree_branch(number: int | str, head_ref: str, base_ref: str) -> str:
     GitHub by number (`_relevant_pr_query`), and (b) whose `branch_label` strips
     the leading `pr-<N>-` token, so the workspace reads as the base feature it
     merges into (`feature/new_onboarding` → `new-onboarding`).
+
+    A `foreign_fork` head (cross-repo, not the user's) is synthesized the same
+    way from its own name: used verbatim it could match a local branch the user
+    owns, and the PR fetch would then fast-forward that branch onto the fork.
     """
+    if foreign_fork:
+        slug = slugify(head_ref.rsplit("/", 1)[-1])
+        return f"pr-{number}-{slug}" if slug else f"pr-{number}"
     if head_ref not in MAIN_BRANCHES:
         return head_ref
     slug = slugify(base_ref.rsplit("/", 1)[-1]) if base_ref else ""
@@ -220,7 +230,7 @@ _OPEN_PR_HEADS_QUERY = (
     "  search(query: $search, type: ISSUE, first: 100, after: $cursor) {\n"
     "    pageInfo { endCursor hasNextPage }\n"
     "    nodes { ... on PullRequest { number headRefName baseRefName "
-    "author { login } authorAssociation } }\n"
+    "isCrossRepository author { login } authorAssociation } }\n"
     "  }\n"
     "}"
 )
@@ -230,6 +240,14 @@ _OPEN_PR_HEADS_QUERY = (
 # (what `list_open_pr_heads` reads) returns bare `dependabot`; REST returns
 # `app/dependabot`; older payloads use `dependabot[bot]`. Match all three.
 _DEPENDABOT_LOGINS = {"dependabot", "dependabot[bot]", "app/dependabot"}
+
+
+def _foreign_fork(node: dict, author: str, self_user: str) -> bool:
+    """A cross-repo PR the user did not author. An unknown login counts as not
+    the user's, which only costs a synthesized branch name."""
+    if not node.get("isCrossRepository"):
+        return False
+    return not self_user or author.casefold() != self_user.casefold()
 
 
 def is_dependabot(login: str) -> bool:
@@ -255,7 +273,9 @@ class OpenPRHead:
     author_association: str = ""
 
 
-def list_open_pr_heads(owner: str, name: str, *, host: str = "") -> list[OpenPRHead]:
+def list_open_pr_heads(
+    owner: str, name: str, *, host: str = "", self_user: str = ""
+) -> list[OpenPRHead]:
     """Every open PR in the repo as (number, head branch, author login,
     authorAssociation).
 
@@ -286,7 +306,10 @@ def list_open_pr_heads(owner: str, name: str, *, host: str = "") -> list[OpenPRH
                 author = (node.get("author") or {}).get("login") or ""
                 association = node.get("authorAssociation") or ""
                 branch = pr_worktree_branch(
-                    node["number"], node["headRefName"], node.get("baseRefName") or ""
+                    node["number"],
+                    node["headRefName"],
+                    node.get("baseRefName") or "",
+                    foreign_fork=_foreign_fork(node, author, self_user),
                 )
                 out.append(OpenPRHead(node["number"], branch, author, association))
             info = page["pageInfo"]
@@ -298,8 +321,12 @@ def list_open_pr_heads(owner: str, name: str, *, host: str = "") -> list[OpenPRH
     return out
 
 
-def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
-    """Return {number,title,author,url} for an open PR on `branch`, else None."""
+def pr_for_branch(branch: str, repo_dir: Path, self_user: str) -> dict | None:
+    """Return {number,title,author,url} for an open PR on `branch`, else None.
+
+    A head name alone also matches someone else's fork PR (a fork opened from
+    its own `main`, say), whose title would then seed the user's session. Those
+    rows are skipped, as `_pr_from_node` drops them."""
     res = subprocess.run(
         [
             "gh",
@@ -310,9 +337,9 @@ def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
             "--state",
             "open",
             "--limit",
-            "1",
+            "20",
             "--json",
-            "number,title,author,url",
+            "number,title,author,url,isCrossRepository",
         ],
         capture_output=True,
         text=True,
@@ -324,7 +351,61 @@ def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
         rows = json.loads(res.stdout)
     except json.JSONDecodeError:
         return None
-    return rows[0] if rows else None
+    return next(
+        (
+            row
+            for row in rows
+            if not _foreign_fork(
+                row, ((row.get("author") or {}).get("login") or ""), self_user
+            )
+        ),
+        None,
+    )
+
+
+def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
+    """Whether any PR on head `branch`, in any state, is someone else's.
+
+    Gates a session launched with no PR payload in hand (orphan respawn, the
+    TUI `f` fallback): a foreign head must get review mode so its project
+    `.claude/` hooks never load. Fails closed — an unknown login or a failed
+    lookup counts as foreign, as `spawn._untrusted_head` does. So does a
+    detached worktree: `--head ""` would match every PR. A trunk branch is
+    never foreign: `pr_worktree_branch` renames a trunk-headed PR, so a local
+    `main` is the user's even when a fork opened a PR from its own `main`.
+    """
+    if branch in MAIN_BRANCHES:
+        return False
+    if not self_user or not branch:
+        return True
+    res = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            "author",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(repo_dir),
+    )
+    if res.returncode != 0:
+        return True
+    try:
+        rows = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return True
+    me = self_user.casefold()
+    return any(
+        ((row.get("author") or {}).get("login") or "").casefold() != me for row in rows
+    )
 
 
 def fetch_pr_state_for_branch(branch: str, repo_dir: Path) -> dict | None:
@@ -353,7 +434,7 @@ def fetch_pr_state_for_branch(branch: str, repo_dir: Path) -> dict | None:
             "--limit",
             "1",
             "--json",
-            "state,number",
+            "state,number,headRefOid",
         ],
         capture_output=True,
         text=True,
@@ -415,28 +496,46 @@ def fetch_run_info(
 def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
     """Resolve a PR number to its head branch name via gh CLI.
 
-    When `repo_dir` is given, both gh calls run with that as cwd so --repo
-    invocations target the right remote even from outside its tree.
+    When `repo_dir` is given, both gh calls run with that as cwd and with its
+    origin's host stated (`gh_env`): `-R <owner>/<name>` ignores the cwd, so on
+    a tenant repo it would otherwise read a same-named github.com PR.
     """
     cwd = str(repo_dir) if repo_dir else None
+    host = origin_host(repo_dir) if repo_dir else ""
+    env = gh_env(host)
 
     def _gh(args: list[str]) -> str:
-        res = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
+        res = subprocess.run(
+            ["gh", *args], capture_output=True, text=True, cwd=cwd, env=env
+        )
         return res.stdout.strip()
 
     nwo = _gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
     if not nwo:
         raise RuntimeError(f"could not resolve repo for PR #{pr_num}")
     out = _gh(
-        ["-R", nwo, "pr", "view", pr_num, "--json", "headRefName,baseRefName,number"]
+        [
+            "-R",
+            nwo,
+            "pr",
+            "view",
+            pr_num,
+            "--json",
+            "headRefName,baseRefName,number,isCrossRepository,author",
+        ]
     )
     if not out:
         raise RuntimeError(f"could not resolve PR #{pr_num} to a branch via gh")
     data = json.loads(out)
-    # Trunk-headed PRs get a synthesized `pr-<N>-<slug>` branch — see
-    # `pr_worktree_branch`. The head ref is used verbatim for the common case.
+    author = (data.get("author") or {}).get("login") or ""
+    me = self_user_for_host(host) if repo_dir else ""
+    # Trunk-headed and foreign fork PRs get a synthesized `pr-<N>-<slug>` branch
+    # — see `pr_worktree_branch`. The head ref is used verbatim otherwise.
     return pr_worktree_branch(
-        data["number"], data["headRefName"], data.get("baseRefName") or ""
+        data["number"],
+        data["headRefName"],
+        data.get("baseRefName") or "",
+        foreign_fork=_foreign_fork(data, author, me),
     )
 
 
@@ -581,10 +680,17 @@ def update_pull_request_branch(
     return True, new_oid
 
 
-def repo_nwo(repo_dir: Path) -> tuple[str, str]:
-    """(owner, name) from `gh repo view` run inside repo_dir."""
+def repo_identity(repo_dir: Path) -> tuple[str, str, str]:
+    """(owner, name, host) from one `gh repo view` run inside repo_dir; host is
+    "" for github.com.
+
+    Owner, name and host must come from the same resolver. gh resolves an
+    `~/.ssh/config` alias remote (`ghe:Eng/pkg.git`) to its tenant, which
+    `origin_host`'s regexes cannot, and pairing the tenant's owner/name with
+    github.com would query a same-named repo there. `origin_host` is the
+    fallback only when gh reports no url."""
     out = subprocess.run(
-        ["gh", "repo", "view", "--json", "owner,name"],
+        ["gh", "repo", "view", "--json", "owner,name,url"],
         capture_output=True,
         text=True,
         cwd=str(repo_dir),
@@ -592,7 +698,18 @@ def repo_nwo(repo_dir: Path) -> tuple[str, str]:
     if out.returncode != 0:
         raise RuntimeError(f"gh repo view failed in {repo_dir}: {out.stderr.strip()}")
     data = json.loads(out.stdout)
-    return data["owner"]["login"], data["name"]
+    url_host = (urlsplit(data.get("url") or "").hostname or "").lower()
+    if not url_host:
+        host = origin_host(repo_dir)
+    else:
+        host = "" if url_host == "github.com" else url_host
+    return data["owner"]["login"], data["name"], host
+
+
+def repo_nwo(repo_dir: Path) -> tuple[str, str]:
+    """(owner, name) from `gh repo view` run inside repo_dir."""
+    owner, name, _host = repo_identity(repo_dir)
+    return owner, name
 
 
 # The `display_issue` categories that warrant a nudge (and the TUI 🔔). A PR
@@ -750,10 +867,10 @@ _PR_FIELDS = """
   reviewThreads(first: 100) {
     nodes {
       isResolved
-      comments(first: 100) { nodes { author { login __typename } } }
+      comments(first: 100) { nodes { authorAssociation author { login __typename } } }
     }
   }
-  reviews(first: 100) { nodes { author { login __typename } state body } }
+  reviews(first: 100) { nodes { authorAssociation author { login __typename } state body } }
   commits(last: 1) {
     nodes { commit {
       checkSuites(first: 20) { nodes {
@@ -767,6 +884,25 @@ _PR_FIELDS = """
 """
 
 _PR_LIGHT_FIELDS = "number updatedAt"
+
+
+# Associations that can push to the repo. A comment or review from anyone else
+# on the user's own PR is not acted on: it would otherwise trigger a nudge and a
+# commit/push-authorized seed (`pr_authority.txt`).
+COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def _untrusted_other(node: dict, pr_author: str) -> bool:
+    """A comment or review by a human outside COLLABORATOR_ASSOCIATIONS.
+
+    Bots and null authors (Copilot inline comments) stay trusted: posting as a
+    Bot needs a GitHub App the repo admin installed."""
+    author = node.get("author")
+    if not _is_other(author, pr_author) or author is None:
+        return False
+    if author.get("__typename") == "Bot":
+        return False
+    return node.get("authorAssociation") not in COLLABORATOR_ASSOCIATIONS
 
 
 def _is_other(author: dict | None, pr_author: str) -> bool:
@@ -805,7 +941,13 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
     """
     total = unresolved = 0
     for t in pr_node["reviewThreads"]["nodes"]:
-        authors = [c.get("author") for c in t["comments"]["nodes"]]
+        # Drop untrusted comments first, so a stranger's reply neither raises a
+        # thread nor reads as an answer to a collaborator's comment.
+        authors = [
+            c.get("author")
+            for c in t["comments"]["nodes"]
+            if not _untrusted_other(c, pr_author)
+        ]
         non_self = [a for a in authors if _is_other(a, pr_author)]
         if not non_self:
             continue
@@ -819,7 +961,7 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
         if a.get("__typename") == "Bot":
             continue
         login = a.get("login")
-        if not login or login == pr_author:
+        if not login or login == pr_author or _untrusted_other(r, pr_author):
             continue
         latest_review[login] = r  # API order is chronological → last wins
     # Count each reviewer once, by their most-recent review only. A later
@@ -852,7 +994,9 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
     Falls back to each non-author reviewer's most recent *decision* review, with
     CHANGES_REQUESTED winning over APPROVED. A reported decision is trusted
     as-is: it accounts for required counts, code owners and dismissals, none of
-    which the review list alone can express.
+    which the review list alone can express. Like GitHub's own decision, the
+    fallback ignores reviewers who cannot push: on a public repo anyone can
+    submit a review.
     """
     reported = pr_node.get("reviewDecision")
     if reported:
@@ -863,7 +1007,7 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
         if a.get("__typename") == "Bot":
             continue
         login = a.get("login")
-        if not login or login == pr_author:
+        if not login or login == pr_author or _untrusted_other(r, pr_author):
             continue
         state = r.get("state")
         if state in _DECISION_STATES:

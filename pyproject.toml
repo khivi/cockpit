@@ -36,6 +36,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "real_backend: test may exec the real cmux/limux/cockpit binaries (e2e only)",
+    "real_merge_check: run teardown's real MERGED-history check instead of the stub",
     "covers(*ids): test claims the specs/ bullet(s) with these '<id>~<rev>' ids",
 ]
 

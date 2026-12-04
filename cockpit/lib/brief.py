@@ -121,9 +121,10 @@ def live(payloads: dict[str, dict], state: dict) -> dict[str, dict]:
 
 def open_keys(open_prs: dict[str, dict[int, str]]) -> set[str]:
     """Cache-file stems for `{owner/name: {number: title}}`. Files are named by
-    the bare repo name; keys without an owner are config labels and skipped."""
+    owner and name joined by `_`; keys without an owner are config labels
+    and skipped."""
     return {
-        f"{r.partition('/')[2]}__pr-{n}"
+        f"{r.replace('/', '_')}__pr-{n}"
         for r, prs in open_prs.items()
         if "/" in r
         for n in prs

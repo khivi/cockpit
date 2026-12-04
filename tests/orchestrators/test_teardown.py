@@ -18,6 +18,16 @@ from cockpit.orchestrators.teardown import (
     worktree_state_blockers,
 )
 from tests.asserts import read_actions
+from tests.conftest import _git
+
+
+@pytest.fixture(autouse=True)
+def _merge_landed(request, monkeypatch):
+    """Most tests here fake a MERGED verdict with no real history behind it;
+    treat that merge as landed. The history check has its own tests below."""
+    if request.node.get_closest_marker("real_merge_check"):
+        return
+    monkeypatch.setattr(teardown_mod, "_merge_landed_here", lambda *_a: True)
 
 
 def _patch_all(*, dirty=0, unlanded=0, pr_state=None, live=None):
@@ -880,3 +890,98 @@ def test_forced_teardown_refuses_when_dirty_state_unknown(
 def _clean_by_default(monkeypatch):
     """Tmp dirs here are not git repos; strict `count_dirty` would read them as unknown."""
     monkeypatch.setattr(teardown_mod, "count_dirty", lambda *_a, **_kw: 0)
+
+
+# ── a MERGED verdict must be this branch's merge (fork / same-named repo) ─────
+
+
+def _commit(repo, msg):
+    (repo / f"{msg}.txt").write_text(msg)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", msg)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _git_run(repo, *args):
+    _git(repo, *args)
+
+
+def _merged_branch(cockpit_repo):
+    """Branch khivi/x with one commit pushed (the PR head) and checked out."""
+    repo = cockpit_repo.repo
+    _git_run(repo, "remote", "set-head", "origin", "main")
+    _git_run(repo, "checkout", "-qb", "khivi/x")
+    head = _commit(repo, "feature")
+    _git_run(repo, "push", "-q", "origin", "khivi/x")
+    return repo, head
+
+
+def _resolve_live(repo, live):
+    with (
+        patch.object(teardown_mod, "find_pr_payload", return_value=None),
+        patch.object(teardown_mod, "fetch_pr_state_for_branch", return_value=live),
+    ):
+        return resolve_pr_state(repo, "khivi/x", "repo")
+
+
+@pytest.mark.real_merge_check
+@pytest.mark.covers("teardown.merged-is-this-branch~1")
+def test_merged_verdict_kept_when_the_pr_head_is_this_branch(cockpit_repo):
+    repo, head = _merged_branch(cockpit_repo)
+    live = {"state": "MERGED", "number": 7, "headRefOid": head}
+    assert _resolve_live(repo, live) == ("MERGED", 7)
+
+
+@pytest.mark.real_merge_check
+@pytest.mark.covers("teardown.merged-is-this-branch~1")
+def test_merged_verdict_dropped_for_a_head_not_in_history(cockpit_repo):
+    """A fork or same-named-repo PR merged under this branch name."""
+    repo, _head = _merged_branch(cockpit_repo)
+    live = {"state": "MERGED", "number": 7, "headRefOid": "f" * 40}
+    assert _resolve_live(repo, live) == ("", 7)
+
+
+@pytest.mark.real_merge_check
+@pytest.mark.covers("teardown.merged-is-this-branch~1")
+def test_merged_verdict_dropped_when_unpushed_work_sits_past_the_head(cockpit_repo):
+    repo, head = _merged_branch(cockpit_repo)
+    _commit(repo, "after-merge")
+    live = {"state": "MERGED", "number": 7, "headRefOid": head}
+    assert _resolve_live(repo, live) == ("", 7)
+    with (
+        patch.object(teardown_mod, "find_pr_payload", return_value=None),
+        patch.object(teardown_mod, "fetch_pr_state_for_branch", return_value=live),
+    ):
+        blockers = probe_blockers(repo, "khivi/x", "repo")
+    assert any("unlanded" in b for b in blockers), blockers
+
+
+@pytest.mark.real_merge_check
+@pytest.mark.covers("teardown.merged-is-this-branch~1")
+def test_merged_verdict_kept_after_pulling_main_on_top(cockpit_repo):
+    """Pulling main in adds a local merge commit and commits that are on a
+    remote; neither is work that only exists here."""
+    repo, head = _merged_branch(cockpit_repo)
+    _git_run(repo, "checkout", "-q", "main")
+    _commit(repo, "on-main")
+    _git_run(repo, "push", "-q", "origin", "main")
+    _git_run(repo, "checkout", "-q", "khivi/x")
+    _git_run(repo, "merge", "-q", "--no-ff", "--no-edit", "main")
+    live = {"state": "MERGED", "number": 7, "headRefOid": head}
+    assert _resolve_live(repo, live) == ("MERGED", 7)
+
+
+@pytest.mark.real_merge_check
+@pytest.mark.covers("teardown.merged-is-this-branch~1")
+def test_cached_merged_without_a_head_is_dropped(cockpit_repo):
+    repo, _head = _merged_branch(cockpit_repo)
+    with (
+        patch.object(
+            teardown_mod,
+            "find_pr_payload",
+            return_value={"state": "MERGED", "number": 9},
+        ),
+        patch.object(teardown_mod, "fetch_pr_state_for_branch") as live,
+    ):
+        assert resolve_pr_state(repo, "khivi/x", "repo") == ("", 9)
+    live.assert_not_called()

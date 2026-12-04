@@ -27,7 +27,7 @@ def nudges(tmp_path, monkeypatch):
     return nudges_mod
 
 
-def K(nudges, pr_number: int, repo: str = "acme") -> str:
+def K(nudges, pr_number: int, repo: str = "acme-org/acme") -> str:
     """The per-repo pref key these tests store under. Prefs are keyed
     `<repo>__<number>` because PR numbers collide across repos."""
     return str(nudges.pref_key(repo, pr_number))
@@ -111,7 +111,7 @@ def test_list_prefs_keys_by_stem_and_skips_garbage_files(nudges, tmp_path):
     (nudges.NUDGE_DIR / "3.json").write_text("not json")
 
     prefs = nudges.list_prefs()
-    assert set(prefs.keys()) == {"acme__1", "acme__2"}
+    assert set(prefs.keys()) == {"acme-org_acme__1", "acme-org_acme__2"}
 
 
 @pytest.mark.covers("nudge-prefs.repo-key~1")
@@ -332,3 +332,18 @@ def test_cli_status_reports_a_snooze(nudges, nudge_cli, capsys):
     nudges.save_pref(K(nudges, 84), nudges.NudgePref(snoozed=True, wake_on="0|"))
     assert nudge_cli.main(["status", "84"]) == 0
     assert "snoozed until a new comment or review" in capsys.readouterr().out
+
+
+@pytest.mark.covers("cache.repo-key-owner~1")
+def test_owner_keyed_pref_adopts_a_bare_name_pref_without_removing_it(nudges):
+    nudges.NUDGE_DIR.mkdir(parents=True, exist_ok=True)
+    bare = nudges.NUDGE_DIR / "api__12.json"
+    bare.write_text('{"muted": true}')
+    key_a = nudges.pref_key("orgA/api", 12)
+    key_b = nudges.pref_key("orgB/api", 12)
+    assert key_a != key_b
+    assert nudges.load_pref(key_a).muted is True
+    nudges.save_pref(key_a, nudges.NudgePref(muted=False))
+    assert nudges.load_pref(key_a).muted is False
+    assert nudges.load_pref(key_b).muted is True  # still adopts the old file
+    assert bare.exists()

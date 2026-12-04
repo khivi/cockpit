@@ -33,9 +33,12 @@ from cockpit.lib.gh import (
     fetch_pr_state_for_branch,
     gh_env,
     gh_self_user,
+    head_is_foreign,
     list_open_pr_heads,
     list_relevant_prs,
+    pr_for_branch,
     pr_worktree_branch,
+    repo_identity,
     repo_nwo,
     require_gh,
     resolve_pr_branch,
@@ -1216,3 +1219,206 @@ def test_the_ruleset_read_and_the_update_mutation_state_the_host():
     with patch("cockpit.lib.gh.subprocess.run", return_value=ok) as m:
         update_pull_request_branch("id", "oid", host="ghe.example.org")
     assert m.call_args.kwargs["env"]["GH_HOST"] == "ghe.example.org"
+
+
+# ── head_is_foreign: trust for a launch with no PR payload ────────────────────
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "me", "branch", "foreign"),
+    [
+        ('[{"author": {"login": "Khivi"}}]', 0, "khivi", "khivi/x", False),
+        ("[]", 0, "khivi", "khivi/x", False),
+        (
+            '[{"author": {"login": "khivi"}}, {"author": {"login": "mallory"}}]',
+            0,
+            "khivi",
+            "khivi/x",
+            True,
+        ),
+        ('[{"author": null}]', 0, "khivi", "khivi/x", True),
+        ("", 1, "khivi", "khivi/x", True),
+        ("not json", 0, "khivi", "khivi/x", True),
+        ("[]", 0, "", "khivi/x", True),
+        ("[]", 0, "khivi", "", True),
+    ],
+)
+def test_head_is_foreign_fails_closed(stdout, returncode, me, branch, foreign):
+    with patch(
+        "cockpit.lib.gh.subprocess.run", return_value=_completed(stdout, returncode)
+    ) as run:
+        assert head_is_foreign(branch, Path("/tmp/wt"), me) is foreign
+    if run.called:
+        args = run.call_args[0][0]
+        assert args[args.index("--head") + 1] == branch
+        assert args[args.index("--state") + 1] == "all"
+        assert "-R" not in args  # cwd-routed, so the repo's own host answers
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("trunk", ["main", "master"])
+def test_head_is_foreign_never_flags_a_trunk_branch(trunk):
+    with patch("cockpit.lib.gh.subprocess.run") as run:
+        assert head_is_foreign(trunk, Path("/tmp/wt"), "") is False
+    run.assert_not_called()
+
+
+# ── foreign fork heads get a synthesized branch (never a local branch name) ───
+
+
+@pytest.mark.covers("gh.fork-head~1")
+def test_pr_worktree_branch_synthesizes_a_foreign_fork_head():
+    assert (
+        pr_worktree_branch(12, "develop", "main", foreign_fork=True) == "pr-12-develop"
+    )
+    assert pr_worktree_branch(12, "alice/x", "main", foreign_fork=True) == "pr-12-x"
+    assert pr_worktree_branch(12, "develop", "main") == "develop"
+
+
+@pytest.mark.covers("gh.fork-head~1")
+def test_open_pr_heads_rename_only_other_peoples_forks():
+    def node(number, head, author, cross):
+        return {**_pr_head_node(number, head, author), "isCrossRepository": cross}
+
+    pages = [
+        _page(
+            [
+                node(1, "develop", "stranger", True),
+                node(2, "khivi/fork-work", "khivi", True),
+                node(3, "coworker/a", "coworker", False),
+            ]
+        )
+    ]
+    with patch("cockpit.lib.gh._graphql", side_effect=pages):
+        heads = list_open_pr_heads("o", "n", self_user="khivi")
+    assert [h.branch for h in heads] == [
+        "pr-1-develop",
+        "khivi/fork-work",
+        "coworker/a",
+    ]
+
+
+@pytest.mark.covers("gh.fork-head~1")
+@pytest.mark.parametrize(
+    ("author", "me", "branch"),
+    [
+        ("stranger", "khivi", "pr-7-develop"),
+        ("khivi", "khivi", "develop"),
+        ("khivi", "", "pr-7-develop"),
+    ],
+)
+def test_resolve_pr_branch_renames_a_foreign_fork(author, me, branch):
+    def fake_run(args, **kwargs):
+        if "nameWithOwner" in args:
+            return _completed("o/n")
+        return _completed(
+            json.dumps(
+                {
+                    "number": 7,
+                    "headRefName": "develop",
+                    "baseRefName": "main",
+                    "isCrossRepository": True,
+                    "author": {"login": author},
+                }
+            )
+        )
+
+    with (
+        patch("cockpit.lib.gh.subprocess.run", side_effect=fake_run),
+        patch("cockpit.lib.gh.origin_host", return_value=""),
+        patch("cockpit.lib.gh.self_user_for_host", return_value=me),
+    ):
+        assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == branch
+
+
+@pytest.mark.covers("spawn.related-pr-not-foreign~1")
+def test_pr_for_branch_skips_someone_elses_fork_pr():
+    rows = [
+        {
+            "number": 9,
+            "title": "INJECTED",
+            "author": {"login": "stranger"},
+            "url": "u9",
+            "isCrossRepository": True,
+        },
+        {
+            "number": 4,
+            "title": "mine",
+            "author": {"login": "khivi"},
+            "url": "u4",
+            "isCrossRepository": False,
+        },
+    ]
+    with patch(
+        "cockpit.lib.gh.subprocess.run", return_value=_completed(json.dumps(rows))
+    ) as run:
+        out = pr_for_branch("main", Path("/tmp/wt"), "khivi")
+    assert out is not None and out["number"] == 4
+    args = run.call_args[0][0]
+    assert "isCrossRepository" in args[args.index("--json") + 1]
+
+
+@pytest.mark.covers("spawn.related-pr-not-foreign~1")
+@pytest.mark.parametrize(
+    ("row", "me", "kept"),
+    [
+        ({"author": {"login": "coworker"}, "isCrossRepository": False}, "khivi", True),
+        ({"author": {"login": "khivi"}, "isCrossRepository": True}, "khivi", True),
+        ({"author": {"login": "khivi"}, "isCrossRepository": True}, "", False),
+        ({"author": {"login": "stranger"}, "isCrossRepository": True}, "khivi", False),
+    ],
+)
+def test_pr_for_branch_keeps_same_repo_and_own_fork_prs(row, me, kept):
+    with patch(
+        "cockpit.lib.gh.subprocess.run",
+        return_value=_completed(json.dumps([{"number": 1, **row}])),
+    ):
+        assert (pr_for_branch("feat", Path("/tmp/wt"), me) is not None) is kept
+
+
+@pytest.mark.covers("gh.host-from-origin~1")
+def test_resolve_pr_branch_states_the_tenant_host_on_every_gh_call():
+    seen = []
+
+    def fake_run(args, **kwargs):
+        seen.append((kwargs.get("env") or {}).get("GH_HOST"))
+        if "nameWithOwner" in args:
+            return _completed("eng/pkg")
+        return _completed(
+            json.dumps({"number": 7, "headRefName": "feat", "baseRefName": "main"})
+        )
+
+    with (
+        patch("cockpit.lib.gh.subprocess.run", side_effect=fake_run),
+        patch("cockpit.lib.gh.origin_host", return_value="tenant.ghe.com"),
+        patch("cockpit.lib.gh.self_user_for_host", return_value="khivi"),
+    ):
+        assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == "feat"
+    assert seen == ["tenant.ghe.com", "tenant.ghe.com"]
+
+
+@pytest.mark.covers("gh.host-from-gh~1")
+@pytest.mark.parametrize(
+    ("url", "fallback", "host"),
+    [
+        ("https://github.com/o/n", "ignored", ""),
+        ("https://tenant.ghe.com/Eng/pkg", "", "tenant.ghe.com"),
+        ("https://GHE.Example.org/Eng/pkg", "", "ghe.example.org"),
+        ("", "ghe.example.org", "ghe.example.org"),
+    ],
+)
+def test_repo_identity_takes_the_host_from_gh_not_the_remote_text(url, fallback, host):
+    """An ssh alias remote (`ghe:Eng/pkg.git`) defeats origin_host's regexes,
+    but gh resolves it; owner/name/host must all come from that one answer."""
+    payload = {"owner": {"login": "Eng"}, "name": "pkg", "url": url}
+    with (
+        patch(
+            "cockpit.lib.gh.subprocess.run",
+            return_value=_completed(json.dumps(payload)),
+        ),
+        patch("cockpit.lib.gh.origin_host", return_value=fallback) as fb,
+    ):
+        assert repo_identity(Path("/tmp/wt")) == ("Eng", "pkg", host)
+        assert repo_nwo(Path("/tmp/wt")) == ("Eng", "pkg")
+    assert fb.called is (not url)
