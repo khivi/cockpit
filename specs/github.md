@@ -41,6 +41,10 @@
   the null-`reviewDecision` fallback once. No renderer or gate re-derives an
   approval.
 
+- [gh.review-decision-trusted~1] The null-`reviewDecision` fallback counts
+  only reviews from an owner, member or collaborator. A stranger's approval or
+  change request never sets the verdict.
+
 - [gh.trusted-commenter~1] On the user's own PR, a thread comment or review
   counts toward `unaddressed` only from an owner, member, collaborator, bot or
   null author. Anyone else's comment is dropped before counting. Their reply

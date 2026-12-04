@@ -970,7 +970,9 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
     Falls back to each non-author reviewer's most recent *decision* review, with
     CHANGES_REQUESTED winning over APPROVED. A reported decision is trusted
     as-is: it accounts for required counts, code owners and dismissals, none of
-    which the review list alone can express.
+    which the review list alone can express. Like GitHub's own decision, the
+    fallback ignores reviewers who cannot push: on a public repo anyone can
+    submit a review.
     """
     reported = pr_node.get("reviewDecision")
     if reported:
@@ -981,7 +983,7 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
         if a.get("__typename") == "Bot":
             continue
         login = a.get("login")
-        if not login or login == pr_author:
+        if not login or login == pr_author or _untrusted_other(r, pr_author):
             continue
         state = r.get("state")
         if state in _DECISION_STATES:

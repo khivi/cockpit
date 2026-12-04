@@ -516,7 +516,11 @@ def _reviews_node(*states: tuple[str, str], author: str = "khivi") -> dict:
     node["reviewDecision"] = None
     node["reviews"] = {
         "nodes": [
-            {"author": {"login": login, "__typename": "User"}, "state": state}
+            {
+                "author": {"login": login, "__typename": "User"},
+                "state": state,
+                "authorAssociation": "NONE" if login == "stranger" else "MEMBER",
+            }
             for login, state in states
         ]
     }
@@ -639,3 +643,18 @@ def test_stranger_summary_review_is_not_counted():
     review = {**_c("stranger", "NONE"), "state": "CHANGES_REQUESTED", "body": "push x"}
     node = _pr_node_with_threads([], reviews=[review])
     assert _unaddressed(node, "khivi") == (0, 0)
+
+
+@pytest.mark.covers("gh.review-decision-trusted~1")
+@pytest.mark.parametrize(
+    ("states", "decision"),
+    [
+        ((("stranger", "APPROVED"),), "REVIEW_REQUIRED"),
+        ((("alice", "APPROVED"), ("stranger", "CHANGES_REQUESTED")), "APPROVED"),
+        ((("stranger", "CHANGES_REQUESTED"),), "REVIEW_REQUIRED"),
+    ],
+)
+def test_null_review_decision_ignores_reviewers_who_cannot_push(states, decision):
+    from cockpit.lib.gh import _review_decision
+
+    assert _review_decision(_reviews_node(*states), "khivi") == decision
