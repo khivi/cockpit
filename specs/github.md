@@ -37,6 +37,11 @@
   the null-`reviewDecision` fallback once. No renderer or gate re-derives an
   approval.
 
+- [gh.trusted-commenter~1] On the user's own PR, a thread comment or review
+  counts toward `unaddressed` only from an owner, member, collaborator, bot or
+  null author. Anyone else's comment is dropped before counting. Their reply
+  neither raises a thread nor answers a collaborator's comment.
+
 ## CI rollup
 
 - [gh.ci-superseded-run~1] Given a failed run of a workflow and a later passing

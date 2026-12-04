@@ -223,6 +223,7 @@ def test_unaddressed_human_comment_review_counted():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "COMMENTED",
             "body": "Missing permissions block; daily-summary is broken.",
         }
@@ -237,6 +238,7 @@ def test_unaddressed_human_changes_requested_review_counted():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "CHANGES_REQUESTED",
             "body": "Please fix the SARIF upload.",
         }
@@ -252,6 +254,7 @@ def test_unaddressed_human_approved_review_not_unresolved():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "APPROVED",
             "body": "LGTM, nice work.",
         }
@@ -269,11 +272,13 @@ def test_unaddressed_later_approval_clears_earlier_comment():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "COMMENTED",
             "body": "A few concerns here.",
         },
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "APPROVED",
             "body": "Resolved, approving.",
         },
@@ -290,11 +295,13 @@ def test_unaddressed_same_reviewer_multiple_reviews_counted_once():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "COMMENTED",
             "body": "First pass: concern A.",
         },
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "CHANGES_REQUESTED",
             "body": "Second pass: concern B still stands.",
         },
@@ -310,6 +317,7 @@ def test_unaddressed_empty_body_comment_not_unresolved():
     reviews = [
         {
             "author": {"login": "alice", "__typename": "User"},
+            "authorAssociation": "MEMBER",
             "state": "COMMENTED",
             "body": "",
         }
@@ -588,3 +596,46 @@ def test_reported_review_decision_is_trusted_over_the_reviews():
     pr = _pr_from_node(node)
     assert pr is not None
     assert pr.review_decision == "REVIEW_REQUIRED"
+
+
+def _c(login, assoc, typename="User"):
+    return {
+        "authorAssociation": assoc,
+        "author": {"login": login, "__typename": typename},
+    }
+
+
+def _thread_of(*comments, resolved=False):
+    return {"isResolved": resolved, "comments": {"nodes": list(comments)}}
+
+
+@pytest.mark.covers("gh.trusted-commenter~1")
+@pytest.mark.parametrize(
+    ("comment", "counted"),
+    [
+        (_c("stranger", "NONE"), False),
+        (_c("drive-by", "CONTRIBUTOR"), False),
+        (_c("newbie", "FIRST_TIME_CONTRIBUTOR"), False),
+        (_c("alice", "COLLABORATOR"), True),
+        (_c("bob", "MEMBER"), True),
+        (_c("coderabbitai", "NONE", typename="Bot"), True),
+    ],
+)
+def test_unaddressed_counts_only_trusted_commenters(comment, counted):
+    node = _pr_node_with_threads([_thread_of(comment)])
+    assert _unaddressed(node, "khivi") == ((1, 1) if counted else (0, 0))
+
+
+@pytest.mark.covers("gh.trusted-commenter~1")
+def test_stranger_reply_does_not_answer_a_collaborator_thread():
+    node = _pr_node_with_threads(
+        [_thread_of(_c("alice", "COLLABORATOR"), _c("stranger", "NONE"))]
+    )
+    assert _unaddressed(node, "khivi") == (1, 1)
+
+
+@pytest.mark.covers("gh.trusted-commenter~1")
+def test_stranger_summary_review_is_not_counted():
+    review = {**_c("stranger", "NONE"), "state": "CHANGES_REQUESTED", "body": "push x"}
+    node = _pr_node_with_threads([], reviews=[review])
+    assert _unaddressed(node, "khivi") == (0, 0)

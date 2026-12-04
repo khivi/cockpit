@@ -117,6 +117,7 @@ from cockpit.lib.config import (
 )
 from cockpit.lib.constants import MAIN_BRANCHES
 from cockpit.lib.gh import (
+    COLLABORATOR_ASSOCIATIONS,
     PR,
     OpenPRHead,
     branch_dismisses_stale_reviews,
@@ -2350,10 +2351,6 @@ def _bg_spawn_pr(
     )
 
 
-# `authorAssociation` values (from `list_open_pr_heads`) that count as a repo
-# collaborator for the `review_prs` external-contributor gate below.
-_COLLABORATOR_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
-
 # Seconds a worktree is left alone after it appears on disk before this cycle
 # will attach a workspace to it. See `_too_young_to_adopt`.
 _SPAWN_ADOPT_GRACE_SECONDS = 120.0
@@ -2453,7 +2450,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 continue  # dependabot PR, `dependabot` flag off — don't spawn
             if (
                 not allow_external
-                and cand.author_association not in _COLLABORATOR_ASSOCIATIONS
+                and cand.author_association not in COLLABORATOR_ASSOCIATIONS
             ):
                 continue  # external contributor, `review_external` off — don't spawn
             if cand.branch in existing_branches:

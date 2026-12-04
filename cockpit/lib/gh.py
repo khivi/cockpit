@@ -795,10 +795,10 @@ _PR_FIELDS = """
   reviewThreads(first: 100) {
     nodes {
       isResolved
-      comments(first: 100) { nodes { author { login __typename } } }
+      comments(first: 100) { nodes { authorAssociation author { login __typename } } }
     }
   }
-  reviews(first: 100) { nodes { author { login __typename } state body } }
+  reviews(first: 100) { nodes { authorAssociation author { login __typename } state body } }
   commits(last: 1) {
     nodes { commit {
       checkSuites(first: 20) { nodes {
@@ -812,6 +812,25 @@ _PR_FIELDS = """
 """
 
 _PR_LIGHT_FIELDS = "number updatedAt"
+
+
+# Associations that can push to the repo. A comment or review from anyone else
+# on the user's own PR is not acted on: it would otherwise trigger a nudge and a
+# commit/push-authorized seed (`pr_authority.txt`).
+COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def _untrusted_other(node: dict, pr_author: str) -> bool:
+    """A comment or review by a human outside COLLABORATOR_ASSOCIATIONS.
+
+    Bots and null authors (Copilot inline comments) stay trusted: posting as a
+    Bot needs a GitHub App the repo admin installed."""
+    author = node.get("author")
+    if not _is_other(author, pr_author) or author is None:
+        return False
+    if author.get("__typename") == "Bot":
+        return False
+    return node.get("authorAssociation") not in COLLABORATOR_ASSOCIATIONS
 
 
 def _is_other(author: dict | None, pr_author: str) -> bool:
@@ -850,7 +869,13 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
     """
     total = unresolved = 0
     for t in pr_node["reviewThreads"]["nodes"]:
-        authors = [c.get("author") for c in t["comments"]["nodes"]]
+        # Drop untrusted comments first, so a stranger's reply neither raises a
+        # thread nor reads as an answer to a collaborator's comment.
+        authors = [
+            c.get("author")
+            for c in t["comments"]["nodes"]
+            if not _untrusted_other(c, pr_author)
+        ]
         non_self = [a for a in authors if _is_other(a, pr_author)]
         if not non_self:
             continue
@@ -864,7 +889,7 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
         if a.get("__typename") == "Bot":
             continue
         login = a.get("login")
-        if not login or login == pr_author:
+        if not login or login == pr_author or _untrusted_other(r, pr_author):
             continue
         latest_review[login] = r  # API order is chronological → last wins
     # Count each reviewer once, by their most-recent review only. A later
