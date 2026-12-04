@@ -80,6 +80,10 @@
   workspace by name only when that workspace sits at the target worktree. A
   same-named workspace elsewhere gets no prompt, and a fresh one is spawned. An
   unreadable workspace list counts as elsewhere.
+- [spawn.related-pr-not-foreign~1] A spawn without `--pr` attaches an open
+  PR found by head name only when that PR is not someone else's fork PR. A
+  stranger's fork PR never seeds the session's prompt. An unknown login counts
+  as someone else's.
 - [spawn.deny-tools~1] Given `deny_tools` rules globally and on the repo, every
   claude launch carries their union as `permissions.deny` flag settings. A
   repo's list never drops a global rule. Every launch path must pass a deny

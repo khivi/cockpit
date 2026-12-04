@@ -36,6 +36,7 @@ from cockpit.lib.gh import (
     head_is_foreign,
     list_open_pr_heads,
     list_relevant_prs,
+    pr_for_branch,
     pr_worktree_branch,
     repo_nwo,
     require_gh,
@@ -1328,3 +1329,48 @@ def test_resolve_pr_branch_renames_a_foreign_fork(author, me, branch):
         patch("cockpit.lib.gh.self_user_for_host", return_value=me),
     ):
         assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == branch
+
+
+@pytest.mark.covers("spawn.related-pr-not-foreign~1")
+def test_pr_for_branch_skips_someone_elses_fork_pr():
+    rows = [
+        {
+            "number": 9,
+            "title": "INJECTED",
+            "author": {"login": "stranger"},
+            "url": "u9",
+            "isCrossRepository": True,
+        },
+        {
+            "number": 4,
+            "title": "mine",
+            "author": {"login": "khivi"},
+            "url": "u4",
+            "isCrossRepository": False,
+        },
+    ]
+    with patch(
+        "cockpit.lib.gh.subprocess.run", return_value=_completed(json.dumps(rows))
+    ) as run:
+        out = pr_for_branch("main", Path("/tmp/wt"), "khivi")
+    assert out is not None and out["number"] == 4
+    args = run.call_args[0][0]
+    assert "isCrossRepository" in args[args.index("--json") + 1]
+
+
+@pytest.mark.covers("spawn.related-pr-not-foreign~1")
+@pytest.mark.parametrize(
+    ("row", "me", "kept"),
+    [
+        ({"author": {"login": "coworker"}, "isCrossRepository": False}, "khivi", True),
+        ({"author": {"login": "khivi"}, "isCrossRepository": True}, "khivi", True),
+        ({"author": {"login": "khivi"}, "isCrossRepository": True}, "", False),
+        ({"author": {"login": "stranger"}, "isCrossRepository": True}, "khivi", False),
+    ],
+)
+def test_pr_for_branch_keeps_same_repo_and_own_fork_prs(row, me, kept):
+    with patch(
+        "cockpit.lib.gh.subprocess.run",
+        return_value=_completed(json.dumps([{"number": 1, **row}])),
+    ):
+        assert (pr_for_branch("feat", Path("/tmp/wt"), me) is not None) is kept

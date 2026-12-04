@@ -1330,7 +1330,9 @@ def _run(args: argparse.Namespace) -> int:
             # Actions mode synthesizes a fresh `ci-...` branch, so query the
             # PR against the run's original headBranch instead.
             pr_lookup_branch = actions_head_branch or branch
-            pr_info = pr_for_branch(pr_lookup_branch, wt)
+            pr_info = pr_for_branch(
+                pr_lookup_branch, wt, self_user_for_host(origin_host(wt))
+            )
             if pr_info is not None:
                 pr_num = str(pr_info["number"])
                 author = _pr_author(pr_info)

@@ -320,8 +320,12 @@ def list_open_pr_heads(
     return out
 
 
-def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
-    """Return {number,title,author,url} for an open PR on `branch`, else None."""
+def pr_for_branch(branch: str, repo_dir: Path, self_user: str) -> dict | None:
+    """Return {number,title,author,url} for an open PR on `branch`, else None.
+
+    A head name alone also matches someone else's fork PR (a fork opened from
+    its own `main`, say), whose title would then seed the user's session. Those
+    rows are skipped, as `_pr_from_node` drops them."""
     res = subprocess.run(
         [
             "gh",
@@ -332,9 +336,9 @@ def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
             "--state",
             "open",
             "--limit",
-            "1",
+            "20",
             "--json",
-            "number,title,author,url",
+            "number,title,author,url,isCrossRepository",
         ],
         capture_output=True,
         text=True,
@@ -346,7 +350,16 @@ def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
         rows = json.loads(res.stdout)
     except json.JSONDecodeError:
         return None
-    return rows[0] if rows else None
+    return next(
+        (
+            row
+            for row in rows
+            if not _foreign_fork(
+                row, ((row.get("author") or {}).get("login") or ""), self_user
+            )
+        ),
+        None,
+    )
 
 
 def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
