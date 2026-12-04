@@ -1,7 +1,8 @@
 import re
+import string
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from cockpit.lib.cache import strip_control
@@ -10,21 +11,30 @@ from cockpit.lib.gh import (
     _SYNTH_PR_BRANCH_RE,
     PR,
     _one_pr_per_branch,
-    _pr_rank,
     pr_worktree_branch,
 )
 from cockpit.lib.git import slugify
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
+# Arbitrary unicode rarely yields long ASCII runs, which is where the length cap bites.
+_branchy = st.one_of(
+    st.text(), st.text(alphabet=string.ascii_letters + string.digits + "-_/ .")
+)
 
 
-@given(st.text(), st.integers(min_value=1, max_value=60))
+@given(_branchy, st.integers(min_value=1, max_value=60))
+@example("ab-cd", 3)  # the cap lands on a separator
 def test_slugify_is_a_clean_bounded_idempotent_slug(s, max_len):
     out = slugify(s, max_len)
     assert _SLUG.match(out)
     assert len(out) <= max_len
     assert slugify(out, max_len) == out
+
+
+@given(st.text(alphabet=string.ascii_letters + string.digits + "-_/ ."))
+def test_slugify_ignores_ascii_case(s):
+    assert slugify(s.upper()) == slugify(s.lower()) == slugify(s)
 
 
 @given(st.integers(min_value=1), st.text(), st.text())
@@ -42,6 +52,17 @@ def test_trunk_head_never_becomes_the_branch_and_keeps_its_number(number, head, 
         out == f"pr-{number}" or int(_SYNTH_PR_BRANCH_RE.match(out).group(1)) == number
     )
     assert _SLUG.match(out)
+
+
+@given(
+    st.integers(min_value=1),
+    st.sampled_from(sorted(MAIN_BRANCHES)),
+    _branchy,
+    st.text(alphabet=string.ascii_letters + string.digits, min_size=1),
+)
+def test_trunk_head_names_the_last_segment_of_its_base(number, head, prefix, leaf):
+    expected = f"pr-{number}-{slugify(leaf)}"
+    assert pr_worktree_branch(number, head, f"{prefix}/{leaf}") == expected
 
 
 @pytest.mark.covers("cache.strip-control~1")
@@ -94,5 +115,10 @@ def test_one_pr_per_branch_keeps_the_top_ranked_pr_of_each_branch_in_order(prs):
     assert len({p.branch for p in named}) == len(named)
     assert {p.branch for p in named} == {p.branch for p in prs if p.branch}
     for p in named:
-        assert _pr_rank(p) == max(_pr_rank(q) for q in prs if q.branch == p.branch)
+        rivals = [q for q in prs if q.branch == p.branch]
+        pool = [q for q in rivals if q.state == "OPEN"] or rivals
+        assert p in pool
+        newest = max(q.updated_at for q in pool)
+        assert p.updated_at == newest
+        assert p.number == max(q.number for q in pool if q.updated_at == newest)
     assert [p for p in out if not p.branch] == [p for p in prs if not p.branch]
