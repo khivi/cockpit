@@ -55,7 +55,7 @@ def test_cli_footer_flag_runs_only_footer_setup(tmp_path, monkeypatch):
 
     settings = _json.loads((tmp_path / ".claude" / "settings.json").read_text())
     assert settings["statusLine"]["type"] == "command"
-    assert settings["statusLine"]["command"].endswith("-m cockpit.cli statusline")
+    assert settings["statusLine"]["command"].endswith(" -P -m cockpit.cli statusline")
 
 
 def test_cli_watch_does_not_touch_footer_files(tmp_path, monkeypatch):

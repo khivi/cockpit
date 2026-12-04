@@ -43,6 +43,9 @@ and the rationale behind each rule.
   `lib/starship.py` references no `subprocess` and no `atomic_write`. It
   imports nothing from `gh`. It touches nothing in `git.py` beyond the
   `GitStatusCounts` data type.
+- [cache.cwd-safe-python~1] The baked statusLine and starship commands run
+  the interpreter with `-P`, so a `cockpit/` package in the cwd is never
+  imported. Re-pinning an older pin adds `-P`.
 
 - [cache.session-answer~1] The fast tick writes each worktree's newest
   `Completed` notification body and its read state, matched by exact cwd.

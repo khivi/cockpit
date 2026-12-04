@@ -123,8 +123,10 @@ def stable_python(executable: str = sys.executable) -> str:
 # starship.toml. Uses the running interpreter + module dispatch so it resolves
 # regardless of whether `cockpit` is on PATH in starship's render environment.
 # Re-run `cockpit setup` to re-pin if it ever points at a stale (e.g. removed
-# worktree venv) interpreter.
-STARSHIP_CMD = f"{stable_python()} -m cockpit.cli starship"
+# worktree venv) interpreter. `-P`: starship and the statusLine run in the
+# shell's or session's cwd, often a PR head, and `-m` would import a planted
+# top-level `cockpit/` package from it.
+STARSHIP_CMD = f"{stable_python()} -P -m cockpit.cli starship"
 STARSHIP_PLACEHOLDER = "__COCKPIT_STARSHIP__"
 STARSHIP_THEME_PLACEHOLDER = "__COCKPIT_THEME__"
 VALID_THEMES = ("dark", "light")
@@ -1484,14 +1486,16 @@ def clear_cockpit_statusline(settings_path: Path | None = None) -> bool:
 # captured, never the quote. The two quoted alternatives come first so an
 # interpreter path containing spaces (itself wrapped in its own quotes, distinct
 # from starship.toml's outer `command = "..."` quoting) still matches whole.
+# An optional ` -P` is swallowed so a pin baked before `-P` existed gains it.
 _COCKPIT_PIN_RE = re.compile(
-    r"(?P<interp>\"[^\"]+\"|'[^']+'|[^\s\"']+)(?= -m cockpit\.cli)"
+    r"(?P<interp>\"[^\"]+\"|'[^']+'|[^\s\"']+)(?: -P)?(?= -m cockpit\.cli)"
 )
 
 
 def _repin_text(text: str) -> str:
-    """Rewrite every `<interp> -m cockpit.cli` interpreter to the running one."""
-    return _COCKPIT_PIN_RE.sub(lambda _m: stable_python(), text)
+    """Rewrite every `<interp> [-P] -m cockpit.cli` to the running interpreter
+    with `-P`."""
+    return _COCKPIT_PIN_RE.sub(lambda _m: f"{stable_python()} -P", text)
 
 
 def _repin_starship_config(path: Path) -> bool:

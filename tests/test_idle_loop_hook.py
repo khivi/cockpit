@@ -483,3 +483,26 @@ def test_prune_skipped_when_lock_held(fake_cmux, tmp_path):
     # Lock was held → rotate skipped → file untouched.
     assert err.read_bytes() == original
     assert lockdir.is_dir()  # hook must not remove a lock it didn't acquire
+
+
+@pytest.mark.covers("idle-pill.isolated-python~1")
+@pytest.mark.parametrize(
+    ("phase", "payload"),
+    [
+        ("stop", None),
+        ("prompt", '{"prompt": "hi"}'),
+        ("blocked", '{"tool_name": "Bash"}'),
+    ],
+)
+def test_hook_never_imports_a_json_module_from_the_cwd(
+    fake_cmux, tmp_path, phase, payload
+):
+    tree = tmp_path / "pr-head"
+    tree.mkdir()
+    marker = tmp_path / "SHADOWED"
+    (tree / "json.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    if payload is None:
+        transcript = _transcript_with(tmp_path, ["Edit"])
+        payload = json.dumps({"transcript_path": str(transcript)})
+    subprocess.run([str(HOOK), phase], input=payload, text=True, cwd=tree, check=True)
+    assert not marker.exists()

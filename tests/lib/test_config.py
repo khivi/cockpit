@@ -1975,7 +1975,7 @@ def test_repin_starship_swaps_only_the_interpreter(tmp_path):
     )
     assert config_mod._repin_starship_config(toml) is True
     body = toml.read_text()
-    assert f"{sys.executable} -m cockpit.cli starship model" in body
+    assert f"{sys.executable} -P -m cockpit.cli starship model" in body
     assert "/old/Cellar/cockpit/1.0" not in body
     # The quote and the user's unrelated edit are untouched.
     assert 'command = "' in body
@@ -1989,14 +1989,30 @@ def test_repin_text_handles_quoted_interpreter_with_spaces():
     stale = "'/Users/my user/old py' -m cockpit.cli starship model"
     assert (
         config_mod._repin_text(stale)
-        == f"{sys.executable} -m cockpit.cli starship model"
+        == f"{sys.executable} -P -m cockpit.cli starship model"
     )
 
 
 def test_repin_starship_noop_when_current(tmp_path):
     toml = tmp_path / "starship.toml"
-    toml.write_text(f'command = "{sys.executable} -m cockpit.cli starship model"\n')
+    toml.write_text(f'command = "{sys.executable} -P -m cockpit.cli starship model"\n')
     assert config_mod._repin_starship_config(toml) is False
+
+
+@pytest.mark.covers("cache.cwd-safe-python~1")
+def test_repin_adds_safe_path_flag_to_a_current_pin_without_it(tmp_path):
+    toml = tmp_path / "starship.toml"
+    toml.write_text(f'command = "{sys.executable} -m cockpit.cli starship model"\n')
+    assert config_mod._repin_starship_config(toml) is True
+    assert f"{sys.executable} -P -m cockpit.cli starship model" in toml.read_text()
+
+
+@pytest.mark.covers("cache.cwd-safe-python~1")
+def test_starship_command_runs_with_safe_path_flag():
+    assert (
+        f"{config_mod.stable_python()} -P -m cockpit.cli starship"
+        == config_mod.STARSHIP_CMD
+    )
 
 
 def test_repin_starship_skips_symlink(tmp_path):
@@ -2022,7 +2038,7 @@ def test_repin_statusline_swaps_cockpit_shim(tmp_path):
     )
     assert config_mod._repin_statusline(settings) is True
     cmd = json.loads(settings.read_text())["statusLine"]["command"]
-    assert cmd == f"{sys.executable} -m cockpit.cli statusline"
+    assert cmd == f"{sys.executable} -P -m cockpit.cli statusline"
 
 
 def test_repin_statusline_ignores_user_statusline(tmp_path):

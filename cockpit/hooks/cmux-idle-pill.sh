@@ -156,7 +156,9 @@ loop_active_in_transcript() {
   # the Stop-hook JSON payload (passed as $1) contains a ScheduleWakeup or
   # CronCreate tool_use. Heredoc feeds the python script via stdin, so we pass
   # the JSON payload as argv[1] rather than stdin to avoid the collision.
-  python3 - "$1" 2>/dev/null <<'PY'
+  # -I on every helper: the hook runs in the session cwd, which may be a PR
+  # head, and `python3 -` would import a planted json.py from it.
+  python3 -I - "$1" 2>/dev/null <<'PY'
 import json, sys, os
 try:
     payload = json.loads(sys.argv[1])
@@ -187,7 +189,7 @@ background_agent_running() {
   # Exits 0 iff the Stop payload ($1) lists a running subagent or workflow in
   # `background_tasks`: the main turn ended but work continues and will report
   # back. A running `shell` task (a dev server) does not count.
-  python3 - "$1" 2>/dev/null <<'PY'
+  python3 -I - "$1" 2>/dev/null <<'PY'
 import json, sys
 try:
     tasks = json.loads(sys.argv[1]).get("background_tasks") or []
@@ -207,7 +209,7 @@ no_turn_builtin() {
   # clearing `idle=` would strand it. An allowlist, never "starts with /":
   # custom commands and skills (/review, /loop, /cockpit-seed) run full turns,
   # and a stale `idle=` mid-turn lets nudge_if_idle type into a busy session.
-  python3 - "$1" 2>/dev/null <<'PY'
+  python3 -I - "$1" 2>/dev/null <<'PY'
 import json, sys
 BUILTINS = {
     "/compact", "/model", "/clear", "/config", "/cost", "/status", "/help",
@@ -228,7 +230,7 @@ blocked_reason() {
   # Prints the `blocked=` value for the PermissionRequest payload ($1): what the
   # dialog waits on. AskUserQuestion and ExitPlanMode ride the same event.
   # `nudge_if_idle` reads only the key, so the value is display-only.
-  python3 - "$1" 2>/dev/null <<'PY' || echo permission
+  python3 -I - "$1" 2>/dev/null <<'PY' || echo permission
 import json, sys
 try:
     tool = json.loads(sys.argv[1]).get("tool_name")
