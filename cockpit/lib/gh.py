@@ -398,7 +398,7 @@ def fetch_pr_state_for_branch(branch: str, repo_dir: Path) -> dict | None:
             "--limit",
             "1",
             "--json",
-            "state,number",
+            "state,number,headRefOid",
         ],
         capture_output=True,
         text=True,

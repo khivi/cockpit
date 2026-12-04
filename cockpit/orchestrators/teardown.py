@@ -34,6 +34,8 @@ from cockpit.lib.git import (
     count_unlanded,
     delete_local_branch,
     ff_default_branch_worktrees,
+    is_ancestor,
+    local_commits_past,
     log_ff_advances,
     origin_head_branch,
     remove_worktree,
@@ -156,6 +158,7 @@ def resolve_pr_state(
     )
     state = str(payload.get("state", "")).upper() if payload else ""
     number = payload.get("number") if payload else None
+    head = str(payload.get("headRefOid") or "") if payload else ""
     if (
         state != "MERGED"
         and branch
@@ -168,7 +171,22 @@ def resolve_pr_state(
             if live_state:
                 state = live_state
                 number = live.get("number", number)
+                head = str(live.get("headRefOid") or "")
+    if state == "MERGED" and not _merge_landed_here(worktree_path, head):
+        return "", number
     return state, number
+
+
+def _merge_landed_here(worktree_path: Path | None, head: str) -> bool:
+    """MERGED relaxes the unlanded guard and deletes the branch, so it must be
+    this branch's merge: the PR head is in HEAD's history and nothing past it
+    exists only locally. A PR matched by branch name alone (a fork, a
+    same-named repo) fails this. A gone worktree has nothing left to lose."""
+    if worktree_path is None or not worktree_path.is_dir():
+        return True
+    if not head or not is_ancestor(worktree_path, head):
+        return False
+    return local_commits_past(worktree_path, head) == 0
 
 
 def probe_blockers(
