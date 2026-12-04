@@ -1053,10 +1053,13 @@ def test_branch_with_no_open_pr_answer_asks_who_owns_the_head(
     branch mode must ask about every PR on the head, not read None as mine."""
     import cockpit.spawn as spawn
 
-    asked = []
-    monkeypatch.setattr(
-        spawn, "head_is_foreign", lambda b, *_a: asked.append(b) or True
-    )
+    asked: list[str] = []
+
+    def _ask(branch, *_a):
+        asked.append(branch)
+        return True
+
+    monkeypatch.setattr(spawn, "head_is_foreign", _ask)
     push_branch("khivi/theirs")
     code, _out, _err = spawn_main(["--branch", "khivi/theirs", "--repo", "testrepo"])
     assert code == 0
@@ -1072,10 +1075,13 @@ def test_cwd_on_a_checked_out_branch_asks_who_owns_it(
 ):
     import cockpit.spawn as spawn
 
-    asked = []
-    monkeypatch.setattr(
-        spawn, "head_is_foreign", lambda b, *_a: asked.append(b) or foreign
-    )
+    asked: list[str] = []
+
+    def _ask(branch, *_a):
+        asked.append(branch)
+        return foreign
+
+    monkeypatch.setattr(spawn, "head_is_foreign", _ask)
     import subprocess
 
     tree = cockpit_repo.repo

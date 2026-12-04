@@ -7217,12 +7217,13 @@ def test_spawn_missing_orphan_review_mode_follows_head_ownership(
     from ctx.prs, so the orphan loop must ask who owns it, not trust the name."""
     wt_path = tmp_path / "x"
     wt_path.mkdir()
-    asked = []
-    monkeypatch.setattr(
-        cycle,
-        "head_is_foreign",
-        lambda branch, repo, me: asked.append((branch, repo, me)) or foreign,
-    )
+    asked: list[tuple] = []
+
+    def _ask(branch, repo, me):
+        asked.append((branch, repo, me))
+        return foreign
+
+    monkeypatch.setattr(cycle, "head_is_foreign", _ask)
     ctx = _spawn_ctx(tmp_path, wts=[Worktree(path=wt_path, branch="khivi/x")])
     with (
         patch.object(cycle, "_bg_spawn_pr"),

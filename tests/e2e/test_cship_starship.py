@@ -83,6 +83,9 @@ def footer_env(tmp_path):
         "STARSHIP_CONFIG": str(decoy),
         # Keep the host's PATH so cship + starship binaries resolve.
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        # `-P` drops the cwd from sys.path, which is how an uninstalled checkout
+        # (the pre-commit hook's venv) found `cockpit`. PYTHONPATH still counts.
+        "PYTHONPATH": str(REPO_ROOT),
     }
     return env, cache_dir, config_dir
 

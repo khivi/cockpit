@@ -1763,8 +1763,10 @@ def test_same_named_repos_in_two_orgs_keep_separate_snapshots(json_cache):
         "orgB/api", _pr(number=12, branch="feat", state="OPEN"), _wt()
     )
     assert a is not None and b is not None
-    assert cache_mod.find_pr_payload("feat", "orgA/api")["state"] == "MERGED"
-    assert cache_mod.find_pr_payload("feat", "orgB/api")["state"] == "OPEN"
+    found_a = cache_mod.find_pr_payload("feat", "orgA/api")
+    found_b = cache_mod.find_pr_payload("feat", "orgB/api")
+    assert found_a is not None and found_a["state"] == "MERGED"
+    assert found_b is not None and found_b["state"] == "OPEN"
     cache_mod.prune_closed_pr_caches("orgA/api", set(), set())
     assert cache_mod.find_pr_payload("feat", "orgB/api") is not None
 

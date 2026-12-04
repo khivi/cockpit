@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -2762,10 +2763,11 @@ def test_spawn_orphan_workspace_resumes_prior_conversation_without_seeding():
 
 @pytest.mark.covers("spawn.resume~1")
 def test_spawn_workspaces_without_prior_conversation_seed_the_prompt():
-    for spawn, args, kw in (
+    cases: list[tuple[Any, tuple, dict[str, Any]]] = [
         (cmux_mod.spawn_pr_workspace, (_pr(), _wt()), {}),
         (cmux_mod.spawn_orphan_workspace, (_wt(),), {"review": False}),
-    ):
+    ]
+    for spawn, args, kw in cases:
         with (
             patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n") as sw,
             patch("cockpit.lib.cmux.deliver_followup"),
