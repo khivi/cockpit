@@ -95,11 +95,12 @@ from cockpit.lib.config import (
 from cockpit.lib.daemon import release_pidfile
 from cockpit.lib.daemon_signal import enqueue
 from cockpit.lib.events import watch_workspace_events
-from cockpit.lib.gh import PR, repo_nwo
+from cockpit.lib.gh import PR, head_is_foreign, repo_nwo, self_user_for_host
 from cockpit.lib.git import (
     Worktree,
     log_since,
     origin_head_branch,
+    origin_host,
     repo_worktree_paths,
     user_name,
     worktrees,
@@ -2002,8 +2003,15 @@ class CockpitApp(App[None]):
                 deny=deny_tools(repo_entry=repo),
             )
         else:
+            # No payload is also what a coworker's fork-PR worktree looks like:
+            # the daemon never caches a foreign cross-repo PR.
             new_ref = spawn_orphan_workspace(
-                wt, strip_env=credential_env_names(), deny=deny_tools(repo_entry=repo)
+                wt,
+                strip_env=credential_env_names(),
+                deny=deny_tools(repo_entry=repo),
+                review=head_is_foreign(
+                    wt.branch, wt.path, self_user_for_host(origin_host(wt.path))
+                ),
             )
         if new_ref is None:
             self._notify(f"open failed: {wt.label or wt.short}", severity="error")

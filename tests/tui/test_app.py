@@ -48,6 +48,9 @@ def _isolate(monkeypatch, tmp_path):
     # of whether cmux/limux is on PATH (CI has neither → would resolve "none").
     # Backend-specific tests override this.
     monkeypatch.setattr("cockpit.tui.app.resolve_tool", lambda: "cmux")
+    # `f` asks gh who owns a payload-less head; never reach real gh.
+    monkeypatch.setattr("cockpit.tui.app.head_is_foreign", lambda *_a: False)
+    monkeypatch.setattr("cockpit.tui.app.self_user_for_host", lambda _h: "me")
     # `_cache_repo_name` shells out to `gh repo view` for the PR-cache key; stub
     # it so no test hits the network (the nwo tests re-patch with their own).
     monkeypatch.setattr("cockpit.tui.app.repo_nwo", lambda p: ("acme", Path(p).name))
@@ -701,10 +704,11 @@ def _patch_focus(monkeypatch, *, backend, has_ws):
     monkeypatch.setattr(
         "cockpit.tui.app.workspace_names", lambda: {"ws1": "feat-a"} if has_ws else {}
     )
-    cap: dict[str, list] = {"select": [], "orphan": [], "pr": []}
+    cap: dict[str, list] = {"select": [], "orphan": [], "pr": [], "review": []}
 
     def _spawn_orphan(wt, **k):
         cap["orphan"].append(wt.branch)
+        cap["review"].append(k["review"])
         return "ws2"
 
     def _spawn_pr(pr, wt, **k):
@@ -737,6 +741,21 @@ async def test_focus_spawns_orphan_when_missing(monkeypatch, tmp_path):
     assert cap["orphan"] == [wt.branch]
     assert cap["pr"] == []
     assert cap["select"] == ["ws2"]
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("foreign", [True, False])
+async def test_focus_orphan_fallback_confines_a_foreign_head(
+    monkeypatch, tmp_path, foreign
+):
+    # A coworker's fork-PR worktree has no cached payload, so `f` lands here;
+    # the review flag must come from who owns the head, not from the miss.
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    cap, _ = _patch_focus(monkeypatch, backend="cmux", has_ws=False)
+    monkeypatch.setattr("cockpit.tui.app.head_is_foreign", lambda *_a: foreign)
+    app, _ = _make_app()
+    await _press_focus(app, wt)
+    assert cap["review"] == [foreign]
 
 
 async def test_focus_spawns_pr_when_payload(monkeypatch, tmp_path):

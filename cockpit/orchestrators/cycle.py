@@ -121,6 +121,7 @@ from cockpit.lib.gh import (
     OpenPRHead,
     branch_dismisses_stale_reviews,
     fetch_merged_branches,
+    head_is_foreign,
     is_dependabot,
     list_open_pr_heads,
     list_relevant_prs,
@@ -2502,6 +2503,9 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
             dry=ctx.dry,
             strip_env=credential_env_names(ctx.cfg),
             deny=deny_tools(ctx.cfg, repo_entry),
+            # The prefix test above is a name the PR author chose; a fork head
+            # named `<login>/x` is dropped from ctx.prs, so ask who owns it.
+            review=head_is_foreign(wt.branch, ctx.repo_path, ctx.self_user),
         )
 
 

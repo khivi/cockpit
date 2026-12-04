@@ -327,6 +327,47 @@ def pr_for_branch(branch: str, repo_dir: Path) -> dict | None:
     return rows[0] if rows else None
 
 
+def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
+    """Whether any PR on head `branch`, in any state, is someone else's.
+
+    Gates a session launched with no PR payload in hand (orphan respawn, the
+    TUI `f` fallback): a foreign head must get review mode so its project
+    `.claude/` hooks never load. Fails closed — an unknown login or a failed
+    lookup counts as foreign, as `spawn._untrusted_head` does. So does a
+    detached worktree: `--head ""` would match every PR.
+    """
+    if not self_user or not branch:
+        return True
+    res = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            "author",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(repo_dir),
+    )
+    if res.returncode != 0:
+        return True
+    try:
+        rows = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return True
+    me = self_user.casefold()
+    return any(
+        ((row.get("author") or {}).get("login") or "").casefold() != me for row in rows
+    )
+
+
 def fetch_pr_state_for_branch(branch: str, repo_dir: Path) -> dict | None:
     """Newest PR on `branch` as `{state, number}`, ANY state — or None.
 

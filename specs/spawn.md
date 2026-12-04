@@ -69,6 +69,10 @@
   the user, the launch loads only user settings, with or without `--review`. A
   login that cannot be resolved, or a `--pr` whose fetch failed, counts as
   someone else's.
+- [spawn.orphan-trust~1] Given a session launched with no PR payload (the
+  daemon's orphan respawn or the TUI `f` fallback), the launch loads only user
+  settings when any PR on that head is someone else's. A failed lookup, an
+  unknown login or a detached head counts as someone else's.
 - [spawn.deny-tools~1] Given `deny_tools` rules globally and on the repo, every
   claude launch carries their union as `permissions.deny` flag settings. A
   repo's list never drops a global rule. Every launch path must pass a deny

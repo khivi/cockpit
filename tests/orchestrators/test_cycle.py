@@ -2565,6 +2565,12 @@ def _pr_n(number: int, branch: str, *, author: str = "khivi") -> PR:
     )
 
 
+@pytest.fixture(autouse=True)
+def _own_heads(monkeypatch):
+    """Orphan spawns ask gh who owns the head. No test here may reach real gh."""
+    monkeypatch.setattr(cycle, "head_is_foreign", lambda *_a: False)
+
+
 def _spawn_ctx(
     tmp_path,
     *,
@@ -7200,3 +7206,30 @@ def test_cycle_all_records_the_brief_only_on_a_full_live_cycle(only_repo, dry, r
         )
 
     assert bool(calls) is records
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("foreign", [True, False])
+def test_spawn_missing_orphan_review_mode_follows_head_ownership(
+    tmp_path, monkeypatch, foreign
+):
+    """A fork PR head named `<login>/x` passes the prefix test and is dropped
+    from ctx.prs, so the orphan loop must ask who owns it, not trust the name."""
+    wt_path = tmp_path / "x"
+    wt_path.mkdir()
+    asked = []
+    monkeypatch.setattr(
+        cycle,
+        "head_is_foreign",
+        lambda branch, repo, me: asked.append((branch, repo, me)) or foreign,
+    )
+    ctx = _spawn_ctx(tmp_path, wts=[Worktree(path=wt_path, branch="khivi/x")])
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace"),
+        patch.object(cycle, "spawn_orphan_workspace") as orphan,
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    assert asked == [("khivi/x", tmp_path, "khivi")]
+    assert orphan.call_args.kwargs["review"] is foreign

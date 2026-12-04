@@ -33,6 +33,7 @@ from cockpit.lib.gh import (
     fetch_pr_state_for_branch,
     gh_env,
     gh_self_user,
+    head_is_foreign,
     list_open_pr_heads,
     list_relevant_prs,
     pr_worktree_branch,
@@ -1216,3 +1217,38 @@ def test_the_ruleset_read_and_the_update_mutation_state_the_host():
     with patch("cockpit.lib.gh.subprocess.run", return_value=ok) as m:
         update_pull_request_branch("id", "oid", host="ghe.example.org")
     assert m.call_args.kwargs["env"]["GH_HOST"] == "ghe.example.org"
+
+
+# ── head_is_foreign: trust for a launch with no PR payload ────────────────────
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "me", "branch", "foreign"),
+    [
+        ('[{"author": {"login": "Khivi"}}]', 0, "khivi", "khivi/x", False),
+        ("[]", 0, "khivi", "khivi/x", False),
+        (
+            '[{"author": {"login": "khivi"}}, {"author": {"login": "mallory"}}]',
+            0,
+            "khivi",
+            "khivi/x",
+            True,
+        ),
+        ('[{"author": null}]', 0, "khivi", "khivi/x", True),
+        ("", 1, "khivi", "khivi/x", True),
+        ("not json", 0, "khivi", "khivi/x", True),
+        ("[]", 0, "", "khivi/x", True),
+        ("[]", 0, "khivi", "", True),
+    ],
+)
+def test_head_is_foreign_fails_closed(stdout, returncode, me, branch, foreign):
+    with patch(
+        "cockpit.lib.gh.subprocess.run", return_value=_completed(stdout, returncode)
+    ) as run:
+        assert head_is_foreign(branch, Path("/tmp/wt"), me) is foreign
+    if run.called:
+        args = run.call_args[0][0]
+        assert args[args.index("--head") + 1] == branch
+        assert args[args.index("--state") + 1] == "all"
+        assert "-R" not in args  # cwd-routed, so the repo's own host answers
