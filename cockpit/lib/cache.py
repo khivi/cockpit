@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -383,7 +384,9 @@ def prune_closed_pr_caches(
 # ── flat-file render cache (read by starship field printers) ───────────────
 
 
-FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / "cockpit-cache"
+# Per-user name and 0700: `gettempdir()` is a shared `/tmp` on Linux and under
+# a stripped launchd env, where another user could pre-create the directory.
+FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / f"cockpit-cache-{os.getuid()}"
 
 
 # ── ticket inbox payloads (one per org bucket) ─────────────────────────────
@@ -522,19 +525,31 @@ def load_spawn_failures() -> list[dict]:
 
 
 def _ensure_flat_cache_dir() -> Path:
-    FLAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    """The flat cache dir, created 0700. Raises PermissionError when it is a
+    symlink or another user's: its cells feed the footer and the TUI."""
+    FLAT_CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = FLAT_CACHE_DIR.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{FLAT_CACHE_DIR} is not a directory this user owns")
+    if st.st_mode & 0o077:
+        FLAT_CACHE_DIR.chmod(0o700)
     return FLAT_CACHE_DIR
 
 
 def atomic_write(path: Path, payload: str) -> None:
-    """Write `payload` to `path` via a PID-suffixed tmp + rename.
+    """Write `payload` to `path` via a unique tmp file + rename.
 
-    The PID suffix keeps concurrent writers (daemon + a renderer-spawned
-    refresher) from racing on the same tmp name — mirrors `_atomic_write_json`.
-    """
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(payload)
-    tmp.replace(path)
+    `mkstemp` creates the tmp exclusively, so concurrent writers (daemon + a
+    renderer-spawned refresher) never share one, and a link planted at a
+    predictable name is never followed."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.tmp.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(payload)
+        Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 # C0 controls, DEL, and the C1 block — every codepoint a terminal may read as

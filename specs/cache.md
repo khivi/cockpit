@@ -43,6 +43,10 @@ and the rationale behind each rule.
   `lib/starship.py` references no `subprocess` and no `atomic_write`. It
   imports nothing from `gh`. It touches nothing in `git.py` beyond the
   `GitStatusCounts` data type.
+- [cache.flat-dir-private~1] The flat cache dir is per user and mode 0700. A
+  symlink in its place, or a dir owned by another user, is refused. A cell's tmp
+  file is created exclusively, so a link planted at a tmp name is never
+  followed. A loose mode on the user's own dir is tightened.
 - [cache.cwd-safe-python~1] The baked statusLine and starship commands run
   the interpreter with `-P`, so a `cockpit/` package in the cwd is never
   imported. Re-pinning an older pin adds `-P`.

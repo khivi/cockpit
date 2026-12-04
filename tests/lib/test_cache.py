@@ -443,10 +443,9 @@ def test_write_base_relative_payload(
 # ── atomic_write (lib.cache) ────────────────────────────────────────────────
 
 
-def test_atomic_write_tmp_name_embeds_pid(cache_dir, monkeypatch):
-    """The tmp filename must embed the writer's pid so two concurrent writers
-    (daemon + a renderer-spawned `warm`) never race on the same tmp path —
-    mirrors `_atomic_write_json`'s already-fixed pattern."""
+def test_atomic_write_uses_a_fresh_tmp_per_write(cache_dir, monkeypatch):
+    """Two concurrent writers (daemon + a renderer-spawned `warm`) must never
+    share a tmp path, so each write gets its own exclusively created tmp."""
     seen_tmp: list[Path] = []
     real_replace = os.replace
 
@@ -457,12 +456,52 @@ def test_atomic_write_tmp_name_embeds_pid(cache_dir, monkeypatch):
     monkeypatch.setattr(cache_mod.os, "replace", _spy_replace)
     target = cache_dir / f"pr-state-{_KEY}"
     cache_mod.atomic_write(target, "hello")
+    cache_mod.atomic_write(target, "again")
 
-    assert len(seen_tmp) == 1
-    assert seen_tmp[0].name == f"pr-state-{_KEY}.tmp.{os.getpid()}"
-    assert target.read_text() == "hello"
+    assert len(seen_tmp) == 2 and seen_tmp[0] != seen_tmp[1]
+    assert all(t.name.startswith(f"pr-state-{_KEY}.tmp.") for t in seen_tmp)
+    assert target.read_text() == "again"
     # No stray tmp file left behind after the rename.
     assert list(cache_dir.iterdir()) == [target]
+
+
+@pytest.mark.covers("cache.flat-dir-private~1")
+def test_atomic_write_never_follows_a_planted_tmp_link(cache_dir, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    target = cache_dir / "model-s"
+    for pid in range(os.getpid() - 2, os.getpid() + 3):
+        (cache_dir / f"model-s.tmp.{pid}").symlink_to(victim)
+    cache_mod.atomic_write(target, "cell")
+    assert victim.read_text() == "keep"
+    assert target.read_text() == "cell"
+    assert oct(target.stat().st_mode & 0o777) == oct(0o600)
+
+
+@pytest.mark.covers("cache.flat-dir-private~1")
+def test_flat_cache_dir_is_created_private_and_tightened(tmp_path, monkeypatch):
+    flat = tmp_path / "flat"
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
+    assert cache_mod._ensure_flat_cache_dir() == flat
+    assert flat.stat().st_mode & 0o077 == 0
+    flat.chmod(0o755)
+    cache_mod._ensure_flat_cache_dir()
+    assert flat.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.covers("cache.flat-dir-private~1")
+def test_flat_cache_dir_refuses_a_symlink(tmp_path, monkeypatch):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    flat = tmp_path / "flat"
+    flat.symlink_to(elsewhere)
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
+    with pytest.raises(PermissionError):
+        cache_mod._ensure_flat_cache_dir()
+
+
+def test_flat_cache_dir_name_is_per_user():
+    assert cache_mod.FLAT_CACHE_DIR.name == f"cockpit-cache-{os.getuid()}"
 
 
 def test_atomic_write_sequential_writers_leave_no_stray_tmp(cache_dir):
