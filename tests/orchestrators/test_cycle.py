@@ -1231,7 +1231,7 @@ def test_prepare_cycle_skips_repo_on_cmux_unavailable(tmp_path, monkeypatch, cap
     repo_path.mkdir()
     repo_entry = {"path": str(repo_path), "name": "repo"}
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
         cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
     )
@@ -1279,7 +1279,7 @@ def test_prepare_cycle_prunes_worktrees_before_listing(tmp_path, monkeypatch):
         calls.append("list")
         return []
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(cycle, "prune_worktrees", _record_prune)
     monkeypatch.setattr(cycle, "worktrees", _record_list)
     monkeypatch.setattr(cycle, "workspace_state", lambda: ({}, {}))
@@ -1309,7 +1309,7 @@ def test_prepare_cycle_warns_when_review_prs_fetch_fails(tmp_path, monkeypatch, 
     repo_path.mkdir()
     repo_entry = {"path": str(repo_path), "name": "repo", "review_prs": True}
 
-    monkeypatch.setattr(cycle, "repo_nwo", lambda _p: ("ai-needl", "repo"))
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
         cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
     )
@@ -4676,7 +4676,7 @@ def _prepare_cycle_with_state_failure(tmp_path, *, is_cmux: bool):
     repo = tmp_path / "repo"
     repo.mkdir()
     with (
-        patch.object(cycle, "repo_nwo", return_value=("o", "n")),
+        patch.object(cycle, "repo_identity", return_value=("o", "n", "")),
         patch.object(cycle, "prune_worktrees"),
         patch.object(cycle, "worktrees", return_value=[]),
         patch.object(

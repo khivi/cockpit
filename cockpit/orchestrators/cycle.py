@@ -126,7 +126,7 @@ from cockpit.lib.gh import (
     is_dependabot,
     list_open_pr_heads,
     list_relevant_prs,
-    repo_nwo,
+    repo_identity,
     self_user_for_host,
     update_pull_request_branch,
 )
@@ -1731,16 +1731,15 @@ def _prepare_cycle(
             flush=True,
         )
         return None
+    # Host resolved with owner/name, before the first `gh api` call of the
+    # repo pass and before `self_user`: the login is per host, and reading
+    # github.com's here would make every PR on an enterprise tenant read as a
+    # coworker's.
     try:
-        owner, name = repo_nwo(repo_path)
+        owner, name, host = repo_identity(repo_path)
     except RuntimeError as e:
         print(f"  {yellow('skip')} {repo_path}: {e}", flush=True)
         return None
-
-    # Resolved before the first `gh api` call of the repo pass, and before
-    # `self_user`: the login is per host, and reading github.com's here would
-    # make every PR on an enterprise tenant read as a coworker's.
-    host = origin_host(repo_path)
     if host:
         self_user = self_user_for_host(host) or self_user
 

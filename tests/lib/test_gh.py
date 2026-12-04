@@ -38,6 +38,7 @@ from cockpit.lib.gh import (
     list_relevant_prs,
     pr_for_branch,
     pr_worktree_branch,
+    repo_identity,
     repo_nwo,
     require_gh,
     resolve_pr_branch,
@@ -1395,3 +1396,29 @@ def test_resolve_pr_branch_states_the_tenant_host_on_every_gh_call():
     ):
         assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == "feat"
     assert seen == ["tenant.ghe.com", "tenant.ghe.com"]
+
+
+@pytest.mark.covers("gh.host-from-gh~1")
+@pytest.mark.parametrize(
+    ("url", "fallback", "host"),
+    [
+        ("https://github.com/o/n", "ignored", ""),
+        ("https://tenant.ghe.com/Eng/pkg", "", "tenant.ghe.com"),
+        ("https://GHE.Example.org/Eng/pkg", "", "ghe.example.org"),
+        ("", "ghe.example.org", "ghe.example.org"),
+    ],
+)
+def test_repo_identity_takes_the_host_from_gh_not_the_remote_text(url, fallback, host):
+    """An ssh alias remote (`ghe:Eng/pkg.git`) defeats origin_host's regexes,
+    but gh resolves it; owner/name/host must all come from that one answer."""
+    payload = {"owner": {"login": "Eng"}, "name": "pkg", "url": url}
+    with (
+        patch(
+            "cockpit.lib.gh.subprocess.run",
+            return_value=_completed(json.dumps(payload)),
+        ),
+        patch("cockpit.lib.gh.origin_host", return_value=fallback) as fb,
+    ):
+        assert repo_identity(Path("/tmp/wt")) == ("Eng", "pkg", host)
+        assert repo_nwo(Path("/tmp/wt")) == ("Eng", "pkg")
+    assert fb.called is (not url)

@@ -7,6 +7,10 @@
   fetches, the ruleset read, the update-branch mutation, the login lookup and
   the issue transport. A github.com repo's calls carry no host at all. An
   unparsable remote reads as github.com.
+- [gh.host-from-gh~1] The slow cycle takes a repo's host from the same `gh
+  repo view` answer as its owner and name. An ssh alias remote therefore never
+  pairs a tenant repo with github.com. The remote text is the fallback only
+  when gh reports no url.
 - [gh.host-required~1] `_graphql` cannot be called without a stated host. A new
   GraphQL call site never inherits the default host silently.
 - [gh.host-unauthenticated-warns~1] Given a configured repo on a host where

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import run
 from .constants import MAIN_BRANCHES
@@ -679,10 +680,17 @@ def update_pull_request_branch(
     return True, new_oid
 
 
-def repo_nwo(repo_dir: Path) -> tuple[str, str]:
-    """(owner, name) from `gh repo view` run inside repo_dir."""
+def repo_identity(repo_dir: Path) -> tuple[str, str, str]:
+    """(owner, name, host) from one `gh repo view` run inside repo_dir; host is
+    "" for github.com.
+
+    Owner, name and host must come from the same resolver. gh resolves an
+    `~/.ssh/config` alias remote (`ghe:Eng/pkg.git`) to its tenant, which
+    `origin_host`'s regexes cannot, and pairing the tenant's owner/name with
+    github.com would query a same-named repo there. `origin_host` is the
+    fallback only when gh reports no url."""
     out = subprocess.run(
-        ["gh", "repo", "view", "--json", "owner,name"],
+        ["gh", "repo", "view", "--json", "owner,name,url"],
         capture_output=True,
         text=True,
         cwd=str(repo_dir),
@@ -690,7 +698,18 @@ def repo_nwo(repo_dir: Path) -> tuple[str, str]:
     if out.returncode != 0:
         raise RuntimeError(f"gh repo view failed in {repo_dir}: {out.stderr.strip()}")
     data = json.loads(out.stdout)
-    return data["owner"]["login"], data["name"]
+    url_host = (urlsplit(data.get("url") or "").hostname or "").lower()
+    if not url_host:
+        host = origin_host(repo_dir)
+    else:
+        host = "" if url_host == "github.com" else url_host
+    return data["owner"]["login"], data["name"], host
+
+
+def repo_nwo(repo_dir: Path) -> tuple[str, str]:
+    """(owner, name) from `gh repo view` run inside repo_dir."""
+    owner, name, _host = repo_identity(repo_dir)
+    return owner, name
 
 
 # The `display_issue` categories that warrant a nudge (and the TUI 🔔). A PR
