@@ -495,13 +495,18 @@ def fetch_run_info(
 def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
     """Resolve a PR number to its head branch name via gh CLI.
 
-    When `repo_dir` is given, both gh calls run with that as cwd so --repo
-    invocations target the right remote even from outside its tree.
+    When `repo_dir` is given, both gh calls run with that as cwd and with its
+    origin's host stated (`gh_env`): `-R <owner>/<name>` ignores the cwd, so on
+    a tenant repo it would otherwise read a same-named github.com PR.
     """
     cwd = str(repo_dir) if repo_dir else None
+    host = origin_host(repo_dir) if repo_dir else ""
+    env = gh_env(host)
 
     def _gh(args: list[str]) -> str:
-        res = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
+        res = subprocess.run(
+            ["gh", *args], capture_output=True, text=True, cwd=cwd, env=env
+        )
         return res.stdout.strip()
 
     nwo = _gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
@@ -522,7 +527,7 @@ def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
         raise RuntimeError(f"could not resolve PR #{pr_num} to a branch via gh")
     data = json.loads(out)
     author = (data.get("author") or {}).get("login") or ""
-    me = self_user_for_host(origin_host(repo_dir)) if repo_dir else ""
+    me = self_user_for_host(host) if repo_dir else ""
     # Trunk-headed and foreign fork PRs get a synthesized `pr-<N>-<slug>` branch
     # — see `pr_worktree_branch`. The head ref is used verbatim otherwise.
     return pr_worktree_branch(

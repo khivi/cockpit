@@ -1374,3 +1374,24 @@ def test_pr_for_branch_keeps_same_repo_and_own_fork_prs(row, me, kept):
         return_value=_completed(json.dumps([{"number": 1, **row}])),
     ):
         assert (pr_for_branch("feat", Path("/tmp/wt"), me) is not None) is kept
+
+
+@pytest.mark.covers("gh.host-from-origin~1")
+def test_resolve_pr_branch_states_the_tenant_host_on_every_gh_call():
+    seen = []
+
+    def fake_run(args, **kwargs):
+        seen.append((kwargs.get("env") or {}).get("GH_HOST"))
+        if "nameWithOwner" in args:
+            return _completed("eng/pkg")
+        return _completed(
+            json.dumps({"number": 7, "headRefName": "feat", "baseRefName": "main"})
+        )
+
+    with (
+        patch("cockpit.lib.gh.subprocess.run", side_effect=fake_run),
+        patch("cockpit.lib.gh.origin_host", return_value="tenant.ghe.com"),
+        patch("cockpit.lib.gh.self_user_for_host", return_value="khivi"),
+    ):
+        assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == "feat"
+    assert seen == ["tenant.ghe.com", "tenant.ghe.com"]
