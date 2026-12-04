@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.4](https://github.com/khivi/cockpit/compare/v4.13.3...v4.13.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* harden cockpit against untrusted PR, fork and same-name inputs ([#695](https://github.com/khivi/cockpit/issues/695)) ([931363e](https://github.com/khivi/cockpit/commit/931363e24259f3120bb83077430f281f1982552e))
+
 ## [4.13.3](https://github.com/khivi/cockpit/compare/v4.13.2...v4.13.3) (2026-11-30)
 
 
