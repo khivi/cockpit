@@ -90,7 +90,7 @@ repos:
         name: pytest
         entry: pytest
         language: python
-        additional_dependencies: [pytest==9.1.1, pytest-asyncio==1.4.0, pytest-xdist==3.8.0, textual>=8.2.8]
+        additional_dependencies: [pytest==9.1.1, pytest-asyncio==1.4.0, pytest-xdist==3.8.0, textual>=8.2.8, hypothesis==6.170.17]
         # Half the suite's wall clock is idle time waiting on the real `git` /
         # `gh` / `cmux` subprocesses the leaf-module tests shell out to (115s
         # wall for 60s of CPU), so it parallelises near-linearly: 115s -> 32s on
@@ -118,7 +118,7 @@ repos:
         name: mypy type check
         entry: mypy
         language: python
-        additional_dependencies: [mypy==2.3.0, pytest==9.1.1, textual>=8.2.8]
+        additional_dependencies: [mypy==2.3.0, pytest==9.1.1, textual>=8.2.8, hypothesis==6.170.17]
         args: ['cockpit/', 'tests/']
         types: [python]
         pass_filenames: false
@@ -139,7 +139,7 @@ repos:
         name: pip-licenses (dependency license allowlist)
         entry: uv run --with pip-licenses pip-licenses
         args:
-          - --allow-only=MIT;MIT License;BSD-2-Clause;BSD License;Apache-2.0;Apache Software License;Apache-2.0 OR BSD-2-Clause;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0)
+          - --allow-only=MIT;MIT License;BSD-2-Clause;BSD License;Apache-2.0;Apache Software License;Apache-2.0 OR BSD-2-Clause;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0);MPL-2.0
         language: system
         always_run: true
         pass_filenames: false
