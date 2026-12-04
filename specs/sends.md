@@ -39,7 +39,7 @@
 - [idle-pill.builtin~1] Given a `prompt` payload whose first word is a built-in
   slash command that runs no model turn, the hook leaves `idle=` and `blocked=`
   in place. Any other prompt, including a custom `/command`, clears both.
-- [idle-pill.isolated-python~1] Run from a cwd holding a `json.py`, no phase
+- [idle-pill.isolated-python~1] Run from a cwd holding a planted json module, no phase
   of the hook imports it. The hook's Python helpers ignore the cwd.
 
 ## Automatic sends

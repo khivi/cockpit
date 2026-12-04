@@ -1260,3 +1260,71 @@ def test_head_is_foreign_never_flags_a_trunk_branch(trunk):
     with patch("cockpit.lib.gh.subprocess.run") as run:
         assert head_is_foreign(trunk, Path("/tmp/wt"), "") is False
     run.assert_not_called()
+
+
+# ── foreign fork heads get a synthesized branch (never a local branch name) ───
+
+
+@pytest.mark.covers("gh.fork-head~1")
+def test_pr_worktree_branch_synthesizes_a_foreign_fork_head():
+    assert (
+        pr_worktree_branch(12, "develop", "main", foreign_fork=True) == "pr-12-develop"
+    )
+    assert pr_worktree_branch(12, "alice/x", "main", foreign_fork=True) == "pr-12-x"
+    assert pr_worktree_branch(12, "develop", "main") == "develop"
+
+
+@pytest.mark.covers("gh.fork-head~1")
+def test_open_pr_heads_rename_only_other_peoples_forks():
+    def node(number, head, author, cross):
+        return {**_pr_head_node(number, head, author), "isCrossRepository": cross}
+
+    pages = [
+        _page(
+            [
+                node(1, "develop", "stranger", True),
+                node(2, "khivi/fork-work", "khivi", True),
+                node(3, "coworker/a", "coworker", False),
+            ]
+        )
+    ]
+    with patch("cockpit.lib.gh._graphql", side_effect=pages):
+        heads = list_open_pr_heads("o", "n", self_user="khivi")
+    assert [h.branch for h in heads] == [
+        "pr-1-develop",
+        "khivi/fork-work",
+        "coworker/a",
+    ]
+
+
+@pytest.mark.covers("gh.fork-head~1")
+@pytest.mark.parametrize(
+    ("author", "me", "branch"),
+    [
+        ("stranger", "khivi", "pr-7-develop"),
+        ("khivi", "khivi", "develop"),
+        ("khivi", "", "pr-7-develop"),
+    ],
+)
+def test_resolve_pr_branch_renames_a_foreign_fork(author, me, branch):
+    def fake_run(args, **kwargs):
+        if "nameWithOwner" in args:
+            return _completed("o/n")
+        return _completed(
+            json.dumps(
+                {
+                    "number": 7,
+                    "headRefName": "develop",
+                    "baseRefName": "main",
+                    "isCrossRepository": True,
+                    "author": {"login": author},
+                }
+            )
+        )
+
+    with (
+        patch("cockpit.lib.gh.subprocess.run", side_effect=fake_run),
+        patch("cockpit.lib.gh.origin_host", return_value=""),
+        patch("cockpit.lib.gh.self_user_for_host", return_value=me),
+    ):
+        assert resolve_pr_branch("7", repo_dir=Path("/tmp/wt")) == branch

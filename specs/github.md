@@ -33,6 +33,10 @@
   the relevant-PR query routes it by its embedded number. It uses
   `pullRequest(number:)` and no `headRefName` variable. An ordinary branch
   keeps its head-ref alias. A `main`-headed PR never joins by branch name.
+- [gh.fork-head~1] Given a cross-repo PR the user did not author, its worktree
+  branch is `pr-<N>-<head-slug>`, never the head name. A PR fetch therefore
+  never moves a local branch the user owns. The user's own fork PR keeps its
+  head name. An unknown login counts as not the user's.
 - [gh.review-decision~1] (untested: design rationale) PR construction derives
   the null-`reviewDecision` fallback once. No renderer or gate re-derives an
   approval.

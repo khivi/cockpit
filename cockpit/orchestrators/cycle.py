@@ -1826,7 +1826,9 @@ def _prepare_cycle(
     review_candidates: list[OpenPRHead] = []
     if repo_entry.get("review_prs") and has_workspace_backend():
         try:
-            review_candidates = list_open_pr_heads(owner, name, host=host)
+            review_candidates = list_open_pr_heads(
+                owner, name, host=host, self_user=self_user
+            )
         except RuntimeError as e:
             print(
                 f"  {yellow('warn')} {owner}/{name}: review_prs open-PR fetch "

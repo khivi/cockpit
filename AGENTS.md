@@ -330,6 +330,8 @@ The per-branch alias returns the newest PR in any state, so `gh._pr_rank` prefer
 
 `gh.py::pr_worktree_branch(number, head, base)` is the single normalizer: a head in `MAIN_BRANCHES` becomes `pr-<N>-<base-slug>`, else the head verbatim. Apply it at the four join points, which must agree: `_pr_from_node`, `resolve_pr_branch` (fetches `refs/pull/N/head`, never touching local `main`), `list_open_pr_heads`, and `_relevant_pr_query`/`_collect_nodes` (which rejoin by embedded number). `branch_label` strips the token. **Do not** thread `headRefName` straight into a worktree branch.
 
+A cross-repo head the user did not author (`foreign_fork=True`) becomes `pr-<N>-<head-slug>` the same way. Used verbatim it could name a local branch the user owns, and the PR fetch would fast-forward that branch onto the fork. `_pr_from_node` drops such PRs before naming. `resolve_pr_branch` and `list_open_pr_heads` pass the flag. The user's own fork PR keeps its head name.
+
 ### Slack thread source — codename branch, MCP-delegated fetch, no `claude mcp list` probe
 
 A Slack permalink classifies as `slack` mode, user-initiated only. Spawn synthesizes a codename branch seeded on the thread's identity (channel id + message ts), not the URL, so re-spawns are idempotent. `_slack_prompt` delegates the read to the in-session MCP. **Never** add a `claude mcp list` pre-flight gate: it reads managed connectors as absent while they handshake and would silently disable the feature. The prompt's retry-then-STOP logic handles an absent connector, in `prompts/linear.txt` as in `prompts/jira.txt`. **Do not** reintroduce a gating pre-flight for any provider. The one sanctioned reader is `lib/mcp.py`, which decides nothing.

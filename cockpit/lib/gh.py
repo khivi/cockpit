@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import run
 from .constants import MAIN_BRANCHES
-from .git import slugify
+from .git import origin_host, slugify
 
 # A synthesized trunk-headed-PR branch (`pr-<N>-<slug>`, see `pr_worktree_branch`).
 # The `\d+` capture is the PR number the daemon rejoins to GitHub by (the head
@@ -23,7 +23,9 @@ from .git import slugify
 _SYNTH_PR_BRANCH_RE = re.compile(r"^pr-(\d+)-")
 
 
-def pr_worktree_branch(number: int | str, head_ref: str, base_ref: str) -> str:
+def pr_worktree_branch(
+    number: int | str, head_ref: str, base_ref: str, *, foreign_fork: bool = False
+) -> str:
     """Local worktree/branch identity for a PR.
 
     Normally a PR's head is a dedicated feature branch, used verbatim as the
@@ -37,7 +39,14 @@ def pr_worktree_branch(number: int | str, head_ref: str, base_ref: str) -> str:
     GitHub by number (`_relevant_pr_query`), and (b) whose `branch_label` strips
     the leading `pr-<N>-` token, so the workspace reads as the base feature it
     merges into (`feature/new_onboarding` → `new-onboarding`).
+
+    A `foreign_fork` head (cross-repo, not the user's) is synthesized the same
+    way from its own name: used verbatim it could match a local branch the user
+    owns, and the PR fetch would then fast-forward that branch onto the fork.
     """
+    if foreign_fork:
+        slug = slugify(head_ref.rsplit("/", 1)[-1])
+        return f"pr-{number}-{slug}" if slug else f"pr-{number}"
     if head_ref not in MAIN_BRANCHES:
         return head_ref
     slug = slugify(base_ref.rsplit("/", 1)[-1]) if base_ref else ""
@@ -220,7 +229,7 @@ _OPEN_PR_HEADS_QUERY = (
     "  search(query: $search, type: ISSUE, first: 100, after: $cursor) {\n"
     "    pageInfo { endCursor hasNextPage }\n"
     "    nodes { ... on PullRequest { number headRefName baseRefName "
-    "author { login } authorAssociation } }\n"
+    "isCrossRepository author { login } authorAssociation } }\n"
     "  }\n"
     "}"
 )
@@ -230,6 +239,14 @@ _OPEN_PR_HEADS_QUERY = (
 # (what `list_open_pr_heads` reads) returns bare `dependabot`; REST returns
 # `app/dependabot`; older payloads use `dependabot[bot]`. Match all three.
 _DEPENDABOT_LOGINS = {"dependabot", "dependabot[bot]", "app/dependabot"}
+
+
+def _foreign_fork(node: dict, author: str, self_user: str) -> bool:
+    """A cross-repo PR the user did not author. An unknown login counts as not
+    the user's, which only costs a synthesized branch name."""
+    if not node.get("isCrossRepository"):
+        return False
+    return not self_user or author.casefold() != self_user.casefold()
 
 
 def is_dependabot(login: str) -> bool:
@@ -255,7 +272,9 @@ class OpenPRHead:
     author_association: str = ""
 
 
-def list_open_pr_heads(owner: str, name: str, *, host: str = "") -> list[OpenPRHead]:
+def list_open_pr_heads(
+    owner: str, name: str, *, host: str = "", self_user: str = ""
+) -> list[OpenPRHead]:
     """Every open PR in the repo as (number, head branch, author login,
     authorAssociation).
 
@@ -286,7 +305,10 @@ def list_open_pr_heads(owner: str, name: str, *, host: str = "") -> list[OpenPRH
                 author = (node.get("author") or {}).get("login") or ""
                 association = node.get("authorAssociation") or ""
                 branch = pr_worktree_branch(
-                    node["number"], node["headRefName"], node.get("baseRefName") or ""
+                    node["number"],
+                    node["headRefName"],
+                    node.get("baseRefName") or "",
+                    foreign_fork=_foreign_fork(node, author, self_user),
                 )
                 out.append(OpenPRHead(node["number"], branch, author, association))
             info = page["pageInfo"]
@@ -473,15 +495,28 @@ def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
     if not nwo:
         raise RuntimeError(f"could not resolve repo for PR #{pr_num}")
     out = _gh(
-        ["-R", nwo, "pr", "view", pr_num, "--json", "headRefName,baseRefName,number"]
+        [
+            "-R",
+            nwo,
+            "pr",
+            "view",
+            pr_num,
+            "--json",
+            "headRefName,baseRefName,number,isCrossRepository,author",
+        ]
     )
     if not out:
         raise RuntimeError(f"could not resolve PR #{pr_num} to a branch via gh")
     data = json.loads(out)
-    # Trunk-headed PRs get a synthesized `pr-<N>-<slug>` branch — see
-    # `pr_worktree_branch`. The head ref is used verbatim for the common case.
+    author = (data.get("author") or {}).get("login") or ""
+    me = self_user_for_host(origin_host(repo_dir)) if repo_dir else ""
+    # Trunk-headed and foreign fork PRs get a synthesized `pr-<N>-<slug>` branch
+    # — see `pr_worktree_branch`. The head ref is used verbatim otherwise.
     return pr_worktree_branch(
-        data["number"], data["headRefName"], data.get("baseRefName") or ""
+        data["number"],
+        data["headRefName"],
+        data.get("baseRefName") or "",
+        foreign_fork=_foreign_fork(data, author, me),
     )
 
 
