@@ -48,9 +48,8 @@ def test_non_trunk_head_is_the_worktree_branch(number, head, base):
 def test_trunk_head_never_becomes_the_branch_and_keeps_its_number(number, head, base):
     out = pr_worktree_branch(number, head, base)
     assert out not in MAIN_BRANCHES
-    assert (
-        out == f"pr-{number}" or int(_SYNTH_PR_BRANCH_RE.match(out).group(1)) == number
-    )
+    m = _SYNTH_PR_BRANCH_RE.match(out)
+    assert out == f"pr-{number}" or (m is not None and int(m.group(1)) == number)
     assert _SLUG.match(out)
 
 
