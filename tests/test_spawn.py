@@ -419,6 +419,7 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
     # origin is a local path, and these answers match what CI's tokenless `gh`
     # returns for it.
     monkeypatch.setattr(spawn, "pr_for_branch", lambda *_a, **_kw: None)
+    monkeypatch.setattr(spawn, "head_is_foreign", lambda *_a: False)
     monkeypatch.setattr(registry, "gh_self_user", lambda: "")
     monkeypatch.setattr(registry, "default_branch", lambda _r: "main")
     monkeypatch.setattr(spawn, "self_user_for_host", lambda _h: "me")
@@ -1017,7 +1018,7 @@ def _stub_pr(monkeypatch, author: str | None) -> None:
     monkeypatch.setattr(spawn, "pr_for_branch", lambda *_a, **_kw: info)
 
 
-@pytest.mark.covers("spawn.foreign-head~1")
+@pytest.mark.covers("spawn.foreign-head~2")
 @pytest.mark.parametrize(
     ("author", "me", "hardened"),
     [
@@ -1044,7 +1045,64 @@ def test_someone_elses_pr_head_loads_only_user_settings(
     assert ("--setting-sources user" in cmd) is hardened
 
 
-@pytest.mark.covers("spawn.foreign-head~1")
+@pytest.mark.covers("spawn.foreign-head~2")
+def test_branch_with_no_open_pr_answer_asks_who_owns_the_head(
+    spawn_main, push_branch, monkeypatch
+):
+    """`pr_for_branch` answers None for "gh failed" and "no open PR" alike, so
+    branch mode must ask about every PR on the head, not read None as mine."""
+    import cockpit.spawn as spawn
+
+    asked = []
+    monkeypatch.setattr(
+        spawn, "head_is_foreign", lambda b, *_a: asked.append(b) or True
+    )
+    push_branch("khivi/theirs")
+    code, _out, _err = spawn_main(["--branch", "khivi/theirs", "--repo", "testrepo"])
+    assert code == 0
+    assert asked == ["khivi/theirs"]
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "--setting-sources user" in cmd
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
+@pytest.mark.parametrize("foreign", [True, False])
+def test_cwd_on_a_checked_out_branch_asks_who_owns_it(
+    spawn_main, cockpit_repo, monkeypatch, foreign
+):
+    import cockpit.spawn as spawn
+
+    asked = []
+    monkeypatch.setattr(
+        spawn, "head_is_foreign", lambda b, *_a: asked.append(b) or foreign
+    )
+    import subprocess
+
+    tree = cockpit_repo.repo
+    subprocess.run(["git", "-C", str(tree), "checkout", "-qb", "khivi/x"], check=True)
+    code, _out, err = spawn_main(["--cwd", str(tree), "--name", "x"])
+    assert code == 0, err
+    assert asked == ["khivi/x"]
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert ("--setting-sources user" in cmd) is foreign
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
+def test_cwd_on_a_non_git_dir_is_not_confined(spawn_main, tmp_path, monkeypatch):
+    import cockpit.spawn as spawn
+
+    monkeypatch.setattr(
+        spawn, "head_is_foreign", lambda *_a: pytest.fail("no branch to ask about")
+    )
+    plain = tmp_path / "notes"
+    plain.mkdir()
+    code, _out, _err = spawn_main(["--cwd", str(plain), "--name", "x"])
+    assert code == 0
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "--setting-sources user" not in cmd
+
+
+@pytest.mark.covers("spawn.foreign-head~2")
 def test_pr_spawn_whose_fetch_failed_loads_only_user_settings(
     spawn_main, cockpit_repo, monkeypatch, push_branch
 ):

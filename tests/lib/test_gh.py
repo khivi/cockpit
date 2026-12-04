@@ -1252,3 +1252,11 @@ def test_head_is_foreign_fails_closed(stdout, returncode, me, branch, foreign):
         assert args[args.index("--head") + 1] == branch
         assert args[args.index("--state") + 1] == "all"
         assert "-R" not in args  # cwd-routed, so the repo's own host answers
+
+
+@pytest.mark.covers("spawn.orphan-trust~1")
+@pytest.mark.parametrize("trunk", ["main", "master"])
+def test_head_is_foreign_never_flags_a_trunk_branch(trunk):
+    with patch("cockpit.lib.gh.subprocess.run") as run:
+        assert head_is_foreign(trunk, Path("/tmp/wt"), "") is False
+    run.assert_not_called()

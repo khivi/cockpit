@@ -334,8 +334,12 @@ def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
     TUI `f` fallback): a foreign head must get review mode so its project
     `.claude/` hooks never load. Fails closed — an unknown login or a failed
     lookup counts as foreign, as `spawn._untrusted_head` does. So does a
-    detached worktree: `--head ""` would match every PR.
+    detached worktree: `--head ""` would match every PR. A trunk branch is
+    never foreign: `pr_worktree_branch` renames a trunk-headed PR, so a local
+    `main` is the user's even when a fork opened a PR from its own `main`.
     """
+    if branch in MAIN_BRANCHES:
+        return False
     if not self_user or not branch:
         return True
     res = subprocess.run(

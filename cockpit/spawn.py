@@ -139,6 +139,7 @@ from cockpit.lib.daemon_signal import kick_running
 from cockpit.lib.gh import (
     fetch_pr_info,
     fetch_run_info,
+    head_is_foreign,
     pr_for_branch,
     repo_nwo,
     resolve_pr_branch,
@@ -150,6 +151,7 @@ from cockpit.lib.git import (
     collision_free,
     create_new_branch_worktree,
     create_worktree,
+    current_branch,
     exclude_plan_file,
     main_worktree_path,
     origin_host,
@@ -433,6 +435,16 @@ def _pr_author(pr_info: dict) -> str:
     nested lookup rather than assuming a dict.
     """
     return str((pr_info.get("author") or {}).get("login", "unknown"))
+
+
+def _foreign_tree(wt: Path) -> bool:
+    """Trust for `--cwd` / `--skill`, which name a directory, not a branch. A
+    git checkout on a branch is asked about like any head. A non-git dir or a
+    detached head has no PR to be someone else's."""
+    branch = current_branch(wt)
+    if not branch:
+        return False
+    return head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
 
 
 def _untrusted_head(pr_info: dict | None, me: str) -> bool:
@@ -1277,12 +1289,14 @@ def _run(args: argparse.Namespace) -> int:
             prompt = skill_prompt
         attached_wt = True
         branch_display = None
+        untrusted = _foreign_tree(wt)
     elif cwd and not branch and not pr_num:
         wt = Path(cwd).expanduser().resolve()
         if not short:
             short = slugify(wt.name)
         attached_wt = True
         branch_display = None
+        untrusted = _foreign_tree(wt)
     else:
         try:
             wt, branch, attached_wt = resolve_worktree(
@@ -1332,6 +1346,10 @@ def _run(args: argparse.Namespace) -> int:
             untrusted = True
         elif pr_info is not None:
             untrusted = _untrusted_head(pr_info, self_user_for_host(origin_host(wt)))
+        elif actions_run_info is None:
+            # No open PR, or gh could not say: `pr_for_branch` answers None for
+            # both, so ask about every PR on the head instead.
+            untrusted = head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
 
         if actions_run_info is not None:
             prompt = _actions_prompt(
