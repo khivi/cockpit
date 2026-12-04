@@ -115,8 +115,8 @@ async def test_cache_repo_name_uses_nwo_and_memoizes(monkeypatch, tmp_path):
 
     monkeypatch.setattr("cockpit.tui.app.repo_nwo", fake_nwo)
     repo = {"name": "Envesya", "path": str(repo_path)}
-    assert app._cache_repo_name(repo) == "beta"  # nwo, not the "Envesya" label
-    assert app._cache_repo_name(repo) == "beta"
+    assert app._cache_repo_name(repo) == "acme/beta"  # nwo, not the "Envesya" label
+    assert app._cache_repo_name(repo) == "acme/beta"
     assert calls["n"] == 1  # memoized — one gh call per repo
 
 
@@ -987,7 +987,7 @@ async def test_mute_key_mutes_unmuted_pr(monkeypatch, tmp_path):
     key, pref = saved[0]
     # Per-repo key, not a bare "123" — PR numbers collide across repos, and a
     # shared file would mute every repo's #123 at once.
-    assert key == f"{tmp_path.name}__123"
+    assert key == f"acme_{tmp_path.name}__123"
     assert pref.muted  # muted
     assert calls["slow"] > before  # kicks the slow tick to republish pr-muted
     # The kick is scoped to the row's repo path, not a full all-repos reconcile,
@@ -1031,7 +1031,7 @@ async def test_snooze_key_clears_a_mute_and_snapshots_the_wake_state(
         await pilot.pause(0.6)
     assert len(saved) == 1
     key, pref = saved[0]
-    assert key == f"{tmp_path.name}__123"  # per-repo, not a bare "123"
+    assert key == f"acme_{tmp_path.name}__123"  # per-repo, not a bare "123"
     assert pref.snoozed
     assert not pref.muted and pref.until is None
     assert pref.wake_on == "2|APPROVED"
@@ -1069,7 +1069,7 @@ async def test_mute_and_snooze_restamp_their_cells_on_the_keypress(
     # The nwo-derived cache key, the PR number the snapshot is filed under, and
     # the worktree whose cells repaint — keyed by path, since a branch name is
     # only unique inside one repo.
-    assert (repo_name, num, cwd) == (tmp_path.name, 123, wt.path)
+    assert (repo_name, num, cwd) == (f"acme/{tmp_path.name}", 123, wt.path)
     assert pref.snoozed is snoozed and pref.muted is not snoozed
 
 
@@ -1109,7 +1109,7 @@ async def test_mute_key_unmutes_muted_pr(monkeypatch, tmp_path):
         await pilot.pause(0.6)
     assert len(saved) == 1
     key, pref = saved[0]
-    assert key == f"{tmp_path.name}__123"
+    assert key == f"acme_{tmp_path.name}__123"
     assert not pref.muted  # cleared → unmuted
 
 
@@ -2618,7 +2618,7 @@ async def test_snooze_reads_the_wake_payload_under_the_nwo_key(monkeypatch, tmp_
     def fake_find(branch, repo_name=None):
         seen.append(repo_name)
         # Only the nwo-keyed lookup resolves, exactly like the real cache glob.
-        return {"total": 3, "review": "APPROVED"} if repo_name == "beta" else None
+        return {"total": 3, "review": "APPROVED"} if repo_name == "acme/beta" else None
 
     monkeypatch.setattr("cockpit.tui.app.find_pr_payload", fake_find)
     monkeypatch.setattr(
@@ -2636,7 +2636,7 @@ async def test_snooze_reads_the_wake_payload_under_the_nwo_key(monkeypatch, tmp_
     # synchronously instead of racing a worker thread.
     CockpitApp._toggle_snooze.__wrapped__(app, str(wt.path))  # type: ignore[attr-defined]
 
-    assert seen == ["beta"]  # nwo, not the "Envesya" label
+    assert seen == ["acme/beta"]  # nwo, not the "Envesya" label
     assert saved["beta__269"].snoozed
     assert saved["beta__269"].wake_on == "3|APPROVED"  # not the empty-payload "0|"
 

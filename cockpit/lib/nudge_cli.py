@@ -99,7 +99,7 @@ def _resolve_pr(arg_pr: int | None, verb: str) -> tuple[int, str, str]:
             )
             sys.exit(2)
     try:
-        repo = repo_nwo(Path.cwd())[1]
+        repo = "/".join(repo_nwo(Path.cwd()))
     except RuntimeError as e:
         print(
             f"could not resolve the repo for PR #{pr} — nudge prefs are keyed "

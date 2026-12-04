@@ -123,8 +123,9 @@ def pref_key(repo_name: str, pr_number: int) -> str:
     alone made every repo share one file — muting or snoozing `#10` in one repo
     silenced `#10` in every other, and each repo's cycle woke the others'
     snoozes (their `wake_on` describes a different PR). `repo_name` is the git
-    nwo name, the same key the PR cache files use (`cache._repo_slug`), so the
-    two agree on what identifies a repo.
+    `owner/name`, the same key the PR cache files use (`cache.repo_slug`), so
+    the two agree on what identifies a repo. The owner matters: a fork and its
+    upstream, or one name in two orgs, share the bare name.
     """
     return f"{repo_name.replace('/', '_')}__{pr_number}"
 
@@ -146,13 +147,25 @@ def _legacy_path(key: str) -> Path | None:
     return path if number.isdigit() and path.exists() else None
 
 
+def _bare_name_path(key: str) -> Path | None:
+    """The pre-owner `<name>__<number>` file for an `<owner>_<name>__<number>`
+    key, if it still exists. GitHub logins never hold `_`, so the first one
+    ends the owner. Read-only, never unlinked, for the reason `_legacy_path`
+    gives: two same-named repos may both adopt it."""
+    owner, sep, rest = key.partition("_")
+    if not sep or not owner or "__" not in rest:
+        return None
+    path = NUDGE_DIR / f"{rest}.json"
+    return path if path.exists() else None
+
+
 def load_pref(key: str, *, now: float | None = None) -> NudgePref:
     """Load a PR's nudge pref. Auto-expires the mute when `until` has passed and
     persists the expiry, so the daemon resumes nudging without a separate sweep
     step."""
     path = _pref_path(key)
     if not path.exists():
-        legacy = _legacy_path(key)
+        legacy = _bare_name_path(key) or _legacy_path(key)
         if legacy is None:
             return NudgePref()
         path = legacy

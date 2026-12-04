@@ -74,7 +74,11 @@ def test_resolve_pr_explicit_arg_skips_gh_pr_view():
         patch("subprocess.run") as run,
         patch.object(nudge_cli, "repo_nwo", return_value=("acme-org", "acme")),
     ):
-        assert nudge_cli._resolve_pr(42, "mute") == (42, "acme", "acme__42")
+        assert nudge_cli._resolve_pr(42, "mute") == (
+            42,
+            "acme-org/acme",
+            "acme-org_acme__42",
+        )
     run.assert_not_called()
 
 
@@ -83,7 +87,11 @@ def test_resolve_pr_falls_back_to_gh_when_no_arg():
         patch("subprocess.run", return_value=_completed(stdout="55\n")),
         patch.object(nudge_cli, "repo_nwo", return_value=("acme-org", "acme")),
     ):
-        assert nudge_cli._resolve_pr(None, "snooze") == (55, "acme", "acme__55")
+        assert nudge_cli._resolve_pr(None, "snooze") == (
+            55,
+            "acme-org/acme",
+            "acme-org_acme__55",
+        )
 
 
 def test_resolve_pr_exits_2_when_the_repo_cannot_be_resolved(capsys):

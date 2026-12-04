@@ -160,13 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     repo, wt = resolved
 
     repo_dir = Path(os.path.expanduser(repo["path"]))
-    # The git nwo name, not the config label — `resolve_pr_state`/teardown key
+    # The git `owner/name`, not the config label — `resolve_pr_state`/teardown key
     # the PR cache by it (the daemon wrote `{nwo}__pr-N.json`); the label misses
     # every file, misresolving PR state and orphaning the cache on teardown.
     # Falls back to the basename when `gh` can't resolve (off-GitHub repo, which
     # has no PR cache anyway).
     try:
-        repo_name = repo_nwo(repo_dir)[1]
+        repo_name = "/".join(repo_nwo(repo_dir))
     except RuntimeError:
         repo_name = repo_dir.name
     prefix = repo.get("branch_prefix", "")

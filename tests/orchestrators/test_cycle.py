@@ -1619,7 +1619,7 @@ def test_reconcile_worktree_lifecycle_autocloses_then_reaps_branch_refs(tmp_path
 
     autoclose.assert_called_once_with(
         ctx.repo_path,
-        ctx.name,
+        ctx.key,
         ctx.wts,
         ctx.merged_branches,
         ctx.cwds,
@@ -3933,7 +3933,7 @@ def test_refresh_nudges_open_pr_with_failing_ci(tmp_path):
     )
 
     nudge_mock.assert_called_once()
-    assert nudge_mock.call_args.kwargs["pref_key"] == "n__1"
+    assert nudge_mock.call_args.kwargs["pref_key"] == "o_n__1"
 
 
 def test_nudge_desc_covers_every_actionable_issue():
@@ -7148,7 +7148,7 @@ def _teardown_dirty_check_clean(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("partial", "recorded"), [(False, ["o_r__pr-1"]), (True, None)]
+    ("partial", "recorded"), [(False, ["x_o_r__pr-1"]), (True, None)]
 )
 @pytest.mark.covers("brief.live~1")
 def test_cycle_all_records_only_prs_a_configured_repo_reported_open(partial, recorded):
@@ -7170,7 +7170,7 @@ def test_cycle_all_records_only_prs_a_configured_repo_reported_open(partial, rec
         patch.object(
             cycle,
             "load_pr_payloads",
-            lambda: {"o_r__pr-1": {}, "o_r__pr-2": {}, "old_x__pr-3": {}},
+            lambda: {"x_o_r__pr-1": {}, "x_o_r__pr-2": {}, "old_x__pr-3": {}},
         ),
         patch.object(
             cycle.brief, "record", lambda p, _today, **_k: calls.append(list(p))

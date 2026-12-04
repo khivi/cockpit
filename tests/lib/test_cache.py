@@ -1749,3 +1749,32 @@ def test_strip_control_keep_sgr_keeps_colour_lines_and_tabs_only():
     s = "\x1b[1;32mok\x1b[0m\n\tx\x1b]0;title\x07\x1b[2J\x9b"
     out = cache_mod.strip_control_keep_sgr(s)
     assert out == "\x1b[1;32mok\x1b[0m\n\tx\ufffd]0;title\ufffd\ufffd[2J\ufffd"
+
+
+# ── repo key carries the owner: same-named repos never share files ───────────
+
+
+@pytest.mark.covers("cache.repo-key-owner~1")
+def test_same_named_repos_in_two_orgs_keep_separate_snapshots(json_cache):
+    a = cache_mod.write_pr_cache(
+        "orgA/api", _pr(number=12, branch="feat", state="MERGED"), _wt()
+    )
+    b = cache_mod.write_pr_cache(
+        "orgB/api", _pr(number=12, branch="feat", state="OPEN"), _wt()
+    )
+    assert a is not None and b is not None
+    assert cache_mod.find_pr_payload("feat", "orgA/api")["state"] == "MERGED"
+    assert cache_mod.find_pr_payload("feat", "orgB/api")["state"] == "OPEN"
+    cache_mod.prune_closed_pr_caches("orgA/api", set(), set())
+    assert cache_mod.find_pr_payload("feat", "orgB/api") is not None
+
+
+@pytest.mark.covers("cache.repo-key-owner~1")
+def test_bare_name_snapshots_are_dropped_and_owner_ones_kept(json_cache):
+    cache_mod.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    old = cache_mod.CACHE_DIR / "api__pr-1.json"
+    old.write_text('{"number": 1, "branch": "feat", "state": "OPEN"}')
+    new = cache_mod.CACHE_DIR / "orgA_api__pr-1.json"
+    new.write_text('{"number": 1, "branch": "feat", "state": "MERGED"}')
+    cache_mod.drop_bare_name_pr_caches("orgA", "api")
+    assert not old.exists() and new.exists()

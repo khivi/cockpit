@@ -43,6 +43,11 @@ and the rationale behind each rule.
   `lib/starship.py` references no `subprocess` and no `atomic_write`. It
   imports nothing from `gh`. It touches nothing in `git.py` beyond the
   `GitStatusCounts` data type.
+- [cache.repo-key-owner~1] PR snapshots and nudge prefs are keyed by
+  `owner/name`. Two configured repos with one bare name never share, overwrite
+  or prune each other's files, and a mute on one never silences the other. A
+  pref from before the owner was in the key is still read and never deleted.
+  A snapshot from before is dropped, as the next slow tick rewrites it.
 - [cache.flat-dir-private~1] The flat cache dir is per user and mode 0700. A
   symlink in its place, or a dir owned by another user, is refused. A cell's tmp
   file is created exclusively, so a link planted at a tmp name is never

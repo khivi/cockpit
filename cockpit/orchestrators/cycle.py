@@ -25,6 +25,7 @@ import cockpit.lib.daemon_signal as daemon_signal
 from cockpit.lib import action_log, brief
 from cockpit.lib.cache import (
     clear_pr_flat_cells,
+    drop_bare_name_pr_caches,
     find_pr_payload,
     load_pr_payloads,
     load_pr_payloads_by_branch,
@@ -929,7 +930,7 @@ def _transition_merged_linear(ctx: RepoCycle) -> None:
             continue
         if not _is_post_merge_stale(wt, ctx.merged_branches):
             continue
-        payload = find_pr_payload(wt.branch, ctx.name)
+        payload = find_pr_payload(wt.branch, ctx.key)
         tickets = ((payload or {}).get("ticket") or {}).get("tickets") or []
         for entry in tickets:
             tid = entry.get("id")
@@ -1015,7 +1016,7 @@ def _transition_merged_github(ctx: RepoCycle) -> None:
             continue
         if not _is_post_merge_stale(wt, ctx.merged_branches):
             continue
-        payload = find_pr_payload(wt.branch, ctx.name)
+        payload = find_pr_payload(wt.branch, ctx.key)
         tickets = ((payload or {}).get("ticket") or {}).get("tickets") or []
         for entry in tickets:
             ref = entry.get("id")
@@ -1111,7 +1112,7 @@ def _transition_merged_jira(ctx: RepoCycle) -> None:
             continue
         if not _is_post_merge_stale(wt, ctx.merged_branches):
             continue
-        payload = find_pr_payload(wt.branch, ctx.name)
+        payload = find_pr_payload(wt.branch, ctx.key)
         tickets = ((payload or {}).get("ticket") or {}).get("tickets") or []
         for entry in tickets:
             key = entry.get("id")
@@ -1208,7 +1209,7 @@ def _transition_merged_trello(ctx: RepoCycle) -> None:
             continue
         if not _is_post_merge_stale(wt, ctx.merged_branches):
             continue
-        payload = find_pr_payload(wt.branch, ctx.name)
+        payload = find_pr_payload(wt.branch, ctx.key)
         tickets = ((payload or {}).get("ticket") or {}).get("tickets") or []
         for entry in tickets:
             ref = entry.get("id")
@@ -1600,6 +1601,12 @@ class RepoCycle:
     # cycle and miss the pill the cycle a footer first appears).
     linear_blocks: dict[str, dict | None] = field(default_factory=dict)
 
+    @property
+    def key(self) -> str:
+        """`owner/name`: the PR cache and nudge-pref key. The bare name alone
+        is shared by a fork and its upstream, or one name in two orgs."""
+        return f"{self.owner}/{self.name}"
+
 
 def _repo_name_color(repo_entry: dict) -> Colorizer:
     """Colorizer for this repo's name in the cycle log — its `sidebar_color`
@@ -1840,7 +1847,7 @@ def _prepare_cycle(
     # Resolve nudge prefs once per cycle — the single point of mute-state I/O.
     # Everything downstream (write_pr_cache, write_worktree_pr_cache, apply_pills,
     # status_pills) reads from this dict. See AGENTS.md "PR cache writers".
-    prefs = _resolve_prefs(name, prs)
+    prefs = _resolve_prefs(f"{owner}/{name}", prs)
     mine = sum(1 for pr in prs if pr.author == self_user)
     coworker_relevant = len(prs) - mine
     feature_wts = [w for w in wts if w.branch not in MAIN_BRANCHES]
@@ -1888,7 +1895,7 @@ def _write_pr_caches(ctx: RepoCycle) -> None:
     # (_refresh_tracked_pills reads `reusedBranch` from it), replacing a per-PR
     # find_pr_payload scan. The loader applies the same rank dedup, so this
     # pre-write snapshot matches what a post-write per-call lookup would return.
-    ctx.pr_payloads = load_pr_payloads_by_branch(ctx.name)
+    ctx.pr_payloads = load_pr_payloads_by_branch(ctx.key)
     if ctx.dry:
         return
     ctx.base_distance = _refresh_base_distance(
@@ -1918,7 +1925,7 @@ def _write_pr_caches(ctx: RepoCycle) -> None:
         # don't need it (see write_pr_cache's `other_author`).
         other_author = pr.author if pr.author != ctx.self_user else ""
         write_pr_cache(
-            ctx.name,
+            ctx.key,
             pr,
             wt_opt,
             pref,
@@ -1960,11 +1967,12 @@ def _write_pr_caches(ctx: RepoCycle) -> None:
     # After the live snapshots are on disk, drop any superseded snapshot
     # sharing a branch (reused branch: old merged PR alongside the live one)
     # so the flat cells resolve deterministically.
-    prune_superseded_pr_caches(ctx.name)
+    drop_bare_name_pr_caches(ctx.owner, ctx.name)
+    prune_superseded_pr_caches(ctx.key)
     # Reload after the writes so downstream consumers see this tick's freshly
     # computed `reusedBranch` flags and the post-prune winners (the pre-write
     # snapshot at the top still serves the dry-run early return above).
-    ctx.pr_payloads = load_pr_payloads_by_branch(ctx.name)
+    ctx.pr_payloads = load_pr_payloads_by_branch(ctx.key)
 
 
 def _dedupe_workspaces(ctx: RepoCycle) -> set[str]:
@@ -2143,7 +2151,7 @@ def _refresh_tracked_pills(
                     _nudge_text(pr),
                     ctx.dry,
                     label,
-                    pref_key=pref_key(ctx.name, pr.number),
+                    pref_key=pref_key(ctx.key, pr.number),
                 )
             _track_dev_done(ctx, ref, ctx.linear_blocks.get(pr.branch))
     return printed_refresh, mine_items, others_items
@@ -3220,7 +3228,7 @@ def _reconcile_worktree_lifecycle(ctx: RepoCycle, *, dry: bool) -> None:
     """
     _maybe_autoclose(
         ctx.repo_path,
-        ctx.name,
+        ctx.key,
         ctx.wts,
         ctx.merged_branches,
         ctx.cwds,
@@ -3304,7 +3312,7 @@ def cycle_repo(
     # failed one, so an absent PR here means closed, never "couldn't ask".
     if full_cycle and not ctx.dry:
         prune_closed_pr_caches(
-            ctx.name, {p.number for p in ctx.prs}, {wt.branch for wt in ctx.wts}
+            ctx.key, {p.number for p in ctx.prs}, {wt.branch for wt in ctx.wts}
         )
     if spawn_failures is not None:
         spawn_failures.add(

@@ -428,10 +428,11 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 ### Nudge prefs are keyed per repo — a PR number alone is not an identity
 
-`NudgePref` persists one JSON file per PR at `$COCKPIT_HOME/cache/nudges/<repo>__<number>.json`, keyed by the git nwo name, as the PR cache files are. Every entry point threads it, including `_resolve_row_pref` (via `_cache_repo_name`, not the config `name`) and `cockpit nudge`'s `_resolve_pr`, which exits 2 rather than fall back to a bare number.
+`NudgePref` persists one JSON file per PR at `$COCKPIT_HOME/cache/nudges/<owner>_<name>__<number>.json`, keyed by the git `owner/name`, as the PR cache files are (`cache.repo_slug`, `RepoCycle.key`). Every entry point threads it, including `_resolve_row_pref` (via `_cache_repo_name`, not the config `name`) and `cockpit nudge`'s `_resolve_pr`, which exits 2 rather than fall back to a bare number.
 
 - Keyed by number alone, two repos' PR #10 share a file: a mute silences both, and each cycle wakes the other's snooze. **Do not** add a call site that invents a key without a repo. **Do not** default `repo_name` to `""`.
-- `load_pref` falls back to a legacy `<number>.json` and never unlinks it, since several repos may read it.
+- Keyed by the bare name, a fork and its upstream, or one name in two orgs, share files the same way. **Do not** key by `repo_nwo(...)[1]` alone.
+- `load_pref` falls back to a bare-name `<name>__<number>.json`, then a legacy `<number>.json`, and never unlinks either, since several repos may read it. The slow tick drops bare-name PR snapshots (`drop_bare_name_pr_caches`) and rewrites them under the owner key.
 - A worktree with no PR gets no pref and no nudge. `_refresh_orphan` applies pills only. **Do not** answer "an abandoned worktree should nag" with a send. Use a derived cell.
 
 ### Backend capability gate — probed once at startup, warns and degrades, never dies

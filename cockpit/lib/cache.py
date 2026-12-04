@@ -72,7 +72,7 @@ def snoozed_payload(pref: NudgePref | None) -> str:
 # ── JSON per-PR cache (cockpit's primary state) ────────────────────────────
 
 
-def _repo_slug(repo_name: str) -> str:
+def repo_slug(repo_name: str) -> str:
     """Filesystem-safe prefix for a repo's per-PR cache files (`owner/name`)."""
     return repo_name.replace("/", "_")
 
@@ -136,7 +136,7 @@ def write_pr_cache(
     `self_user`.
     """
     ensure_state_dirs()
-    path = CACHE_DIR / f"{_repo_slug(repo_name)}__pr-{pr.number}.json"
+    path = CACHE_DIR / f"{repo_slug(repo_name)}__pr-{pr.number}.json"
     payload = {
         "number": pr.number,
         "title": pr.title,
@@ -199,7 +199,7 @@ def restamp_pref(
 
     No-op when the snapshot is missing; the kicked cycle rebuilds it.
     """
-    path = CACHE_DIR / f"{_repo_slug(repo_name)}__pr-{number}.json"
+    path = CACHE_DIR / f"{repo_slug(repo_name)}__pr-{number}.json"
     try:
         payload = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -253,7 +253,7 @@ def find_pr_payload(branch: str, repo_name: str | None = None) -> dict | None:
     share `branch` (reused branch, old PR's JSON still cached), the
     highest-ranked one wins — see `_pr_payload_rank`.
     """
-    pattern = f"{_repo_slug(repo_name)}__pr-*.json" if repo_name else "*.json"
+    pattern = f"{repo_slug(repo_name)}__pr-*.json" if repo_name else "*.json"
     best: dict | None = None
     for _, payload in _iter_cache(pattern):
         if payload.get("branch") != branch:
@@ -303,7 +303,7 @@ def load_pr_payloads_by_branch(repo_name: str) -> dict[str, dict]:
     branch (the per-call cost is O(P); calling it per-PR is O(P^2)).
     """
     best: dict[str, dict] = {}
-    for _, payload in _iter_cache(f"{_repo_slug(repo_name)}__pr-*.json"):
+    for _, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
         branch = payload.get("branch")
         if not branch:
             continue
@@ -320,10 +320,21 @@ def load_pr_payloads() -> dict[str, dict]:
 
 def delete_pr_caches_for_branch(repo_name: str, branch: str) -> None:
     """Remove cached PR snapshots for `repo_name` whose payload `branch` matches."""
-    prefix = _repo_slug(repo_name)
+    prefix = repo_slug(repo_name)
     for path, data in _iter_cache(f"{prefix}__pr-*.json"):
         if data.get("branch") == branch:
             path.unlink(missing_ok=True)
+
+
+def drop_bare_name_pr_caches(owner: str, name: str) -> None:
+    """Unlink snapshots written before cache files carried the owner
+    (`<name>__pr-N.json`). Left in place, `find_pr_payload_for_cwd`, which
+    scans every snapshot, could prefer a stale one. The daemon rewrites every
+    live snapshot under the new name each slow tick, so nothing is lost."""
+    if repo_slug(f"{owner}/{name}") == name:
+        return
+    for path, _ in _iter_cache(f"{name}__pr-*.json"):
+        path.unlink(missing_ok=True)
 
 
 def prune_superseded_pr_caches(repo_name: str) -> list[Path]:
@@ -342,7 +353,7 @@ def prune_superseded_pr_caches(repo_name: str) -> list[Path]:
     rewritten current snapshots). Keyed by `repo_name` so one repo's cycle
     never touches another's snapshots.
     """
-    prefix = _repo_slug(repo_name)
+    prefix = repo_slug(repo_name)
     by_branch: dict[str, list[tuple[Path, dict]]] = {}
     for path, payload in _iter_cache(f"{prefix}__pr-*.json"):
         branch = payload.get("branch")
@@ -373,7 +384,7 @@ def prune_closed_pr_caches(
     Call only after a successful fetch, never on a failed one.
     """
     pruned: list[Path] = []
-    for path, payload in _iter_cache(f"{_repo_slug(repo_name)}__pr-*.json"):
+    for path, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
         if payload.get("number") in live or payload.get("branch") in wt_branches:
             continue
         path.unlink(missing_ok=True)
@@ -399,7 +410,7 @@ FLAT_CACHE_DIR = Path(tempfile.gettempdir()) / f"cockpit-cache-{os.getuid()}"
 
 
 def _inbox_path(bucket: str) -> Path:
-    return CACHE_DIR / f"{_repo_slug(bucket)}__tickets.json"
+    return CACHE_DIR / f"{repo_slug(bucket)}__tickets.json"
 
 
 def write_ticket_inbox(bucket: str, tickets: list[dict]) -> None:
