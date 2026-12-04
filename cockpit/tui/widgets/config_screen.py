@@ -27,6 +27,8 @@ from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from cockpit.lib.cache import strip_control_keep_sgr
+
 
 class ConfigScreen(ModalScreen[None]):
     """A dismissable overlay showing a title + a (pre-formatted) config body."""
@@ -62,7 +64,7 @@ class ConfigScreen(ModalScreen[None]):
             # into garbled cream-highlighted boxes. `from_ansi` decodes the
             # colour codes and disables markup interpretation; on a body with no
             # ANSI (the JSON views) it yields plain, unstyled text.
-            yield Static(Text.from_ansi(self._body))
+            yield Static(Text.from_ansi(strip_control_keep_sgr(self._body)))
             yield Static("esc / q to close", classes="config-hint")
 
 

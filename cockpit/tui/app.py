@@ -57,6 +57,7 @@ from cockpit.lib.cache import (
     load_ticket_inboxes,
     read_text,
     restamp_pref,
+    strip_control_keep_sgr,
 )
 from cockpit.lib.cmux import (
     BLUE,
@@ -276,7 +277,7 @@ class _QueueWriter(io.TextIOBase):
 
     def write(self, s: str) -> int:
         if s and s.strip():
-            self._q.put(s.rstrip("\n"))
+            self._q.put(strip_control_keep_sgr(s.rstrip("\n")))
         return len(s)
 
     def flush(self) -> None:

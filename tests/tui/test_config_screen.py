@@ -216,3 +216,18 @@ async def test_palette_order_runs_in_app_before_it_leaves():
     assert labels.index("What's new: release notes in browser") < labels.index(
         "Feature guide: open in browser"
     )
+
+
+@pytest.mark.covers("tui.output-escapes~1")
+async def test_body_keeps_colour_but_drops_an_osc8_link():
+    """Tick output interpolates a session-settable workspace name; its OSC 8
+    link must not become a live hyperlink in the overlay."""
+    app = _Host()
+    body = "\x1b[32mok\x1b[0m ws=\x1b]8;;file:///etc/passwd\x1b\\x\x1b]8;;\x1b\\"
+    async with app.run_test() as pilot:
+        await app.push_screen(ConfigScreen("t", body))
+        await pilot.pause()
+        text = _body_content(app.screen)
+        assert not any(getattr(sp.style, "link", None) for sp in text.spans if sp.style)
+        assert "file:///etc/passwd" in text.plain  # visible, not clickable
+        assert any(sp.style for sp in text.spans)  # the SGR colour survived

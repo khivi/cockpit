@@ -1742,3 +1742,10 @@ def test_write_ports_cache_roundtrips_and_blank_for_none(tmp_path):
     assert cache_mod.read_text(cache_mod.cwd_cache("ports", tmp_path)) == "3000 3001"
     cache_mod.write_ports_cache(tmp_path, [])
     assert cache_mod.read_text(cache_mod.cwd_cache("ports", tmp_path)) == ""
+
+
+@pytest.mark.covers("tui.output-escapes~1")
+def test_strip_control_keep_sgr_keeps_colour_lines_and_tabs_only():
+    s = "\x1b[1;32mok\x1b[0m\n\tx\x1b]0;title\x07\x1b[2J\x9b"
+    out = cache_mod.strip_control_keep_sgr(s)
+    assert out == "\x1b[1;32mok\x1b[0m\n\tx\ufffd]0;title\ufffd\ufffd[2J\ufffd"

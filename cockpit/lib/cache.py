@@ -578,6 +578,26 @@ def strip_control(text: str) -> str:
     return _CONTROL_RE.sub("�", text)
 
 
+# cockpit's own colour codes (`colors.py`): plain SGR, nothing else.
+_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
+_CONTROL_BUT_LINES_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def strip_control_keep_sgr(text: str) -> str:
+    """`strip_control` for multi-line text that carries cockpit's own colour.
+
+    Tick output is rendered with `Text.from_ansi` and written raw to
+    watch.log, and it interpolates names a session can set (its workspace
+    name) and error text from gh and trackers. Only SGR colour, newlines and
+    tabs survive; an OSC 8 link or any other escape becomes U+FFFD."""
+    parts = _SGR_RE.split(text)
+    codes = _SGR_RE.findall(text)
+    out = [_CONTROL_BUT_LINES_RE.sub("�", parts[0])]
+    for code, part in zip(codes, parts[1:], strict=True):
+        out += [code, _CONTROL_BUT_LINES_RE.sub("�", part)]
+    return "".join(out)
+
+
 def read_text(path: Path) -> str:
     """Best-effort read; returns empty string on any IO error.
 

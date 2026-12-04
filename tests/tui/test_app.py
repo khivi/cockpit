@@ -4431,3 +4431,17 @@ async def test_escape_cancels_a_running_check_and_shows_no_report(monkeypatch):
         await pilot.pause()
         assert done == ["acme"]
         assert not isinstance(app.screen, ConfigScreen)
+
+
+@pytest.mark.covers("tui.output-escapes~1")
+def test_tick_output_is_neutralized_before_the_log_and_overlay():
+    import queue as queue_mod
+
+    from cockpit.tui.app import _QueueWriter
+
+    q: queue_mod.SimpleQueue[str] = queue_mod.SimpleQueue()
+    _QueueWriter(q).write(
+        "rename \x1b]8;;http://x\x1b\\evil\x1b]8;;\x1b\\ \x1b[33mwarn\x1b[0m\n"
+    )
+    line = q.get_nowait()
+    assert "\x1b]" not in line and "\x1b[33m" in line
