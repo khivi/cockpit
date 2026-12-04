@@ -13,6 +13,8 @@ import json
 import urllib.error
 from unittest.mock import patch
 
+import pytest
+
 from cockpit.lib.linear import (
     LINEAR_ISSUE_URL_RE,
     LINEAR_RE,
@@ -785,3 +787,13 @@ def test_verify_team_keys_distinguishes_couldnt_ask_from_matched_none():
         ),
     ):
         assert verify_team_keys(["PE"], api_key="k") == []
+
+
+@pytest.mark.covers("tickets.footer-parse-total~1")
+@pytest.mark.parametrize("fetch", ["fetch_ticket_states", "fetch_ticket_titles"])
+def test_linear_fetch_skips_an_id_too_large_for_a_float(fetch, monkeypatch):
+    import cockpit.lib.linear as linear
+
+    monkeypatch.setattr(linear, "_post_graphql", lambda *_a, **_k: {"data": {}})
+    huge = "AB-" + "1" * 400
+    assert getattr(linear, fetch)([huge], api_key="dummy").get(huge) is None

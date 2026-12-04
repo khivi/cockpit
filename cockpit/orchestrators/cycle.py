@@ -3595,7 +3595,9 @@ def cycle_all(
                 spawn_failures=spawn_failures,
                 full_cycle=only_repo is None,
             )
-        except (RuntimeError, subprocess.SubprocessError, OSError) as e:
+        except Exception as e:
+            # Any exception, not just I/O: a repo's PR text is author-controlled,
+            # and one parser raising on it must not stop every other repo.
             # The repo may have raised before folding, so its buckets can't be
             # trusted to mean "empty". Over-conservative when it raised *after*
             # contributing — that costs one deferred reap, never a closed fold.

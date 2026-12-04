@@ -321,7 +321,7 @@ def fetch_ticket_states(
         team, _, num = tid.partition("-")
         try:
             number = float(int(num))
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
         by_team.setdefault(team.upper(), set()).add(number)
         id_by_upper[tid.upper()] = tid
@@ -367,7 +367,7 @@ def fetch_ticket_titles(
         team, _, num = tid.partition("-")
         try:
             number = float(int(num))
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
         by_team.setdefault(team.upper(), set()).add(number)
         id_by_upper[tid.upper()] = tid
@@ -478,7 +478,7 @@ def fetch_ticket_project(ticket_id: str, *, api_key: str | None = None) -> str |
     team, _, num = ticket_id.partition("-")
     try:
         number = float(int(num))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     data = _post_graphql(
         _TICKET_PROJECT_QUERY,
@@ -565,7 +565,7 @@ def fetch_ticket_meta(ticket_id: str, *, api_key: str | None = None) -> dict | N
     team, _, num = ticket_id.partition("-")
     try:
         number = float(int(num))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     data = _post_graphql(
         _TICKET_META_QUERY,

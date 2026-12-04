@@ -7233,3 +7233,31 @@ def test_spawn_missing_orphan_review_mode_follows_head_ownership(
         cycle._spawn_missing_workspaces(ctx, {"name": "n"})
     assert asked == [("khivi/x", tmp_path, "khivi")]
     assert orphan.call_args.kwargs["review"] is foreign
+
+
+@pytest.mark.covers("cycle.repo-error-isolated~1")
+@pytest.mark.parametrize(
+    "exc", [ValueError("Invalid IPv6 URL"), OverflowError("int too large")]
+)
+def test_cycle_all_a_parser_error_in_one_repo_still_runs_the_next(exc, capsys):
+    """Author-controlled PR text can make a parser raise anything; one repo's
+    bad PR body must not stop the slow cycle for every repo after it."""
+    cfg = {"repos": [{"name": "a", "path": "/a"}, {"name": "b", "path": "/b"}]}
+    ran: list[str] = []
+
+    def _repo(repo_entry, *_a, **_k):
+        ran.append(repo_entry["name"])
+        if repo_entry["name"] == "a":
+            raise exc
+
+    patches = _patch_cycle_all_collaborators()
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patches[3],
+        patch.object(cycle, "cycle_repo", _repo),
+    ):
+        cycle.cycle_all(cfg, "khivi", dry=False, pr_cache={}, pill_state={})
+    assert ran == ["a", "b"]
+    assert "cycle error for a" in capsys.readouterr().err

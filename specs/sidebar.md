@@ -13,6 +13,9 @@
   the life of the session. The cycle never re-collapses a fold that it did not
   just create. Asserted structurally: `is_collapsed` appears nowhere in
   `cycle.py`.
+- [cycle.repo-error-isolated~1] Given one repo whose pass raises any
+  exception, the slow cycle logs it and still runs every later repo. The
+  folds, inbox and spawn failures go partial.
 - [folds.partial~1] Given a healthy repo cycle, `ReviewFolds.partial` stays
   False. A repo that fails to report sets it. The flag suspends the dissolve
   loop. Re-park, rename and re-member still run.

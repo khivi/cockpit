@@ -332,3 +332,12 @@ def test_gh_json_leaves_the_environment_alone_without_a_repo_dir():
     with patch("cockpit.lib.github_issues.subprocess.run", return_value=done) as m:
         gh._gh_json(["api", "user"])
     assert m.call_args.kwargs["env"] is None
+
+
+@pytest.mark.covers("tickets.footer-parse-total~1")
+def test_closing_ref_with_an_oversized_issue_number_is_dropped_not_raised():
+    from cockpit.lib.github_issues import parse_github_issue_refs
+
+    body = "Closes https://github.com/o/r/issues/" + "1" * 4301 + "\nCloses #5"
+    refs = parse_github_issue_refs(body, "o/r")
+    assert len(refs) == 1 and refs[0].endswith("#5")

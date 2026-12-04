@@ -1084,3 +1084,11 @@ def test_github_verify_scopes_is_empty_not_none_and_reaches_nothing():
     result = tickets.GITHUB.verify_scopes(["acme/svc"], cfg={}, repo_entry={})
     assert result == []
     assert result is not None
+
+
+@pytest.mark.covers("tickets.footer-parse-total~1")
+@pytest.mark.parametrize("target", ["http://[x", "http://a]b"])
+def test_footer_url_with_a_malformed_netloc_is_dropped_not_raised(target):
+    from cockpit.lib.tickets import _linear_ticket_url
+
+    assert _linear_ticket_url("PE-1", body=f"Linear: [PE-1]({target})") is None

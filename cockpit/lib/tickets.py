@@ -359,7 +359,13 @@ def _footer_url(
         body = pr_body(Path(repo_dir), pr_number)
     url = dict(parse(body)).get(ref)
     # A PR body is author-controlled; only a web URL may reach `open_url`.
-    return url if url and urlsplit(url).scheme.lower() in ("http", "https") else None
+    if not url:
+        return None
+    try:
+        scheme = urlsplit(url).scheme.lower()
+    except ValueError:  # e.g. `http://[x` — a malformed IPv6 netloc
+        return None
+    return url if scheme in ("http", "https") else None
 
 
 def _linear_ticket_url(
