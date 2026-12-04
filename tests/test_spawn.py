@@ -1862,6 +1862,27 @@ def _send_calls(calls):
     return [c for c in calls if c and c[0] == "send"]
 
 
+def _workspace_at_worktree(monkeypatch, ref):
+    """Make `ref` an existing workspace rooted at whatever worktree the spawn
+    resolves, so a name match passes the same-worktree check."""
+    import cockpit.spawn as spawn
+
+    real = spawn.resolve_worktree
+    seen: dict = {}
+
+    def capture(*a, **kw):
+        out = real(*a, **kw)
+        seen["wt"] = out[0]
+        return out
+
+    monkeypatch.setattr(spawn, "resolve_worktree", capture)
+    monkeypatch.setattr(
+        spawn,
+        "workspace_cwds",
+        lambda *, include_self=False: {ref: seen["wt"]} if "wt" in seen else {},
+    )
+
+
 def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
     """Re-spawning onto an EXISTING workspace must deliver the seeded prompt
     into the running Claude via `cmux send` + Enter — not silently drop it,
@@ -1871,6 +1892,7 @@ def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
     monkeypatch.setattr(
         spawn, "workspace_names", lambda: {"workspace:7": "attach-only"}
     )
+    _workspace_at_worktree(monkeypatch, "workspace:7")
     # `-- text` makes this a sourced spawn → a plan prompt exists to deliver.
     code, _out, err = spawn_main(["attach-only", "--repo", "testrepo", "--", "do X"])
     assert code == 0
@@ -1896,6 +1918,7 @@ def test_blank_attach_delivers_nothing(spawn_main, monkeypatch):
     monkeypatch.setattr(
         spawn, "workspace_names", lambda: {"workspace:7": "attach-only"}
     )
+    _workspace_at_worktree(monkeypatch, "workspace:7")
     code, _out, err = spawn_main(["attach-only", "--repo", "testrepo"])
     assert code == 0
     assert not _send_calls(spawn_main.cmux_calls), "blank attach must not send"
@@ -1910,6 +1933,7 @@ def test_attach_delivers_addendum_and_context(spawn_main, monkeypatch):
     import cockpit.spawn as spawn
 
     monkeypatch.setattr(spawn, "workspace_names", lambda: {"workspace:9": "ctx-attach"})
+    _workspace_at_worktree(monkeypatch, "workspace:9")
     spawn_main(
         [
             "ctx-attach",
@@ -2605,35 +2629,33 @@ def test_path_fallback_attaches_when_name_mismatches(
     assert "delivered prompt to existing workspace daemon-slug" in err
 
 
-def test_path_fallback_not_triggered_when_name_matches(
-    spawn_main, monkeypatch, cockpit_repo, tmp_path
+@pytest.mark.covers("spawn.name-match-at-worktree~1")
+@pytest.mark.parametrize("same_worktree", [True, False])
+def test_name_match_attaches_only_at_the_same_worktree(
+    spawn_main, monkeypatch, cockpit_repo, same_worktree
 ):
-    """When name lookup already hits, workspace_cwds() is never consulted."""
+    """A coworker's `fix-login` labels like the user's `khivi/fix-login`. A
+    name hit whose workspace sits elsewhere must not receive this prompt."""
     import cockpit.spawn as spawn
 
-    wt_path = cockpit_repo.repo.parent / "named-match"
+    wt_path = cockpit_repo.repo.parent / "fix-login-2"
     wt_path.mkdir(exist_ok=True)
-
-    cwds_called = []
-
-    def fake_cwds(*, include_self=False):
-        cwds_called.append(1)
-        return {}
-
+    mine = cockpit_repo.repo.parent / "fix-login"
+    mine.mkdir(exist_ok=True)
     monkeypatch.setattr(
-        spawn,
-        "resolve_worktree",
-        lambda *a, **kw: (wt_path, "khivi/named-match", False),
+        spawn, "resolve_worktree", lambda *a, **kw: (wt_path, "fix-login", False)
     )
-    monkeypatch.setattr(spawn, "workspace_names", lambda: {"ws:5": "named-match"})
-    monkeypatch.setattr(spawn, "workspace_cwds", fake_cwds)
-
-    code, _out, _err = spawn_main(["khivi/named-match", "--repo", "testrepo"])
-    assert code == 0
-    assert (
-        not cwds_called
-    ), "workspace_cwds must not be called when name already matched"
-    assert not any("new-workspace" in str(c) for c in spawn_main.cmux_calls)
+    monkeypatch.setattr(spawn, "workspace_names", lambda: {"ws:5": "fix-login"})
+    at = wt_path if same_worktree else mine
+    monkeypatch.setattr(
+        spawn, "workspace_cwds", lambda *, include_self=False: {"ws:5": at}
+    )
+    code, _out, err = spawn_main(["fix-login", "--repo", "testrepo", "--", "do Y"])
+    assert code == 0, err
+    spawned = any("new-workspace" in str(c) for c in spawn_main.cmux_calls)
+    sent_to_ws5 = any(c[2] == "ws:5" for c in _send_calls(spawn_main.cmux_calls))
+    assert spawned is not same_worktree
+    assert sent_to_ws5 is same_worktree
 
 
 def test_path_fallback_deduplicates_cwd_spawn(spawn_main, monkeypatch, tmp_path):

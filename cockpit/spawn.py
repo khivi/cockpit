@@ -1399,23 +1399,26 @@ def _run(args: argparse.Namespace) -> int:
     ws_name = tag_workspace_name(short, sidebar_tag)
     require_workspace_binary()
     ws_refs = workspace_names()  # {ref: name}
-    # Match by name first, then fall back to worktree path. The path check
-    # catches the case where the daemon already spawned a workspace for this
-    # worktree under a different slug (e.g. cockpit auto-spawned before the
-    # user ran cockpit new), preventing a duplicate workspace.
+    # Match by name, then by worktree path. The path match catches a workspace
+    # the daemon spawned for this worktree under a different slug. A name match
+    # must also sit at this worktree: the label drops the branch prefix and a
+    # ticket token, so a coworker's `fix-login` names the user's own
+    # `khivi/fix-login` session, and the prompt would be typed into it.
     existing_ref = next((ref for ref, n in ws_refs.items() if n == ws_name), None)
-    if existing_ref is None and wt is not None:
+    if wt is not None:
         try:
-            cwds = workspace_cwds()
             resolved_wt = wt.resolve()
-            existing_ref = next(
-                (ref for ref, cwd in cwds.items() if cwd.resolve() == resolved_wt),
-                None,
-            )
+            at_wt = {
+                ref
+                for ref, cwd in workspace_cwds(include_self=True).items()
+                if cwd.resolve() == resolved_wt
+            }
+        except Exception:
+            at_wt = set()  # cannot verify: never attach by name alone
+        if existing_ref not in at_wt:
+            existing_ref = next(iter(sorted(at_wt)), None)
             if existing_ref is not None:
                 ws_name = ws_refs.get(existing_ref, ws_name)
-        except Exception:  # noqa: S110 - best-effort cwd match, fails open to a fresh spawn
-            pass
     attached_ws = existing_ref is not None
     if existing_ref is None:
         # A configured `prompt_prefix` (e.g. a session-setup slash command)
