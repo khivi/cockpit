@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.5](https://github.com/khivi/cockpit/compare/v4.13.4...v4.13.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* drain queued closes for owner/name repos and keep delete_branch ([#697](https://github.com/khivi/cockpit/issues/697)) ([fad401e](https://github.com/khivi/cockpit/commit/fad401e65b57783085f51c6cba2111d7ea209dc8))
+
 ## [4.13.4](https://github.com/khivi/cockpit/compare/v4.13.3...v4.13.4) (2026-12-04)
 
 
