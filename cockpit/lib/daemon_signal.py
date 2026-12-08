@@ -9,6 +9,7 @@ Two channels live here because they're two halves of the same conversation:
   - **Signal**: `kick_running` (SIGUSR1 to wake).
   - **Queue**: `enqueue` / `iter_pending` / `pop` / `prune_stale` — durable
     JSON markers under `$COCKPIT_RUNTIME_DIR/close-requests/<repo>/<ref>.json`.
+    A git `owner/name` repo nests a folder deeper, so unscoped reads walk the tree.
     Machine-local, NOT under `$COCKPIT_HOME`: a marker's `ref` is a cmux
     workspace id, so a synced queue lets one machine tear down another's
     workspace. See `config.COCKPIT_RUNTIME_DIR`.
@@ -79,6 +80,11 @@ def _safe_filename(ref: str) -> str:
     return ref.replace("/", "_").replace(":", "_") + ".json"
 
 
+def _markers() -> list[Path]:
+    # A file directly in STATE_DIR was never a marker; keep ignoring it.
+    return sorted(p for p in STATE_DIR.rglob("*.json") if p.parent != STATE_DIR)
+
+
 def enqueue(req: TeardownRequest) -> Path:
     """Atomically write a close-request marker; returns the path written."""
     dest = _repo_dir(req.repo_name)
@@ -92,6 +98,7 @@ def enqueue(req: TeardownRequest) -> Path:
         "repo_path": str(req.repo_path) if req.repo_path else None,
         "repo_name": req.repo_name,
         "forced": req.forced,
+        "delete_branch": req.delete_branch,
         "requested_at": time.time(),
     }
     tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
@@ -119,6 +126,7 @@ def _read_marker(path: Path) -> TeardownRequest | None:
         repo_path=Path(repo_path) if repo_path else None,
         repo_name=data.get("repo_name"),
         forced=bool(data.get("forced", False)),
+        delete_branch=bool(data.get("delete_branch", False)),
     )
 
 
@@ -127,17 +135,14 @@ def iter_pending(repo_name: str | None = None) -> list[tuple[Path, TeardownReque
     if not STATE_DIR.is_dir():
         return []
     if repo_name is not None:
-        bases = [_repo_dir(repo_name)]
+        paths = sorted(_repo_dir(repo_name).glob("*.json"))
     else:
-        bases = sorted(p for p in STATE_DIR.iterdir() if p.is_dir())
+        paths = _markers()
     out: list[tuple[Path, TeardownRequest]] = []
-    for base in bases:
-        if not base.is_dir():
-            continue
-        for path in sorted(base.glob("*.json")):
-            req = _read_marker(path)
-            if req is not None:
-                out.append((path, req))
+    for path in paths:
+        req = _read_marker(path)
+        if req is not None:
+            out.append((path, req))
     return out
 
 
@@ -152,15 +157,12 @@ def prune_stale(*, now: float | None = None) -> list[Path]:
     pruned: list[Path] = []
     if not STATE_DIR.is_dir():
         return pruned
-    for base in STATE_DIR.iterdir():
-        if not base.is_dir():
+    for path in _markers():
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
             continue
-        for path in base.glob("*.json"):
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, json.JSONDecodeError):
-                continue
-            if data.get("requested_at", 0) < cutoff:
-                path.unlink(missing_ok=True)
-                pruned.append(path)
+        if data.get("requested_at", 0) < cutoff:
+            path.unlink(missing_ok=True)
+            pruned.append(path)
     return pruned

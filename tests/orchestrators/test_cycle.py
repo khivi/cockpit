@@ -3243,6 +3243,26 @@ def test_drain_successful_teardown_pops_marker(drain_isolated):
     assert ds.iter_pending() == []
 
 
+@pytest.mark.covers(
+    "teardown.close-queue-nested~1", "teardown.close-queue-delete-branch~1"
+)
+def test_drain_reaches_owner_name_marker_with_its_delete_branch(drain_isolated):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    cycle_mod, ds = drain_isolated
+    marker = ds.enqueue(
+        TeardownRequest(ref="workspace:1", repo_name="o/n", delete_branch=True)
+    )
+
+    with patch.object(cycle_mod, "teardown", return_value=(True, [])) as td:
+        cycle_mod._drain_close_requests(dry=False)
+
+    [call] = td.call_args_list
+    assert call.args[0].repo_name == "o/n"
+    assert call.args[0].delete_branch is True
+    assert not marker.exists()
+
+
 def _stale_pr(*, ci: str = "failed") -> PR:
     """An OPEN PR whose display_issue is the actionable `ci` category."""
     return PR(
