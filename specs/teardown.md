@@ -25,6 +25,12 @@
   worktree, `c` and `cockpit close` name its port, command and pid. The warning never refuses the close and never kills
   the process. A worktree beside it is not blamed. When lsof cannot be asked,
   no warning shows.
+- [teardown.close-queue-nested~1] A close queued with a git `owner/name` repo
+  is drained, listed and pruned like any other, though its marker sits one
+  folder deeper. A stray `.json` directly in the queue folder is not a marker.
+- [teardown.close-queue-delete-branch~1] A queued close keeps its
+  delete-branch choice through the queue. A merged PR closed with `c` or
+  `cockpit close` deletes its local branch.
 
 ## cockpit diff
 

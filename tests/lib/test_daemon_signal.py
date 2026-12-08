@@ -229,3 +229,36 @@ def test_kick_running_signals_real_process(signal_mod, tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=5.0)
+
+
+@pytest.mark.covers("teardown.close-queue-nested~1")
+def test_owner_name_marker_is_listed_and_pruned(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    fresh = signal_mod.enqueue(TeardownRequest(ref="workspace:1", repo_name="o/n"))
+    stale = signal_mod.enqueue(TeardownRequest(ref="workspace:2", repo_name="o/n"))
+    flat = signal_mod.enqueue(TeardownRequest(ref="workspace:3", repo_name="flat"))
+    assert fresh.parent == signal_mod.STATE_DIR / "o" / "n"
+    (signal_mod.STATE_DIR / "stray.json").write_text('{"ref": "x"}')
+    (fresh.parent / "workspace_9.json.tmp.123").write_text("{}")
+
+    unscoped = [r.ref for _, r in signal_mod.iter_pending()]
+    assert unscoped == ["workspace:3", "workspace:1", "workspace:2"]
+    scoped = [r.ref for _, r in signal_mod.iter_pending(repo_name="o/n")]
+    assert scoped == ["workspace:1", "workspace:2"]
+
+    data = json.loads(stale.read_text())
+    data["requested_at"] = time.time() - signal_mod.STALE_SECONDS - 10
+    stale.write_text(json.dumps(data))
+    assert signal_mod.prune_stale() == [stale]
+    assert fresh.exists() and flat.exists()
+
+
+@pytest.mark.covers("teardown.close-queue-delete-branch~1")
+def test_delete_branch_survives_the_queue(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    signal_mod.enqueue(TeardownRequest(ref="workspace:1", delete_branch=True))
+    signal_mod.enqueue(TeardownRequest(ref="workspace:2"))
+    got = {r.ref: r.delete_branch for _, r in signal_mod.iter_pending()}
+    assert got == {"workspace:1": True, "workspace:2": False}
