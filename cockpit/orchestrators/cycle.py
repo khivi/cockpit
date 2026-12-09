@@ -3368,11 +3368,15 @@ def _drain_close_requests(dry: bool) -> None:
 
     Refused markers (a dirty tree reappeared between probe and drain; a
     non-forced marker also re-checks unlanded commits and an open PR) are dropped
-    with a log line — the user re-presses `C` in the TUI to force-retry.
+    with a log line — the user re-presses `C` in the TUI to force-retry. Each
+    verdict is recorded for a waiting `cockpit close`; expired markers are logged.
     """
-    daemon_signal.prune_stale()
+    for path in daemon_signal.prune_stale():
+        print(f"  close request expired unsent: {path.name}", flush=True)
     for path, req in daemon_signal.iter_pending():
         ok, blockers = teardown(req, dry=dry)
+        if not dry:
+            daemon_signal.record_result(req, ok=ok, blockers=blockers)
         if ok:
             if not dry:
                 daemon_signal.pop(path)

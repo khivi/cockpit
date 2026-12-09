@@ -10,7 +10,9 @@ Sections:
 from __future__ import annotations
 
 import importlib
+import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, patch
@@ -7282,3 +7284,32 @@ def test_cycle_all_a_parser_error_in_one_repo_still_runs_the_next(exc, capsys):
         cycle.cycle_all(cfg, "khivi", dry=False, pr_cache={}, pill_state={})
     assert ran == ["a", "b"]
     assert "cycle error for a" in capsys.readouterr().err
+
+
+@pytest.mark.covers("teardown.close-verdict~1")
+def test_drain_records_the_refusal_for_a_waiting_close(drain_isolated):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    cycle_mod, ds = drain_isolated
+    _enqueue_marker(ds)
+    with patch.object(
+        cycle_mod, "teardown", return_value=(False, ["1 unlanded commit(s)"])
+    ):
+        cycle_mod._drain_close_requests(dry=False)
+    req = TeardownRequest(ref="workspace:1", repo_name="repo")
+    assert ds.await_verdict(req, timeout=0) == {
+        "ok": False,
+        "blockers": ["1 unlanded commit(s)"],
+    }
+
+
+def test_drain_logs_an_expired_request(drain_isolated, capsys):
+    cycle_mod, ds = drain_isolated
+    marker = _enqueue_marker(ds)
+    data = json.loads(marker.read_text())
+    data["requested_at"] = time.time() - ds.STALE_SECONDS - 10
+    marker.write_text(json.dumps(data))
+    with patch.object(cycle_mod, "teardown") as td:
+        cycle_mod._drain_close_requests(dry=False)
+    td.assert_not_called()
+    assert f"close request expired unsent: {marker.name}" in capsys.readouterr().out

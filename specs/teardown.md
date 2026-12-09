@@ -14,6 +14,13 @@
   guard blocks via `count_unlanded`. It never consults the coworker baseline.
   Given a coworker's branch whose commits exist only locally, the guard blocks
   via `commits_only_local`. Pushing clears neither block.
+- [teardown.drain-ownership~1] A close queued for a coworker's branch is
+  re-checked at drain time with the coworker guard, as it was when queued. The
+  drain never applies the own-branch guard to it. A request queued by an older
+  build reads as my own branch.
+- [teardown.close-verdict~1] With a daemon running, `cockpit close` waits for
+  the drain's verdict. A refusal prints its blockers and exits 1. A request
+  still queued after the wait exits 0 and names watch.log.
 - [teardown.mute-holds~1] Given a clean worktree whose PR merged, autoclose
   skips it while the PR is muted, mine or a coworker's, and logs the skip. A
   snoozed PR, or one with no pref, is torn down as before.

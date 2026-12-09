@@ -276,7 +276,11 @@ def _teardown(req: TeardownRequest, *, dry: bool = False) -> tuple[bool, list[st
     workspace_only = is_primary and (default is None or req.branch == default)
     if not req.forced:
         blockers = probe_blockers(
-            req.worktree_path, req.branch, req.repo_name, is_primary=workspace_only
+            req.worktree_path,
+            req.branch,
+            req.repo_name,
+            is_mine=req.is_mine,
+            is_primary=workspace_only,
         )
         if blockers:
             return False, blockers

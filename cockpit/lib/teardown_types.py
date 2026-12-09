@@ -34,3 +34,5 @@ class TeardownRequest:
     repo_name: str | None = None
     forced: bool = False
     delete_branch: bool = False
+    # Picks the drain re-check's commit guard, as `worktree_state_blockers` does.
+    is_mine: bool = True

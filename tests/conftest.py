@@ -170,6 +170,7 @@ def _isolate_runtime_dir(tmp_path):
         config_mod.COCKPIT_RUNTIME_DIR,
         config_mod.PID_FILE,
         signal_mod.STATE_DIR,
+        signal_mod.RESULT_DIR,
         signal_mod.PID_FILE,
         seed_mod.STATE_DIR,
         bodies_mod.STATE_DIR,
@@ -181,6 +182,7 @@ def _isolate_runtime_dir(tmp_path):
     config_mod.COCKPIT_RUNTIME_DIR = runtime
     config_mod.PID_FILE = runtime / "cockpit.pid"
     signal_mod.STATE_DIR = runtime / "close-requests"
+    signal_mod.RESULT_DIR = runtime / "close-results"
     # daemon_signal does `from .config import PID_FILE`, binding it by value at
     # import — so patching config's alone leaves `kick_running` reading (and
     # `os.kill`-ing, and unlinking) the developer's real pidfile.
@@ -208,6 +210,7 @@ def _isolate_runtime_dir(tmp_path):
         config_mod.COCKPIT_RUNTIME_DIR,
         config_mod.PID_FILE,
         signal_mod.STATE_DIR,
+        signal_mod.RESULT_DIR,
         signal_mod.PID_FILE,
         seed_mod.STATE_DIR,
         bodies_mod.STATE_DIR,

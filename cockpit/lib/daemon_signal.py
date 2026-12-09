@@ -15,9 +15,11 @@ Two channels live here because they're two halves of the same conversation:
     workspace. See `config.COCKPIT_RUNTIME_DIR`.
     The TUI's close action writes a marker when the daemon is up; the daemon
     drains them each cycle through `orchestrators.teardown.teardown`. Markers older
-    than `STALE_SECONDS` are pruned silently — long enough for a brief daemon
-    outage, short enough that a reboot doesn't auto-close worktrees the user
-    has stopped caring about.
+    than `STALE_SECONDS` are pruned (the drain logs each one) — long enough for a
+    brief daemon outage, short enough that a reboot doesn't auto-close worktrees
+    the user has stopped caring about.
+  - **Verdict**: `record_result` / `await_verdict` — the drain's outcome per
+    marker under `close-results/`, so `cockpit close` can report a refusal.
 """
 
 from __future__ import annotations
@@ -69,7 +71,9 @@ def kick_running(*, quiet: bool = False) -> bool:
 
 
 STATE_DIR = COCKPIT_RUNTIME_DIR / "close-requests"
+RESULT_DIR = COCKPIT_RUNTIME_DIR / "close-results"
 STALE_SECONDS = 3600
+VERDICT_WAIT_SECONDS = 90.0
 
 
 def _repo_dir(repo_name: str | None) -> Path:
@@ -85,8 +89,18 @@ def _markers() -> list[Path]:
     return sorted(p for p in STATE_DIR.rglob("*.json") if p.parent != STATE_DIR)
 
 
+def _marker_path(req: TeardownRequest) -> Path:
+    return _repo_dir(req.repo_name) / _safe_filename(req.ref)
+
+
+def _result_path(req: TeardownRequest) -> Path:
+    return RESULT_DIR / (req.repo_name or "_global") / _safe_filename(req.ref)
+
+
 def enqueue(req: TeardownRequest) -> Path:
     """Atomically write a close-request marker; returns the path written."""
+    # A verdict left by an earlier close of this ref would answer this one.
+    _result_path(req).unlink(missing_ok=True)
     dest = _repo_dir(req.repo_name)
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / _safe_filename(req.ref)
@@ -99,6 +113,7 @@ def enqueue(req: TeardownRequest) -> Path:
         "repo_name": req.repo_name,
         "forced": req.forced,
         "delete_branch": req.delete_branch,
+        "is_mine": req.is_mine,
         "requested_at": time.time(),
     }
     tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
@@ -127,6 +142,7 @@ def _read_marker(path: Path) -> TeardownRequest | None:
         repo_name=data.get("repo_name"),
         forced=bool(data.get("forced", False)),
         delete_branch=bool(data.get("delete_branch", False)),
+        is_mine=bool(data.get("is_mine", True)),
     )
 
 
@@ -155,6 +171,14 @@ def prune_stale(*, now: float | None = None) -> list[Path]:
     """Delete markers older than `STALE_SECONDS`; returns paths pruned."""
     cutoff = (now if now is not None else time.time()) - STALE_SECONDS
     pruned: list[Path] = []
+    if RESULT_DIR.is_dir():
+        # Verdicts nobody collected: the TUI's `c`, or a CLI that stopped waiting.
+        for path in RESULT_DIR.rglob("*.json"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
     if not STATE_DIR.is_dir():
         return pruned
     for path in _markers():
@@ -166,3 +190,40 @@ def prune_stale(*, now: float | None = None) -> list[Path]:
             path.unlink(missing_ok=True)
             pruned.append(path)
     return pruned
+
+
+def record_result(req: TeardownRequest, *, ok: bool, blockers: list[str]) -> None:
+    """Write the drain's verdict for `req`. Call before `pop`: the marker's
+    absence is what tells `await_verdict` to read this."""
+    path = _result_path(req)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"ok": ok, "blockers": blockers, "at": time.time()}
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(payload))
+    tmp.replace(path)
+
+
+def await_verdict(
+    req: TeardownRequest,
+    *,
+    timeout: float = VERDICT_WAIT_SECONDS,
+    poll: float = 0.5,
+) -> dict | None:
+    """Wait for the daemon to drain `req`'s marker, then take its verdict.
+
+    `{"ok": bool, "blockers": [...]}`, or None when the marker is still queued
+    at `timeout`, or was drained with no verdict (pruned, or an older daemon).
+    """
+    marker = _marker_path(req)
+    deadline = time.monotonic() + timeout
+    while marker.exists():
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll)
+    path = _result_path(req)
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    path.unlink(missing_ok=True)
+    return {"ok": bool(data.get("ok")), "blockers": list(data.get("blockers") or [])}

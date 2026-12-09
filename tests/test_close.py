@@ -293,3 +293,42 @@ def test_workspace_name_empty_on_cmux_unavailable(monkeypatch):
 
     monkeypatch.setattr(close_mod, "workspace_names", boom)
     assert close_mod._workspace_name("workspace:1") == ""
+
+
+@pytest.mark.covers("teardown.drain-ownership~1")
+def test_off_prefix_branch_queues_as_not_mine(repo_cfg, captured, monkeypatch):
+    from tests.conftest import _git
+
+    _git(repo_cfg, "checkout", "-b", "dependabot/x")
+    _no_blockers(monkeypatch)
+    assert close_mod.main(["dependabot/x"]) == 0
+    assert captured[0].branch == "dependabot/x"
+    assert captured[0].is_mine is False
+
+
+@pytest.mark.covers("teardown.close-verdict~1")
+def test_daemon_refusal_reaches_the_terminal(repo_cfg, captured, monkeypatch, capsys):
+    _no_blockers(monkeypatch)
+    monkeypatch.setattr(
+        close_mod,
+        "await_verdict",
+        lambda req: {"ok": False, "blockers": ["1 unlanded commit(s)"]},
+    )
+    assert close_mod.main(["khivi/foo"]) == 1
+    assert "close refused foo: 1 unlanded commit(s)" in capsys.readouterr().err
+
+
+def test_daemon_success_reports_closed(repo_cfg, captured, monkeypatch, capsys):
+    _no_blockers(monkeypatch)
+    monkeypatch.setattr(
+        close_mod, "await_verdict", lambda req: {"ok": True, "blockers": []}
+    )
+    assert close_mod.main(["khivi/foo"]) == 0
+    assert "closed foo" in capsys.readouterr().out
+
+
+def test_no_verdict_in_time_exits_zero(repo_cfg, captured, monkeypatch, capsys):
+    _no_blockers(monkeypatch)
+    monkeypatch.setattr(close_mod, "await_verdict", lambda req: None)
+    assert close_mod.main(["khivi/foo"]) == 0
+    assert "no verdict yet" in capsys.readouterr().err

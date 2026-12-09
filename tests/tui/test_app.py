@@ -852,6 +852,30 @@ async def test_close_key_enqueues_when_clean(monkeypatch, tmp_path):
     assert req.forced is False
 
 
+@pytest.mark.covers("teardown.drain-ownership~1")
+async def test_close_key_queues_an_off_prefix_branch_as_not_mine(monkeypatch, tmp_path):
+    wt = _seed_one_worktree(monkeypatch, tmp_path, branch="dependabot/x")
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_config",
+        lambda: {
+            "repos": [
+                {"name": "repo", "path": str(tmp_path), "branch_prefix": "khivi/"}
+            ]
+        },
+    )
+    monkeypatch.setattr("cockpit.tui.app.resolve_pr_state", lambda *a, **k: ("", None))
+    enq: list = []
+    monkeypatch.setattr("cockpit.tui.app.enqueue", lambda req: enq.append(req))
+    app, _ = _make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
+        await pilot.press("c")
+        await pilot.pause(0.6)
+    assert [r.is_mine for r in enq] == [False]
+
+
 async def test_close_key_refuses_on_blockers(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_pr_state", lambda *a, **k: ("OPEN", 1))
