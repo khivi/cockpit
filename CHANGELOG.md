@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.6](https://github.com/khivi/cockpit/compare/v4.13.5...v4.13.6) (2026-12-09)
+
+
+### Bug Fixes
+
+* the close drain honours branch ownership and reports its verdict ([#699](https://github.com/khivi/cockpit/issues/699)) ([13a5ea2](https://github.com/khivi/cockpit/commit/13a5ea29eaff3c815b0b2041875ad3f7baed43bf))
+
 ## [4.13.5](https://github.com/khivi/cockpit/compare/v4.13.4...v4.13.5) (2026-12-08)
 
 
