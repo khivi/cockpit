@@ -262,3 +262,64 @@ def test_delete_branch_survives_the_queue(signal_mod):
     signal_mod.enqueue(TeardownRequest(ref="workspace:2"))
     got = {r.ref: r.delete_branch for _, r in signal_mod.iter_pending()}
     assert got == {"workspace:1": True, "workspace:2": False}
+
+
+@pytest.mark.covers("teardown.drain-ownership~1")
+def test_is_mine_survives_the_queue_and_defaults_strict(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    signal_mod.enqueue(TeardownRequest(ref="workspace:1", is_mine=False))
+    old = signal_mod.enqueue(TeardownRequest(ref="workspace:2"))
+    data = json.loads(old.read_text())
+    del data["is_mine"]
+    old.write_text(json.dumps(data))
+    got = {r.ref: r.is_mine for _, r in signal_mod.iter_pending()}
+    assert got == {"workspace:1": False, "workspace:2": True}
+
+
+@pytest.mark.covers("teardown.close-verdict~1")
+def test_await_verdict_takes_the_recorded_refusal(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    req = TeardownRequest(ref="workspace:1", repo_name="o/n")
+    marker = signal_mod.enqueue(req)
+    signal_mod.record_result(req, ok=False, blockers=["1 unlanded commit(s)"])
+    signal_mod.pop(marker)
+    assert signal_mod.await_verdict(req, timeout=0) == {
+        "ok": False,
+        "blockers": ["1 unlanded commit(s)"],
+    }
+    assert signal_mod.await_verdict(req, timeout=0) is None  # taken once
+
+
+def test_await_verdict_gives_up_while_the_marker_is_queued(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    req = TeardownRequest(ref="workspace:1")
+    signal_mod.enqueue(req)
+    signal_mod.record_result(req, ok=True, blockers=[])
+    assert signal_mod.await_verdict(req, timeout=0) is None
+
+
+def test_enqueue_clears_an_earlier_verdict_for_the_ref(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    req = TeardownRequest(ref="workspace:1")
+    signal_mod.record_result(req, ok=False, blockers=["old"])
+    signal_mod.pop(signal_mod.enqueue(req))
+    assert signal_mod.await_verdict(req, timeout=0) is None
+
+
+def test_prune_stale_drops_uncollected_verdicts(signal_mod):
+    from cockpit.orchestrators.teardown import TeardownRequest
+
+    old = TeardownRequest(ref="workspace:old")
+    new = TeardownRequest(ref="workspace:new")
+    signal_mod.record_result(old, ok=True, blockers=[])
+    signal_mod.record_result(new, ok=True, blockers=[])
+    [old_path] = signal_mod.RESULT_DIR.rglob("workspace_old.json")
+    past = time.time() - signal_mod.STALE_SECONDS - 10
+    os.utime(old_path, (past, past))
+    signal_mod.prune_stale()
+    assert not old_path.exists()
+    assert signal_mod.await_verdict(new, timeout=0) == {"ok": True, "blockers": []}

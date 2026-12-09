@@ -2168,6 +2168,7 @@ class CockpitApp(App[None]):
             repo_path=repo_dir,
             repo_name=repo_name,
             forced=force,
+            is_mine=is_mine,
             # Delete on merge, or when tearing down a primary checkout's feature
             # branch (workspace-only closes on the default branch keep it).
             delete_branch=pr_is_merged or (wt.is_primary and not on_default),

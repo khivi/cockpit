@@ -33,7 +33,7 @@ from pathlib import Path
 
 from cockpit.lib.cmux import CmuxUnavailable, workspace_cwds, workspace_names
 from cockpit.lib.config import load_config
-from cockpit.lib.daemon_signal import enqueue, kick_running
+from cockpit.lib.daemon_signal import await_verdict, enqueue, kick_running
 from cockpit.lib.gh import repo_nwo
 from cockpit.lib.git import (
     Worktree,
@@ -222,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         repo_path=repo_dir,
         repo_name=repo_name,
         forced=args.force,
+        is_mine=is_mine,
         # Delete on merge, or when tearing down a primary checkout's feature
         # branch (workspace-only closes on the default branch keep the branch).
         delete_branch=pr_is_merged or (wt.is_primary and not on_default),
@@ -237,6 +238,20 @@ def main(argv: list[str] | None = None) -> int:
     enqueue(req)
     if kick_running(quiet=True):
         print(f"queued {'force-' if args.force else ''}close: {label} — daemon kicked")
+        verdict = await_verdict(req)
+        if verdict is None:
+            print(
+                f"no verdict yet for {label} — the daemon logs it in watch.log",
+                file=sys.stderr,
+            )
+            return 0
+        if not verdict["ok"]:
+            print(
+                f"close refused {label}: " + "; ".join(verdict["blockers"]),
+                file=sys.stderr,
+            )
+            return 1
+        print(f"closed {label}")
         return 0
     print(
         f"queued {'force-' if args.force else ''}close: {label} — "

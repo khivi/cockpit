@@ -492,12 +492,15 @@ workspace does the same.
 - the PR is still open.
 
 `C` or `--force` overrides only the open-PR check. When cockpit refuses, it tells you why.
+`cockpit close` waits up to 90 seconds for the daemon to finish the close, then prints
+"closed" or the reason it refused.
 
 If a dev server is still listening from the worktree, the close names its port and pid.
 Cockpit doesn't stop it, so stop it yourself if you don't want it running.
 
 Cherry-picked commits count as landed, and commits from a branch you're stacked on aren't
-counted as yours. On a coworker's review worktree, only your own local commits block it.
+counted as yours. On a coworker's or a bot's worktree (any branch outside your `branch_prefix`), only
+your own local commits block it.
 
 **Merged PRs clean up on their own.** When a PR merges, its worktree and terminal close,
 with the same checks. A session that is mid-turn or waiting on a permission prompt is

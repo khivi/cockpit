@@ -361,6 +361,8 @@ branch ref only when HEAD sits at the merged head with nothing on top.
     lifecycle reconcile, which reads the worktree's commit state — so the resync
     has already landed when it does. `cycle_all`'s close-request drain
     (`_drain_close_requests` — the TUI `c`/`C` path) is likewise unconditional.
+    It re-checks with the ownership the marker carries, and records each verdict
+    for a waiting `cockpit close` (`daemon_signal.record_result`).
   - **Workspace-capable** (`has_workspace_backend` → cmux + limux, not none):
     `_spawn_missing_workspaces` (+ `review_prs` discovery), `_run_repo_skills`,
     and the dead-cwd sweep `close_gone_cwd_workspaces`. These need a tool's

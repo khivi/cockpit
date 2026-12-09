@@ -18,7 +18,7 @@ from cockpit.orchestrators.teardown import (
     worktree_state_blockers,
 )
 from tests.asserts import read_actions
-from tests.conftest import _git
+from tests.conftest import RepoFixture, _git
 
 
 @pytest.fixture(autouse=True)
@@ -985,3 +985,38 @@ def test_cached_merged_without_a_head_is_dropped(cockpit_repo):
     ):
         assert resolve_pr_state(repo, "khivi/x", "repo") == ("", 9)
     live.assert_not_called()
+
+
+def _bot_branch_rebased_upstream(cockpit_repo: RepoFixture) -> Path:
+    """A bot branch whose remote was rebased onto a newer main: local holds
+    commit A, `origin/<branch>` holds A' (same patch, new sha), and neither
+    is in main."""
+    repo = cockpit_repo.repo
+    _git(repo, "remote", "set-head", "origin", "main")
+    _git(repo, "checkout", "-b", "dependabot/x")
+    (repo / "Dockerfile").write_text("FROM php:8.6-fpm\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "bump php")
+    _git(repo, "checkout", "-b", "rebased", "main")
+    (repo / "other.txt").write_text("main moved\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "main moved")
+    _git(repo, "push", "origin", "rebased:main")
+    _git(repo, "cherry-pick", "dependabot/x")
+    _git(repo, "push", "origin", "rebased:dependabot/x")
+    _git(repo, "checkout", "dependabot/x")
+    _git(repo, "fetch", "origin")
+    return repo
+
+
+@pytest.mark.covers("teardown.drain-ownership~1")
+@pytest.mark.parametrize(("is_mine", "ok"), [(False, True), (True, False)])
+def test_drain_recheck_uses_the_queued_ownership(cockpit_repo, is_mine, ok):
+    repo = _bot_branch_rebased_upstream(cockpit_repo)
+    req = TeardownRequest(
+        ref="workspace:1", worktree_path=repo, branch="dependabot/x", is_mine=is_mine
+    )
+    with patch.object(teardown_mod, "resolve_pr_state", return_value=("CLOSED", 5)):
+        got_ok, blockers = teardown(req, dry=True)
+    assert got_ok is ok
+    assert blockers == ([] if ok else ["1 unlanded commit(s)"])
