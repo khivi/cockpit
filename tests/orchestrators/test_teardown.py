@@ -18,7 +18,7 @@ from cockpit.orchestrators.teardown import (
     worktree_state_blockers,
 )
 from tests.asserts import read_actions
-from tests.conftest import _git
+from tests.conftest import RepoFixture, _git
 
 
 @pytest.fixture(autouse=True)
@@ -987,7 +987,7 @@ def test_cached_merged_without_a_head_is_dropped(cockpit_repo):
     live.assert_not_called()
 
 
-def _bot_branch_rebased_upstream(cockpit_repo) -> Path:
+def _bot_branch_rebased_upstream(cockpit_repo: RepoFixture) -> Path:
     """A bot branch whose remote was rebased onto a newer main: local holds
     commit A, `origin/<branch>` holds A' (same patch, new sha), and neither
     is in main."""
