@@ -1537,6 +1537,10 @@ class WorktreeTable(DataTable):
         open_snoozed = expanded_snoozed or set()
         saved = self.cursor_row
         self.clear()
+        # Textual's auto columns only grow, and `clear()` keeps them: without
+        # this, a value seen once (or a row now folded) widens its column forever.
+        for column in self.columns.values():
+            column.content_width = column.label.cell_len
         self._row_caps = {}
         self._row_repo = {}
         self._repo_color = {}

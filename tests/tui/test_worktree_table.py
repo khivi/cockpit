@@ -1708,3 +1708,21 @@ def test_blank_ports_cell_has_no_suffix_or_link(cache_dir):
     assert ":" not in cell.plain
     assert not [s for s in cell.spans if "link" in str(s.style)]
     assert row_tooltips(wt, "repo", "none", show_tickets=False)[0] is None
+
+
+@pytest.mark.asyncio
+async def test_a_column_shrinks_back_when_its_wide_value_goes_away(cache_dir):
+    wt = _wt(path="shrink", branch="khivi/shrink")
+    author = cache_mod.cwd_cache("pr-author", wt.path)
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        author.write_text("x" * 40)
+        table.update_inventory([("R", "R", None, "none", [wt])])
+        await pilot.pause()
+        column = table.ordered_columns[_col("Author")]
+        assert column.content_width >= 40
+        author.write_text("")
+        table.update_inventory([("R", "R", None, "none", [wt])])
+        await pilot.pause()
+        assert column.content_width == cell_len("Author")
