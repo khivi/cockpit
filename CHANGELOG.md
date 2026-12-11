@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.7](https://github.com/khivi/cockpit/compare/v4.13.6...v4.13.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* **tui:** let table columns shrink when their wide values go away ([#701](https://github.com/khivi/cockpit/issues/701)) ([d405779](https://github.com/khivi/cockpit/commit/d405779eb47077305a4998bb39bcde167132971c))
+
 ## [4.13.6](https://github.com/khivi/cockpit/compare/v4.13.5...v4.13.6) (2026-12-09)
 
 
