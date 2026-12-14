@@ -93,6 +93,7 @@ from cockpit.lib.config import (
     resolve_theme,
     resolve_tui_theme,
     save_tui_theme,
+    stable_python,
 )
 from cockpit.lib.daemon import release_pidfile
 from cockpit.lib.daemon_signal import enqueue
@@ -2444,7 +2445,6 @@ class CockpitApp(App[None]):
         # spawn.py writes no cache cell (daemon stays sole writer); the worktree
         # surfaces on the slow tick we kick below. Detached output → spawn.log.
         import shlex
-        import sys
         from typing import IO
 
         try:
@@ -2454,7 +2454,7 @@ class CockpitApp(App[None]):
             return
         if not args:
             return
-        cmd = [sys.executable, "-m", "cockpit.cli", "new", *args]
+        cmd = [stable_python(), "-P", "-m", "cockpit.cli", "new", *args]
         logfile: IO[bytes] | None = None
         try:
             # The detached child inherits this fd; the parent's own copy is

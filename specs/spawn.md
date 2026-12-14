@@ -27,6 +27,10 @@
   The PR title comes from the list it already holds. A marker whose PR is
   closed or has a worktree is deleted. A repo that did not report keeps its
   markers. An unreadable marker directory writes nothing.
+- [spawn.survives-upgrade~1] Given a brew upgrade that removed the running
+  daemon's Cellar interpreter, a detached `cockpit new` still launches. Both the
+  `n` spawn and the background PR spawn run the version-stable `opt/`
+  interpreter with `-P`. They never run the startup Cellar path.
 - [spawn.review-default~1] Given no configured review command, a coworker-PR
   seed leads with cockpit's packaged review prose. The seed never names a
   command cockpit does not ship.

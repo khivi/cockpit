@@ -109,6 +109,7 @@ from cockpit.lib.config import (
     linear_team_keys,
     review_command,
     review_external,
+    stable_python,
     ticket_close_on_merge,
     trello_api_key,
     trello_api_token,
@@ -2305,7 +2306,7 @@ def _bg_spawn_pr(
     if ctx.dry:
         print(f"  [dry] {label} #{number} branch={branch}", flush=True)
         return
-    cmd = [sys.executable, "-m", "cockpit.cli", "new", "--pr", str(number)]
+    cmd = [stable_python(), "-P", "-m", "cockpit.cli", "new", "--pr", str(number)]
     if repo_name:
         cmd += ["--repo", repo_name]
     if review:
