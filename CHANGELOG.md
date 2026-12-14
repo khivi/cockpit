@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.13.8](https://github.com/khivi/cockpit/compare/v4.13.7...v4.13.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **spawn:** launch cockpit new through the upgrade-stable interpreter ([#703](https://github.com/khivi/cockpit/issues/703)) ([df35eeb](https://github.com/khivi/cockpit/commit/df35eeb884921d2c1c5f001b7af35969a10e6ccc))
+
 ## [4.13.7](https://github.com/khivi/cockpit/compare/v4.13.6...v4.13.7) (2026-12-11)
 
 
