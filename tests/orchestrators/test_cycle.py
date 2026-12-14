@@ -2913,8 +2913,10 @@ def test_bg_spawn_pr_dry_run_does_not_launch(tmp_path, capsys):
     assert "spawn:o/n:khivi/x" not in ctx.pill_state
 
 
+@pytest.mark.covers("spawn.survives-upgrade~1")
 def test_bg_spawn_pr_launches_records_and_guards(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
+    monkeypatch.setattr(cycle, "stable_python", lambda: "/opt/stable/python")
     ctx = _spawn_ctx(tmp_path)
     with (
         patch.object(cycle.subprocess, "Popen") as popen,
@@ -2926,10 +2928,11 @@ def test_bg_spawn_pr_launches_records_and_guards(tmp_path, monkeypatch):
     assert popen.call_count == 1
     argv = popen.call_args.args[0]
     assert "--auto" not in argv
-    assert argv[1:4] == ["-m", "cockpit.cli", "new"]  # module dispatch, not spawn.py
+    # Upgrade-stable interpreter; module dispatch, not spawn.py.
+    assert argv[:5] == ["/opt/stable/python", "-P", "-m", "cockpit.cli", "new"]
     # review=True with `skills.review` unset sends no --review-command at all;
     # the child falls back to the same bundled prose.
-    assert argv[4:] == ["--pr", "9", "--repo", "n", "--review"]
+    assert argv[5:] == ["--pr", "9", "--repo", "n", "--review"]
     assert ctx.pill_state["spawn:o/n:coworker/x"] == 100.0
     [row] = read_actions()  # the suppressed second call logs nothing
     assert (row["action"], row["actor"]) == ("spawn", "daemon")
@@ -3005,8 +3008,8 @@ def test_bg_spawn_pr_omits_repo_flag_without_name(tmp_path, monkeypatch):
     argv = popen.call_args.args[0]
     assert "--repo" not in argv
     assert "--auto" not in argv
-    assert argv[1:4] == ["-m", "cockpit.cli", "new"]  # module dispatch, not spawn.py
-    assert argv[4:] == ["--pr", "9"]
+    assert argv[2:5] == ["-m", "cockpit.cli", "new"]  # module dispatch, not spawn.py
+    assert argv[5:] == ["--pr", "9"]
 
 
 # ── _apply_repo_colors / _repo_owned_refs ───────────────────────────────────

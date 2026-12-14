@@ -108,7 +108,8 @@ STARSHIP_DEFAULT_TOML = (
 
 
 def stable_python(executable: str = sys.executable) -> str:
-    """The interpreter path to bake into on-disk configs. A brew install runs
+    """The interpreter path to bake into on-disk configs or to launch a detached
+    child from a long-running process. A brew install runs
     from `<prefix>/Cellar/<formula>/<version>/...`, which `brew upgrade` deletes;
     `<prefix>/opt/<formula>/...` is brew's version-independent symlink to it."""
     m = re.match(r"(.*)/Cellar/([^/]+)/[^/]+/(.+)", executable)

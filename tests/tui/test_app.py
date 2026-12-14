@@ -1167,6 +1167,7 @@ async def test_new_key_opens_text_box(monkeypatch, tmp_path):
         assert isinstance(app.screen, NewWorkspaceScreen)
 
 
+@pytest.mark.covers("spawn.survives-upgrade~1")
 async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
     # Submitting the box fires `cockpit new` via module dispatch detached (cwd =
     # selected row's repo so a bare name routes correctly) with the typed source,
@@ -1182,6 +1183,7 @@ async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
         return object()
 
     monkeypatch.setattr("subprocess.Popen", fake_popen)
+    monkeypatch.setattr("cockpit.tui.app.stable_python", lambda: "/opt/stable/python")
     app, calls = _make_app()
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -1198,7 +1200,8 @@ async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
     assert cmd[-1] == "fix-login"  # typed source forwarded as the final spawn arg
     # Module dispatch, not `spawn.py` by path (path invocation shadows the
     # `cockpit` package on sys.path[0] → ModuleNotFoundError in the child).
-    assert cmd[1:4] == ["-m", "cockpit.cli", "new"]
+    # The upgrade-stable interpreter, not a Cellar path `brew upgrade` deletes.
+    assert cmd[:5] == ["/opt/stable/python", "-P", "-m", "cockpit.cli", "new"]
     assert not any("spawn.py" in str(part) for part in cmd)
     assert launched["cwd"] == str(tmp_path)  # selected row's repo path
     assert calls["slow"] > before  # kicked so the new worktree surfaces
