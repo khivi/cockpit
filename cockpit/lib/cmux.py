@@ -77,6 +77,8 @@ WIP_KEY = "wip"
 WIP_ICON = "✏️"
 
 STALE_KEY = "stale"
+LOCK_KEY = "lock"
+LOCK_ICON = "🔒"
 STALE_ICON = "↻"
 
 # Linear "dev done" marker: set when a tracked PR's linked Linear ticket sits in
@@ -118,6 +120,7 @@ ACTIONABLE_KEYS = (
     "approved",
     "rebase",
     "wip",
+    LOCK_KEY,
     MUTED_KEY,
 )
 
@@ -776,6 +779,14 @@ def close_diff_viewers() -> int:
 def apply_wip_pill(ref: str, dirty_count: int) -> None:
     """Set or clear the WIP pill on `ref` based on dirty-file count."""
     _apply_count_pill(ref, WIP_KEY, WIP_ICON, dirty_count)
+
+
+def apply_lock_pill(ref: str, locked: bool) -> None:
+    """Set or clear the `git worktree lock` pill on `ref`."""
+    if locked:
+        _set_status(ref, LOCK_KEY, f"{LOCK_ICON} locked", GREY)
+    else:
+        _clear_status(ref, LOCK_KEY)
 
 
 def apply_stale_pill(ref: str, behind_base: int) -> None:
@@ -1722,6 +1733,7 @@ def _pr_pill(p: dict) -> tuple[str, str, str]:
 
 _CMUX_RENDERERS = {
     "muted": lambda _p: (MUTED_KEY, f"{MUTED_ICON} muted", YELLOW),
+    "locked": lambda _p: (LOCK_KEY, f"{LOCK_ICON} locked", GREY),
     "rebase": lambda _p: ("rebase", "🔄 rebasing", ORANGE),
     "merge": lambda _p: ("merge", "🔀 merging", ORANGE),
     "wip": lambda p: ("wip", f"✏️ {p['count']} dirty", ORANGE),

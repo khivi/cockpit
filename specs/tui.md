@@ -10,6 +10,8 @@
   `http://localhost:<first port>`. The tooltip lists every port. A worktree
   with none shows nothing and no link. The daemon writes the cell from the
   workspaces whose cwd is exactly the worktree's.
+- [table.locked~1] A worktree held by `git worktree lock` shows 🔒 before
+  its Workspace label. An unlocked worktree shows no glyph there.
 - [table.status-slot~1] A belled row, a muted row and a quiet row all start
   their label at the same cell column. The status glyph sits in a fixed-width
   slot. A glyphless row pays in blanks. The slot is measured in cells, not

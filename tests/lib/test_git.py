@@ -1780,3 +1780,43 @@ def test_log_since_reads_origin_head_after_the_cutoff(cockpit_repo) -> None:
     lines = (gitlib.log_since(repo, "2000-01-01") or "").splitlines()
     assert lines and all(len(line.split("\t")) == 3 for line in lines)
     assert gitlib.log_since(repo, "2099-01-01T00:00:00") == ""
+
+
+@pytest.mark.covers("pills.locked~1")
+def test_worktrees_basic_reports_lock_state(cockpit_repo) -> None:
+    repo = cockpit_repo.repo
+    plain, reasoned, bare_lock = (repo.parent / n for n in ("wt-a", "wt-b", "wt-c"))
+    for i, wt in enumerate((plain, reasoned, bare_lock)):
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "worktree",
+                "add",
+                "-b",
+                f"lk{i}",
+                str(wt),
+                "main",
+            ],
+            check=True,
+        )
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "lock", "--reason", "usb", str(reasoned)],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "lock", str(bare_lock)], check=True
+    )
+
+    locked = {wt.path.name: wt.locked for wt in gitlib.worktrees_basic(repo)}
+
+    assert locked["wt-a"] is False
+    assert locked["wt-b"] is True
+    assert locked["wt-c"] is True
+    assert gitlib.is_locked(reasoned) is True
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "unlock", str(reasoned)], check=True
+    )
+    assert gitlib.is_locked(reasoned) is False
+    assert gitlib.is_locked(plain) is False

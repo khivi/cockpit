@@ -23,6 +23,7 @@ from cockpit.lib.cmux import (
     COCKPIT_KEY,
     DEVDONE_KEY,
     GREEN,
+    GREY,
     MUTED_KEY,
     PARKED_KEY,
     PR_KEY,
@@ -148,6 +149,16 @@ def test_cmux_status_pills_matches_decisions():
         ("comments", "💬 2 unaddressed", "#eb445a"),
         ("pr", "🟢 PR #1 open ✗", "#eb445a"),
     ]
+
+
+@pytest.mark.covers("pills.locked~1")
+def test_cmux_locked_worktree_gets_lock_pill_after_mute():
+    wt = _wt()
+    wt.locked = True
+    out = status_pills(_pr(), wt, pref=NudgePref(muted=True))
+    assert [key for key, _, _ in out][:2] == [MUTED_KEY, "lock"]
+    assert ("lock", "🔒 locked", GREY) in out
+    assert "lock" not in [key for key, _, _ in status_pills(_pr(), _wt())]
 
 
 @pytest.mark.covers("pills.pr-exclusive~1")

@@ -747,6 +747,33 @@ def test_autoclose_skips_dirty_even_with_clean_pr(tmp_path):
     remove_mock.assert_not_called()
 
 
+@pytest.mark.covers("teardown.locked-holds~1")
+def test_autoclose_skips_locked_worktree(tmp_path, capsys):
+    wt_path = tmp_path / "repo-feat"
+    wt_path.mkdir()
+    wt = Worktree(path=wt_path, branch="khivi/feat", locked=True)
+
+    with (
+        patch.object(teardown_mod, "cmux_close_workspace_best_effort") as close_mock,
+        patch.object(teardown_mod, "remove_worktree") as remove_mock,
+        patch.object(teardown_mod, "delete_pr_caches_for_branch"),
+        patch.object(cycle, "is_ancestor", return_value=True),
+    ):
+        cycle._maybe_autoclose(
+            repo_path=tmp_path,
+            repo_name="testrepo",
+            wts=[wt],
+            merged_branches={"khivi/feat": "deadbeef"},
+            cwds={"ws-ref": wt_path},
+            prs=[_pr("khivi/feat")],
+            dry=False,
+        )
+
+    close_mock.assert_not_called()
+    remove_mock.assert_not_called()
+    assert "skipped (locked) repo-feat" in capsys.readouterr().out
+
+
 def test_autoclose_clears_devdone_pill_when_skipped_dirty(tmp_path):
     """A merged worktree whose teardown is skipped (dirty/mid-turn) must still
     clear any `devdone=` pill — the PR has left the tracked open-PR set, so
@@ -3307,6 +3334,28 @@ def test_refresh_orphan_renames_drifted_workspace(tmp_path):
         cycle._refresh_orphan(ctx, "workspace:7", wt, "stale-name")
 
     rn.assert_called_once_with("workspace:7", "feat", "stale-name", dry=False)
+
+
+@pytest.mark.covers("pills.locked~1")
+@pytest.mark.parametrize("locked", [True, False])
+def test_refresh_orphan_sets_lock_pill(tmp_path, locked):
+    wt_path = tmp_path / "repo-feat"
+    wt_path.mkdir()
+    wt = Worktree(path=wt_path, branch="khivi/feat", locked=locked)
+    ctx = _stub_repo_cycle(tmp_path)
+    ctx.base_distance = {}
+
+    with (
+        patch.object(cycle, "cmux"),
+        patch.object(cycle, "apply_wip_pill"),
+        patch.object(cycle, "apply_stale_pill"),
+        patch.object(cycle, "apply_lock_pill") as lock,
+        patch.object(cycle, "rename_workspace_if_needed", return_value=False),
+    ):
+        cycle._refresh_orphan(ctx, "workspace:7", wt, "feat")
+
+    lock.assert_called_once_with("workspace:7", locked)
+    assert ("lock", "1" if locked else "") in ctx.pill_state["workspace:7"]
 
 
 def test_refresh_orphan_merged_worktree_returns_before_rename_and_pills(

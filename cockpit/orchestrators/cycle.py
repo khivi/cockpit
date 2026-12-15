@@ -53,6 +53,7 @@ from cockpit.lib.cmux import (
     WorkspaceGroup,
     add_to_workspace_group,
     apply_devdone_pill,
+    apply_lock_pill,
     apply_pills,
     apply_stale_pill,
     apply_wip_pill,
@@ -558,6 +559,7 @@ def _orphan_snapshot(
             ("orphan", ORPHAN_ICON),
             ("wip", str(wt.dirty_count) if wt.dirty else ""),
             ("stale", str(behind_base) if behind_base > 0 else ""),
+            ("lock", "1" if wt.locked else ""),
         ]
     )
     return snap, tag
@@ -1303,7 +1305,7 @@ def _maybe_autoclose(
         if wt.is_primary:
             continue
         if wt.branch in MAIN_BRANCHES:
-            if _is_orphan_main_sibling(wt):
+            if _is_orphan_main_sibling(wt) and not wt.locked:
                 _teardown_worktree(wt, cwds, repo_path, repo_name, dry=dry)
             elif wt.dirty_count > 0 and not dry:
                 # Held back by uncommitted work — new changes started on `main`
@@ -1328,6 +1330,12 @@ def _maybe_autoclose(
             print(
                 f"  {verb('autoclose')} {dim(f'skipped (uncommitted) {wt.short}')} "
                 f"{dim(f'({wt.dirty_count} dirty)')}",
+                flush=True,
+            )
+            continue
+        if wt.locked:
+            print(
+                f"  {verb('autoclose')} {dim(f'skipped (locked) {wt.short}')}",
                 flush=True,
             )
             continue
@@ -2234,6 +2242,7 @@ def _refresh_orphan(ctx: RepoCycle, ref: str, wt: Worktree, ws_name: str) -> Non
         )
         apply_wip_pill(ref, wt.dirty_count)
         apply_stale_pill(ref, behind_base)
+        apply_lock_pill(ref, wt.locked)
     orphan_snap, tag = _orphan_snapshot(wt, behind_base)
     changed = ctx.pill_state.get(ref) != orphan_snap
     if changed:
