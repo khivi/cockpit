@@ -1,6 +1,6 @@
 ---
-description: "Load the first-turn task cockpit stored for this workspace. Typed by cockpit itself at spawn."
-argument-hint: "<id>"
+description: Start this session's first task from a stored cockpit seed
+argument-hint: <seed-id>
 allowed-tools: Bash(cockpit seed:*)
 disable-model-invocation: true
 ---

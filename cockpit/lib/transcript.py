@@ -1,55 +1,18 @@
-"""Is a Claude Code turn in flight at a worktree? — answered from Claude Code's
-own transcript rather than from the backend's opinion of it.
-
-The one question `_screen_signals_idle` cannot answer from the screen. Claude
-Code's insert-mode indicator tracks *composer focus*, not turn state: the
-composer keeps focus (and accepts type-ahead) while a turn runs, so a mid-turn
-screen is indistinguishable from an at-rest one. Measured against a live
-session, not inferred — the indicator was present throughout a running turn,
-while `claude_code=Running`.
-
-What the screen *can* see is a pending choice: a permission prompt or an
-`AskUserQuestion` takes focus off the composer, so the indicator disappears and
-the dialog's own footer appears. Those checks stay where they are; this module
-only covers the axis they are blind to.
-
-Claude Code appends a JSONL record per message under
-`~/.claude/projects/<slug>/<session-id>.jsonl`, so a turn is in flight exactly
-when some `tool_use` id has no answering `tool_result`. That is structural — no
-prose, no terminal chrome — and it is Claude Code's own durable record, so it
-holds identically under limux or with no backend at all.
-
-The format is nonetheless undocumented, which is why `turn_in_flight` reports
-`None` rather than guessing and its one caller treats anything but a definite
-`False` as a refusal.
-"""
-
 from __future__ import annotations
 
 import json
 import os
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from .cache import CLAUDE_PROJECTS_DIR, _claude_project_slug
 
-# How recently a transcript must have been written to count as a session worth
-# asking about. A session killed mid-tool-call leaves its `tool_use`
-# unanswered forever, which would otherwise refuse the heal at that worktree
-# for good — including for a later session that reuses the directory. Generous
-# on purpose: a tool call legitimately runs for minutes, and reading a slow
-# call as "finished" is the failure this module exists to prevent.
+# A session killed mid-tool-call leaves its tool_use unanswered forever; older files are ignored.
 LIVE_WINDOW_SECONDS = 86_400.0
 
 
-def has_conversation(
-    cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR
-) -> bool:
-    """Whether Claude Code has ever recorded a conversation rooted at `cwd`.
-
-    Any age counts, unlike `_session_files`: this decides `claude --continue`.
-    """
+def has_conversation(cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR) -> bool:
     try:
         return any((projects_dir / _claude_project_slug(cwd)).glob("*.jsonl"))
     except OSError:
@@ -98,13 +61,7 @@ def has_reply(
 
 
 def _session_files(cwd: os.PathLike[str] | str) -> list[Path]:
-    """Every recently-written transcript for `cwd`, newest first.
-
-    Deliberately not "the newest one": a `use_worktree: false` repo hosts
-    several sessions at one cwd, and picking by mtime reads the wrong session's
-    state. Observed, not hypothetical — two live sessions in one worktree, and
-    the mtime pick reported at-rest while the other was mid-turn.
-    """
+    # Every recent file, not the newest: one cwd can host several live sessions.
     proj = CLAUDE_PROJECTS_DIR / _claude_project_slug(cwd)
     cutoff = time.time() - LIVE_WINDOW_SECONDS
     try:
@@ -114,53 +71,40 @@ def _session_files(cwd: os.PathLike[str] | str) -> list[Path]:
     return sorted(recent, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def _has_open_tool_use(path: Path) -> bool | None:
-    """Whether `path` ends with a `tool_use` no `tool_result` has answered.
+def _records(path: Path) -> Iterator[dict]:
+    """Parsed JSON lines; skips unparsable ones (the last may be half-written). Raises OSError."""
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if line.strip():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    yield rec
 
-    None when the file can't be read at all. A single unparsable line is
-    skipped rather than failing the file — the transcript is appended live, so
-    the last line can be half-written when we read it.
-    """
+
+def _has_open_tool_use(path: Path) -> bool | None:
     issued: set[str] = set()
     answered: set[str] = set()
     try:
-        with path.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if not line.strip():
+        for record in _records(path):
+            content = (record.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else ():
+                if not isinstance(block, dict):
                     continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                content = (record.get("message") or {}).get("content")
-                if not isinstance(content, list):
-                    continue
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    # An id-less block pairs with nothing, so it can neither
-                    # open nor close a call; ignoring it keeps a malformed
-                    # record from deciding the verdict either way.
-                    kind = block.get("type")
-                    if kind == "tool_use" and isinstance(block.get("id"), str):
-                        issued.add(block["id"])
-                    elif kind == "tool_result" and isinstance(
-                        block.get("tool_use_id"), str
-                    ):
-                        answered.add(block["tool_use_id"])
+                kind = block.get("type")
+                if kind == "tool_use" and isinstance(block.get("id"), str):
+                    issued.add(block["id"])
+                elif kind == "tool_result" and isinstance(block.get("tool_use_id"), str):
+                    answered.add(block["tool_use_id"])
     except OSError:
         return None
     return bool(issued - answered)
 
 
 def _record_body(record: dict) -> str | None:
-    """The submitted prompt text carried by `record`, or None if it carries none.
-
-    Three shapes hold one, because a body's landing place depends on whether a
-    turn was already running when it was submitted: a plain `user` message, a
-    `queue-operation` (typed mid-turn, so Claude Code queued it), and the
-    `queued_command` attachment written when that queue is drained.
-    """
+    # Three landing places: plain user message, mid-turn queue-operation, drained queued_command.
     if record.get("type") == "queue-operation":
         content = record.get("content")
         return content if isinstance(content, str) else None
@@ -179,61 +123,30 @@ def _record_body(record: dict) -> str | None:
     parts = [
         b["text"]
         for b in content
-        if isinstance(b, dict)
-        and b.get("type") == "text"
-        and isinstance(b.get("text"), str)
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
     ]
     return "".join(parts) or None
 
 
 def submitted_body(cwd: os.PathLike[str] | str, prefix: str) -> str | None:
-    """The most recently submitted body at `cwd` starting with `prefix`, or None.
-
-    Claude Code's own durable record of what actually reached the composer,
-    which is the only place a body can be checked in full: past roughly a
-    thousand characters the composer collapses a fast keystroke burst into
-    `[Pasted text #N]` placeholders, so the screen shows fragments and
-    `cmux._screen_shows` cannot see the middle of a long prompt at all.
-
-    Newest match wins. No match is None, never "the body was corrupted" — the
-    record may simply not be written yet.
-    """
     best: tuple[str, str] | None = None
     for path in _session_files(cwd):
         try:
-            with path.open(encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if not line.strip():
-                        continue
-                    try:
-                        record = json.loads(line)
-                    except ValueError:
-                        continue
-                    body = _record_body(record)
-                    if body is None or not body.startswith(prefix):
-                        continue
-                    stamp = record.get("timestamp")
-                    key = stamp if isinstance(stamp, str) else ""
-                    if best is None or key >= best[0]:
-                        best = (key, body)
+            for record in _records(path):
+                body = _record_body(record)
+                if body is None or not body.startswith(prefix):
+                    continue
+                stamp = record.get("timestamp")
+                key = stamp if isinstance(stamp, str) else ""
+                if best is None or key >= best[0]:
+                    best = (key, body)
         except OSError:
             continue
     return best[1] if best else None
 
 
 def turn_in_flight(cwd: os.PathLike[str] | str) -> bool | None:
-    """True when a Claude turn is running at `cwd`, False when none is, None
-    when it cannot be told.
-
-    None is the fail-open answer and is deliberately distinct from False, on
-    `cmux._screen_shows`' rule: a caller that cannot see must not read silence
-    as evidence. Here that means no transcript inside `LIVE_WINDOW_SECONDS`
-    (nothing has run here recently enough to have an opinion) or an unreadable
-    file.
-
-    Any one session in flight answers for the whole worktree, since a send is
-    addressed to the workspace rather than to a session.
-    """
+    """None (fail open) when no recent transcript or an unreadable one; not the same as False."""
     files = _session_files(cwd)
     if not files:
         return None
@@ -246,39 +159,28 @@ def turn_in_flight(cwd: os.PathLike[str] | str) -> bool | None:
 
 
 def _last_reply(path: Path) -> tuple[bool, str] | None:
-    """`(api_error, first line of the last assistant text)` in `path`, or None
-    when it is unreadable or holds no assistant text."""
     last: tuple[bool, str] | None = None
     try:
-        with path.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                message = record.get("message") if isinstance(record, dict) else None
-                if not isinstance(message, dict) or message.get("role") != "assistant":
-                    continue
-                content = message.get("content")
-                blocks = content if isinstance(content, list) else []
-                texts = [
-                    b["text"].strip()
-                    for b in blocks
-                    if isinstance(b, dict) and isinstance(b.get("text"), str)
-                ]
-                text = next((t for t in reversed(texts) if t), "")
-                if text:
-                    last = (bool(record.get("isApiErrorMessage")), text.splitlines()[0])
+        for record in _records(path):
+            message = record.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            content = message.get("content")
+            texts = [
+                b["text"].strip()
+                for b in (content if isinstance(content, list) else [])
+                if isinstance(b, dict) and isinstance(b.get("text"), str)
+            ]
+            text = next((t for t in reversed(texts) if t), "")
+            if text:
+                last = (bool(record.get("isApiErrorMessage")), text.splitlines()[0])
     except OSError:
         return None
     return last
 
 
 def turns_since(cwd: os.PathLike[str] | str, since: float) -> list[tuple[str, str]]:
-    """`(end state, first line of the last reply)` for each session at `cwd`
-    written after `since` (epoch seconds), newest first. The state is `error`
-    (the turn died on an API error), `running` or `idle`. A session with no
-    readable reply is left out — the format is Claude Code's, not ours."""
+    """(error|running|idle, first line of last reply) per session written after `since`, newest first."""
     proj = CLAUDE_PROJECTS_DIR / _claude_project_slug(cwd)
     try:
         files = sorted(
@@ -291,13 +193,9 @@ def turns_since(cwd: os.PathLike[str] | str, since: float) -> list[tuple[str, st
     out: list[tuple[str, str]] = []
     for path in files:
         reply = _last_reply(path)
-        if reply is None:
-            continue
-        api_error, line = reply
-        state = (
-            "error" if api_error else "running" if _has_open_tool_use(path) else "idle"
-        )
-        out.append((state, line))
+        if reply is not None:
+            api_error, line = reply
+            out.append(("error" if api_error else "running" if _has_open_tool_use(path) else "idle", line))
     return out
 
 
