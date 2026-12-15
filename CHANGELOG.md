@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.15.0](https://github.com/khivi/cockpit/compare/v4.14.0...v4.15.0) (2026-12-15)
+
+
+### Features
+
+* **tui:** ticket state column honours configured dev/merge-done states ([#707](https://github.com/khivi/cockpit/issues/707)) ([0ba3afd](https://github.com/khivi/cockpit/commit/0ba3afd807da84a30069100d19898c02d18e7e16))
+
 ## [4.14.0](https://github.com/khivi/cockpit/compare/v4.13.8...v4.14.0) (2026-12-15)
 
 
