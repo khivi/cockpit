@@ -50,6 +50,7 @@ def ci_glyph(ci: str) -> str:
 
 KIND_ORDER = (
     "muted",
+    "locked",
     "rebase",
     "merge",
     "wip",
@@ -100,6 +101,8 @@ def decide_pills(
     muted = _muted_pill(pref)
     if muted is not None:
         pills.append(muted)
+    if wt is not None and wt.locked:
+        pills.append({"kind": "locked"})
     if wt is not None and wt.rebasing:
         pills.append({"kind": "rebase"})
     if wt is not None and wt.merging:

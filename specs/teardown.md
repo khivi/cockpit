@@ -28,6 +28,9 @@
   defers while its workspace's session is mid-turn or awaiting permission, and
   logs the deferral. Any other session state, including no Claude session,
   is torn down as before.
+- [teardown.locked-holds~1] Given a worktree held by `git worktree lock`,
+  the close guard refuses it with a blocker naming `git worktree unlock`,
+  merged PR or not. Autoclose skips it and logs the skip.
 - [teardown.port-warning~1] Given a TCP listener whose cwd is inside the
   worktree, `c` and `cockpit close` name its port, command and pid. The warning never refuses the close and never kills
   the process. A worktree beside it is not blamed. When lsof cannot be asked,

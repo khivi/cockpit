@@ -1726,3 +1726,13 @@ async def test_a_column_shrinks_back_when_its_wide_value_goes_away(cache_dir):
         table.update_inventory([("R", "R", None, "none", [wt])])
         await pilot.pause()
         assert column.content_width == cell_len("Author")
+
+
+@pytest.mark.covers("table.locked~1")
+def test_locked_worktree_label_carries_lock_glyph():
+    from cockpit.tui.widgets.worktree_table import _display_label
+
+    wt = Worktree(path=Path("/tmp/wt"), branch="khivi/feat", branch_prefix="khivi/")
+    assert _display_label(wt) == "feat"
+    wt.locked = True
+    assert _display_label(wt) == "🔒 feat"

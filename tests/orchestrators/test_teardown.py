@@ -1020,3 +1020,21 @@ def test_drain_recheck_uses_the_queued_ownership(cockpit_repo, is_mine, ok):
         got_ok, blockers = teardown(req, dry=True)
     assert got_ok is ok
     assert blockers == ([] if ok else ["1 unlanded commit(s)"])
+
+
+@pytest.mark.covers("teardown.locked-holds~1")
+@pytest.mark.parametrize("pr_merged", [False, True])
+def test_worktree_state_blockers_refuses_locked_worktree(
+    cockpit_repo: RepoFixture, pr_merged: bool
+) -> None:
+    repo = cockpit_repo.repo
+    wt = repo.parent / "wt-locked"
+    _git(repo, "worktree", "add", "-b", "locked-br", str(wt), "main")
+    with (
+        patch.object(teardown_mod, "count_dirty", return_value=0),
+        patch.object(teardown_mod, "count_unlanded", return_value=0),
+    ):
+        assert worktree_state_blockers(wt, pr_merged=pr_merged) == []
+        _git(repo, "worktree", "lock", str(wt))
+        blockers = worktree_state_blockers(wt, pr_merged=pr_merged)
+    assert blockers == ["worktree is locked (git worktree unlock)"]

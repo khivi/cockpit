@@ -193,7 +193,7 @@ flowchart TD
   C["Worktree / workspace cleanup"] --> K{"state?"}
 
   K -->|"MERGED / branch gone"| AC{"autoclose<br/>blockers?"}
-  AC -->|"dirty · open PR (reused branch) · muted ·<br/>draft · ci≠green · unaddressed"| SK["skip (log reason),<br/>keep worktree"]
+  AC -->|"dirty · locked · open PR (reused branch) · muted ·<br/>draft · ci≠green · unaddressed"| SK["skip (log reason),<br/>keep worktree"]
   AC -->|"clean & merged"| TD["teardown(worktree_path=…):<br/>workspace → worktree → branch* → cache<br/>(re-reads dirty at removal)"]
 
   K -->|"no open PR"| OP["orphan: pills only<br/>(no nudge, no close)"]
@@ -248,7 +248,8 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   the same function with different requests, not two code paths. Everything else
   that closes (dedup, `h` parking, anchor swap, fold dissolve) calls the first
   directly and is recoverable with `f`. Rules in AGENTS.md.
-- **Autoclose hard blocker** (never overridden): uncommitted files.
+- **Autoclose hard blocker** (never overridden): uncommitted files, or a
+  `git worktree lock`. A lock is also a hard blocker for `c`/`C`.
 - **Autoclose smart-skip**: even when merged & clean, skip if the branch has an
   OPEN PR (a reused branch — tearing it down would fight
   `_spawn_missing_workspaces`, which re-creates the worktree), or if the PR is

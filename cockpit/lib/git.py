@@ -116,6 +116,7 @@ class Worktree:
     branch: str
     rebasing: bool = False
     merging: bool = False
+    locked: bool = False
     dirty_count: int = 0
     unlanded: int = 0
     is_primary: bool = False
@@ -312,6 +313,12 @@ def _gitdir(wt_path: Path) -> Path | None:
     return Path(raw) if Path(raw).is_absolute() else wt_path / raw
 
 
+def is_locked(wt_path: Path) -> bool:
+    """True if `git worktree lock` holds `wt_path` (git keeps the lock as `<gitdir>/locked`)."""
+    gitdir = _gitdir(wt_path)
+    return gitdir is not None and (gitdir / "locked").exists()
+
+
 def _rebase_head_name(gitdir: Path) -> str | None:
     """If the worktree is mid-rebase, return the branch being rebased.
 
@@ -357,7 +364,7 @@ def worktrees_basic(
     wts: list[Worktree] = []
     for block in blocks:
         path = branch = None
-        detached = False
+        detached = locked = False
         for line in block.splitlines():
             if line.startswith("worktree "):
                 path = Path(line.removeprefix("worktree "))
@@ -365,6 +372,8 @@ def worktrees_basic(
                 branch = line.removeprefix("branch refs/heads/")
             elif line.strip() == "detached":
                 detached = True
+            elif line == "locked" or line.startswith("locked "):
+                locked = True
         if path is None:
             continue
         rebasing = merging = False
@@ -386,6 +395,7 @@ def worktrees_basic(
                     branch=branch,
                     rebasing=rebasing,
                     merging=merging,
+                    locked=locked,
                     is_primary=is_primary,
                     branch_prefix=branch_prefix,
                     repo_name=repo_name,

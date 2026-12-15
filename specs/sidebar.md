@@ -70,6 +70,9 @@
 - [pills.wip-suppression~1] Given a PR that is approved, conflicted,
   mid-rebase and dirty at once, the pills are exactly rebase, conflict,
   approved and pr. The `wip` pill steps aside.
+- [pills.locked~1] A worktree held by `git worktree lock` carries a
+  `🔒 locked` pill, with or without a PR. Unlocking clears it on the next
+  slow tick.
 - [pills.pr-coverage~1] (untested: design rationale) The `pr` pill reaches
   only tracked workspaces. The daemon spawns no pill for an untracked
   workspace.

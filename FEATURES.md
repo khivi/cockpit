@@ -83,7 +83,8 @@ on first launch and points you at the release notes.
 ### The sidebar card
 
 Each workspace card in the cmux sidebar shows its PR's state as pills: uncommitted files,
-unresolved comments, merge conflict, approval, and mute. The PR itself reads like
+unresolved comments, merge conflict, approval, mute, and `🔒 locked` for a worktree held by
+`git worktree lock`. The table shows the same 🔒 before the workspace name. The PR itself reads like
 `🟢 PR #332 open ✓`, `⚪ draft`, `🟣 merged` or `🔴 closed`, in GitHub's colours.
 
 CI is the trailing mark on that line: `✓` passing, `✗` failing, `•` pending, `?` errored.
@@ -488,6 +489,7 @@ workspace does the same.
 **It won't lose your work.** Cockpit refuses to close when:
 
 - the worktree has uncommitted changes;
+- the worktree is locked (`git worktree lock`) — run `git worktree unlock` first;
 - it has commits that exist nowhere else — pushed but unmerged still counts;
 - the PR is still open.
 

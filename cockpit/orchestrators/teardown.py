@@ -35,6 +35,7 @@ from cockpit.lib.git import (
     delete_local_branch,
     ff_default_branch_worktrees,
     is_ancestor,
+    is_locked,
     local_commits_past,
     log_ff_advances,
     origin_head_branch,
@@ -112,6 +113,8 @@ def worktree_state_blockers(
         blockers.append("could not verify commit state")
     elif dirty > 0:
         blockers.append(f"{dirty} uncommitted file(s)")
+    if is_locked(worktree_path):
+        blockers.append("worktree is locked (git worktree unlock)")
     if pr_merged:
         return blockers
     if is_primary:

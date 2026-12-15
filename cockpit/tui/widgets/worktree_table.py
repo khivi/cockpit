@@ -370,7 +370,8 @@ def _full_label(wt: Worktree) -> str:
 def _display_label(wt: Worktree) -> str:
     """`_full_label` capped at `_LABEL_MAX` so one long branch name can't starve
     the trailing Title column. `row_tooltips` surfaces the full name on hover."""
-    return _ellipsize(_full_label(wt), _LABEL_MAX)
+    label = _ellipsize(_full_label(wt), _LABEL_MAX)
+    return f"🔒 {label}" if wt.locked else label
 
 
 # The band a snoozed row sinks into — the last one, and the one the table
