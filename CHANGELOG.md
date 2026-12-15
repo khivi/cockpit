@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.16.0](https://github.com/khivi/cockpit/compare/v4.15.0...v4.16.0) (2026-12-15)
+
+
+### Features
+
+* **nudge:** add cockpit nudge lock/unlock wrapping git worktree lock ([#709](https://github.com/khivi/cockpit/issues/709)) ([27f0000](https://github.com/khivi/cockpit/commit/27f0000524b621fb8a067a58c1308ef8f6a47ca9))
+
 ## [4.15.0](https://github.com/khivi/cockpit/compare/v4.14.0...v4.15.0) (2026-12-15)
 
 
