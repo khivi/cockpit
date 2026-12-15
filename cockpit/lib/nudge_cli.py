@@ -36,7 +36,7 @@ from pathlib import Path
 from .cache import find_pr_payload_for_cwd, load_pr_payloads_by_branch, restamp_pref
 from .daemon_signal import kick_running
 from .gh import repo_nwo
-from .git import current_branch, worktree_root
+from .git import _git, current_branch, worktree_root
 from .nudges import (
     NudgePref,
     delete_pref,
@@ -303,6 +303,20 @@ def _cmd_forget(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_lock(args: argparse.Namespace) -> int:
+    verb = args.cmd
+    reason = ["--reason", args.reason] if verb == "lock" and args.reason else []
+    res = _git(_worktree_cwd(), "worktree", verb, *reason, ".")
+    if res.returncode != 0:
+        print(
+            (res.stderr or "").strip() or f"git worktree {verb} failed", file=sys.stderr
+        )
+        return 2
+    kick_running(quiet=True)
+    print(f"{verb}ed {_worktree_cwd()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cockpit nudge",
@@ -348,6 +362,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     forget.add_argument("pr", type=int, nargs="?")
     forget.set_defaults(func=_cmd_forget)
+
+    lock = sub.add_parser(
+        "lock", help="`git worktree lock` this worktree, so close refuses it."
+    )
+    lock.add_argument("--reason", help="Passed to `git worktree lock --reason`.")
+    lock.set_defaults(func=_cmd_lock)
+
+    unlock = sub.add_parser("unlock", help="`git worktree unlock` this worktree.")
+    unlock.set_defaults(func=_cmd_lock)
     return p
 
 

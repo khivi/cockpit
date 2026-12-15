@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 
 import cockpit.lib.nudge_cli as nudge_cli
+from cockpit.lib.git import is_locked
 from cockpit.lib.nudges import NudgePref
 
 
@@ -503,3 +504,26 @@ def test_wake_from_a_subdirectory_restamps_the_worktree_root(stamped_subdir):
     ):
         assert nudge_cli._cmd_wake(Namespace(pr=None)) == 0
     assert restamp_pref.call_args[0][2] == stamped_subdir
+
+
+@pytest.mark.covers("pills.lock-cli~1")
+def test_lock_and_unlock_toggle_the_git_worktree_lock(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    wt = tmp_path / "wt"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [*git, "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "i"], check=True
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "worktree", "add", "-q", str(wt)], check=True
+    )
+    monkeypatch.chdir(wt)
+    monkeypatch.setattr(nudge_cli, "kick_running", lambda **_: None)
+
+    assert nudge_cli.main(["lock", "--reason", "hold"]) == 0
+    assert is_locked(wt)
+    assert nudge_cli.main(["lock"]) == 2  # git refuses a second lock
+    assert nudge_cli.main(["unlock"]) == 0
+    assert not is_locked(wt)
+    assert nudge_cli.main(["unlock"]) == 2
