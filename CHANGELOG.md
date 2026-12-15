@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.14.0](https://github.com/khivi/cockpit/compare/v4.13.8...v4.14.0) (2026-12-15)
+
+
+### Features
+
+* show git worktree lock as a 🔒 pill and refuse to close a locked worktree ([#705](https://github.com/khivi/cockpit/issues/705)) ([e30c301](https://github.com/khivi/cockpit/commit/e30c3010e19729e60b19de1728c6d17dbb638708))
+
 ## [4.13.8](https://github.com/khivi/cockpit/compare/v4.13.7...v4.13.8) (2026-12-14)
 
 
