@@ -3597,6 +3597,7 @@ def test_prefetch_linear_blocks_fetches_when_no_prior(tmp_path):
                 "title": "Fix the login flow",
                 # Read straight out of FOOTER's own link — no network.
                 "url": "https://linear.app/x/PE-1234",
+                "done": "dev",
             }
         ],
         "fetched_at": 1000.0,
@@ -3683,6 +3684,7 @@ def test_prefetch_linear_blocks_refetches_when_footer_changed(tmp_path):
             "state": "In Progress",
             "title": "Fix the login flow",
             "url": "https://linear.app/x/PE-1234",
+            "done": None,
         }
     ]
     fetch.assert_called_once_with(["PE-1234"], api_key=ANY)
@@ -3741,6 +3743,7 @@ def test_prefetch_linear_blocks_batches_across_prs_one_call(tmp_path):
             "state": "Dev Done",
             "title": "A",
             "url": "https://linear.app/x/PE-1",
+            "done": "dev",
         }
     ]
     # Each PR's URLs come from its OWN body, so pr_b's two tickets keep their own
@@ -3751,8 +3754,15 @@ def test_prefetch_linear_blocks_batches_across_prs_one_call(tmp_path):
             "state": "In Progress",
             "title": "B",
             "url": "https://linear.app/x/PE-2",
+            "done": None,
         },
-        {"id": "ENG-3", "state": "Dev Done", "title": "C", "url": "https://e/ENG-3"},
+        {
+            "id": "ENG-3",
+            "state": "Dev Done",
+            "title": "C",
+            "url": "https://e/ENG-3",
+            "done": "dev",
+        },
     ]
 
 
@@ -4872,6 +4882,7 @@ def test_github_prefetch_maps_label_to_devdone(tmp_path):
                 # GitHub's URL is constructed from the ref + the repo nwo — the
                 # one provider that needs no footer link.
                 "url": "https://github.com/o/n/issues/5",
+                "done": "dev",
             }
         ],
         "fetched_at": 1000.0,
@@ -4894,6 +4905,7 @@ def test_github_prefetch_unlabeled_issue_keeps_state(tmp_path):
             "state": "open",
             "title": "Fix login",
             "url": "https://github.com/o/n/issues/5",
+            "done": None,
         }
     ]
 
@@ -7365,3 +7377,64 @@ def test_drain_logs_an_expired_request(drain_isolated, capsys):
         cycle_mod._drain_close_requests(dry=False)
     td.assert_not_called()
     assert f"close request expired unsent: {marker.name}" in capsys.readouterr().out
+
+
+def _stamp_done(ctx, states):
+    pr = _devdone_pr()
+    ctx.linear_blocks = {
+        pr.branch: {
+            "tickets": [{"id": f"T-{i}", "state": s} for i, s in enumerate(states)]
+        }
+    }
+    cycle._stamp_ticket_done(ctx, pr)
+    return [t["done"] for t in ctx.linear_blocks[pr.branch]["tickets"]]
+
+
+@pytest.mark.parametrize(
+    "repo_tickets,states,want",
+    [
+        # Linear resolved defaults: dev "Dev Done", merge "Done".
+        (
+            {"provider": "linear"},
+            ["dev done", "Done", "In Review", None],
+            ["dev", "merge", None, None],
+        ),
+        (
+            {"provider": "linear", "dev_done": "In Review", "merge_done": "Merged"},
+            ["In Review", "Merged", "Dev Done"],
+            ["dev", "merge", None],
+        ),
+        # Dev wins a tie, matching the pill.
+        (
+            {"provider": "linear", "dev_done": "Done", "merge_done": "Done"},
+            ["Done"],
+            ["dev"],
+        ),
+        # GitHub: default dev label, no merge state.
+        ({"provider": "github"}, ["ready for review", "closed"], ["dev", None]),
+        # Trello has no defaults: nothing is stamped done.
+        ({"provider": "trello"}, ["Done", "Code Complete"], [None, None]),
+        (
+            {"provider": "trello", "dev_done": "Code Complete", "merge_done": "Done"},
+            ["Code Complete", "Done"],
+            ["dev", "merge"],
+        ),
+    ],
+)
+def test_stamp_ticket_done_marks_configured_states(
+    tmp_path, repo_tickets, states, want
+):
+    ctx = _devdone_ctx(tmp_path)
+    ctx.repo_entry = {"tickets": repo_tickets}
+    assert _stamp_done(ctx, states) == want
+
+
+def test_stamp_ticket_done_overwrites_a_stale_mark(tmp_path):
+    """A carried block whose ticket left the dev-done state loses the mark."""
+    ctx = _devdone_ctx(tmp_path)
+    pr = _devdone_pr()
+    ctx.linear_blocks = {
+        pr.branch: {"tickets": [{"id": "PE-1", "state": "In Progress", "done": "dev"}]}
+    }
+    cycle._stamp_ticket_done(ctx, pr)
+    assert ctx.linear_blocks[pr.branch]["tickets"][0]["done"] is None

@@ -407,6 +407,7 @@ def _prefetch_linear_blocks(ctx: RepoCycle) -> None:
             }
     for pr in ctx.prs:
         _stamp_ticket_urls(ctx, pr)
+        _stamp_ticket_done(ctx, pr)
 
 
 def _stamp_ticket_urls(ctx: RepoCycle, pr: PR) -> None:
@@ -441,6 +442,30 @@ def _stamp_ticket_urls(ctx: RepoCycle, pr: PR) -> None:
             pr_number=pr.number,
             body=pr.body or "",
         )
+
+
+def _stamp_ticket_done(ctx: RepoCycle, pr: PR) -> None:
+    """Mark each delivered ticket `done` = "dev", "merge" or None against the
+    repo's resolved `dev_done` / `merge_done`, so the TUI's state column can tell
+    a configured state from a name match without reading config. Always written,
+    including None, on carried blocks too — the `_stamp_ticket_urls` rule. Dev
+    wins a tie, matching the `devdone=` pill."""
+    provider = _provider(ctx)
+    block = ctx.linear_blocks.get(pr.branch)
+    if provider is None or not block:
+        return
+    dev = provider.dev_done_value(ctx.cfg, ctx.repo_entry).casefold()
+    merge = {v.casefold() for v in provider.done_values(ctx.cfg, ctx.repo_entry)} - {
+        dev
+    }
+    for ticket in block.get("tickets") or []:
+        state = (ticket.get("state") or "").casefold()
+        if state and state == dev:
+            ticket["done"] = "dev"
+        elif state and state in merge:
+            ticket["done"] = "merge"
+        else:
+            ticket["done"] = None
 
 
 def _fetch_ticket_states(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
