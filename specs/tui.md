@@ -19,6 +19,10 @@
 - [table.answer-glyph~1] With no dialog open, the ✋ column shows ● for an
   unread answer and ○ for a read one. Its tooltip starts with "New answer"
   or "Last answer" and carries the body. A dialog glyph wins over both.
+- [table.ticket-state~1] A ticket whose state is the repo's resolved
+  dev-done state shows 🤝, and its resolved merge-done state shows 🟢,
+  whatever the state is named. A state that could not be fetched shows a red
+  `!`. Every other state maps by name.
 - [table.ticket-link~1] The ticket cell's link is the `url` the daemon cached.
   A renderer never resolves its own. Asserted structurally: `worktree_table.py`
   never calls the live ticket-URL resolver.

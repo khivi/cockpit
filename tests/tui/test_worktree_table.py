@@ -49,6 +49,7 @@ from cockpit.tui.widgets.worktree_table import (
     _comments_cell,
     _header_cells,
     _hidden_cells,
+    _linear_cells,
     _linear_status_icon,
     _snoozed_cells,
     _split_snoozed,
@@ -294,7 +295,7 @@ def test_ticket_and_status_columns_when_enabled(cache_dir, monkeypatch):
     ticket = cells[_col("Ticket", show_tickets=True)]
     status = cells[_col(_STATUS_ICON, show_tickets=True)]
     assert ticket.plain == "PE-1"
-    assert status.plain == DEVDONE_ICON  # "Dev Done" → 🏁 icon, not text
+    assert status.plain == DEVDONE_ICON  # "Dev Done" → icon, not text
     assert any("green" in str(s.style) for s in status.spans)  # dev-done → green
 
 
@@ -506,10 +507,35 @@ def test_tooltip_names_the_link_destination(cache_dir, monkeypatch):
         # "Ongoing" is a common spelling of in-progress that none of the Linear
         # needles ("progress"/"doing"/"started") catches.
         ("Ongoing", "🚧", "cyan"),
+        ("Blocked", "🧱", "red"),
+        ("On Hold", "🧱", "red"),
+        ("Blocked: awaiting deploy", "🧱", "red"),  # blocked beats deploy
+        ("Planned", "📅", "grey50"),
+        ("Accepted", "⬜", "grey50"),
+        ("Merged", "🟢", "green"),
+        ("Threshold tuning", "◎", "white"),  # no bare "hold" needle
     ],
 )
 def test_linear_status_icon_mapping(state, icon, style):
     assert _linear_status_icon(state) == (icon, style)
+
+
+@pytest.mark.covers("table.ticket-state~1")
+@pytest.mark.parametrize(
+    "ticket,icon,style",
+    [
+        ({"id": "PE-1", "state": "In Review", "done": "dev"}, DEVDONE_ICON, "green"),
+        ({"id": "c1", "state": "Code Complete", "done": "dev"}, DEVDONE_ICON, "green"),
+        ({"id": "PE-1", "state": "Shipped It", "done": "merge"}, "🟢", "green"),
+        ({"id": "PE-1", "state": "In Review", "done": None}, "🔍", "yellow"),
+        ({"id": "PE-1", "state": "In Review"}, "🔍", "yellow"),  # pre-stamp cache
+        ({"id": "PE-1", "state": None, "done": "dev"}, "!", "bold red"),
+    ],
+)
+def test_ticket_state_cell_prefers_daemon_done_stamp(ticket, icon, style):
+    _ids, status = _linear_cells({"ticket": {"tickets": [ticket]}}, "linear")
+    assert status.plain == icon
+    assert [str(sp.style) for sp in status.spans] == [style]
 
 
 def test_linear_status_icon_unknown_falls_back(cache_dir):

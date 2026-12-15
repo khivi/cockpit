@@ -330,8 +330,10 @@ With that line in place you get:
 
 - **The ticket and its state** in the table and on the sidebar card, by the handle you'd
   say out loud — `PE-1234`, `PROJ-45`, `#123`, or a Trello card's `#122`. State can lag the
-  tracker by up to fifteen minutes.
-- **A `🏁` dev-done pill** once every delivered ticket reaches your "done" state. Set what
+  tracker by up to fifteen minutes. The `📍` state reads `🤝` at your `dev_done` state, `🟢`
+  at `merge_done`, and otherwise by name: `🚧` in progress, `🔍` review, `🧱` blocked or on
+  hold, `📅` planned, `📋` backlog, `⬜` to do, `🚫` canceled.
+- **A `🤝` dev-done pill** once every delivered ticket reaches your "done" state. Set what
   that means for your tracker in `dev_done`: a Linear state, GitHub label, Jira status, or
   Trello list.
 - **`t`** opens the ticket in the right tool.

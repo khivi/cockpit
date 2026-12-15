@@ -88,7 +88,7 @@ STALE_ICON = "↻"
 # `send`. Gated on the repo being Linear-configured AND the branch carrying a
 # ticket id (the same branch→ticket alignment the footer renders).
 DEVDONE_KEY = "devdone"
-DEVDONE_ICON = "🏁"
+DEVDONE_ICON = "🤝"
 
 MUTED_KEY = "muted"
 MUTED_ICON = "🔇"
@@ -803,7 +803,7 @@ def apply_stale_pill(ref: str, behind_base: int) -> None:
 def apply_devdone_pill(ref: str, ticket: str | None) -> None:
     """Set the Linear "dev done" pill on `ref` to `ticket`, or clear it when
     `ticket` is falsy. See `DEVDONE_KEY` for the design rationale. Green because
-    "development complete" is a positive milestone, not an action item. The 🏁
+    "development complete" is a positive milestone, not an action item. The 🤝
     icon + green already convey "dev-done", so the label is just the caller's
     `ticket` string (the id, or a Trello card number) — no literal "dev-done"
     word, leaving more room for the label.

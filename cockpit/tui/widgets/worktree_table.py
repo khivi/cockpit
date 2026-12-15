@@ -36,7 +36,8 @@ daemon-written `git-status` cell the footer does (`●S ✎M ✚U`). The Ticket 
 Status columns are added only when some configured repo is Linear-enabled
 (`show_tickets`); Ticket shows the delivered Linear ticket id(s) and Status shows
 one workflow-state *icon* per ticket (headed with the `📍` glyph rather than the
-word "Status", mapped from the state name via `_linear_status_icon`), both from
+word "Status": the repo's configured dev/merge-done states first, via the
+daemon's `done` stamp, else the state name via `_linear_status_icon`), both from
 the cached per-PR block. The trailing `$` column is the total USD every Claude
 Code session rooted at that worktree has spent (`wt-cost`), present only when
 Claude Code reports real spend on this machine (`show_cost`) and blank on a row
@@ -138,7 +139,8 @@ _STATUS_ICON = "📍"
 # label or open/closed, a Jira status, a Trello *list* — so this is a heuristic
 # over the vocabulary those four have in common, not any one provider's
 # enumeration, and it grows by adding the spelling that missed. An unrecognised
-# state falls back to a neutral ◎.
+# state falls back to a neutral ◎. A ticket the daemon stamped `done` (the repo's
+# configured dev/merge-done state) never reaches this table (`_linear_cells`).
 #
 # These deliberately share NO glyph with the PR-state column (`_STATE` /
 # `_PR_STATE_ICON`): a "workflow position" family (squares + tools) rather than
@@ -150,11 +152,16 @@ _LINEAR_STATUS_ICONS: tuple[tuple[str, str, str], ...] = (
     ("cancel", "🚫", "red"),
     ("duplicate", "🚫", "red"),
     ("dev done", DEVDONE_ICON, "green"),
+    ("blocked", "🧱", "red"),
+    ("on hold", "🧱", "red"),
+    ("planned", "📅", "grey50"),
+    ("accepted", "⬜", "grey50"),
     ("review", "🔍", "yellow"),
     ("progress", "🚧", "cyan"),
     ("doing", "🚧", "cyan"),
     ("ongoing", "🚧", "cyan"),
     ("started", "🚧", "cyan"),
+    ("merged", "🟢", "green"),
     ("done", "🟢", "green"),
     ("complete", "🟢", "green"),
     ("ship", "🟢", "green"),
@@ -171,6 +178,7 @@ _LINEAR_STATUS_ICONS: tuple[tuple[str, str, str], ...] = (
     ("to do", "⬜", "grey50"),
 )
 _LINEAR_STATUS_FALLBACK = ("◎", "white")
+_MERGE_DONE_ICON = "🟢"
 
 
 def _linear_status_icon(state: str) -> tuple[str, str]:
@@ -804,7 +812,13 @@ def _linear_cells(payload: dict | None, provider: str) -> tuple[Text, Text]:
             # unmapped". A successful fetch always yields a non-empty name.
             icons.append(Text("!", style="bold red"))
             continue
-        icon, style = _linear_status_icon(str(state))
+        done = t.get("done")
+        if done == "dev":
+            icon, style = DEVDONE_ICON, "green"
+        elif done == "merge":
+            icon, style = _MERGE_DONE_ICON, "green"
+        else:
+            icon, style = _linear_status_icon(str(state))
         icons.append(Text(icon, style=style))
     return Text(ids, style="magenta"), Text(" ").join(icons)
 
