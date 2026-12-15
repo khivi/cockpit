@@ -73,6 +73,9 @@
 - [pills.locked~1] A worktree held by `git worktree lock` carries a
   `🔒 locked` pill, with or without a PR. Unlocking clears it on the next
   slow tick.
+- [pills.lock-cli~1] `cockpit nudge lock [--reason R]` locks the cwd's
+  worktree with `git worktree lock`, and `cockpit nudge unlock` unlocks it.
+  A git refusal exits 2 with git's message.
 - [pills.pr-coverage~1] (untested: design rationale) The `pr` pill reaches
   only tracked workspaces. The daemon spawns no pill for an untracked
   workspace.

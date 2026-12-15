@@ -84,7 +84,7 @@ on first launch and points you at the release notes.
 
 Each workspace card in the cmux sidebar shows its PR's state as pills: uncommitted files,
 unresolved comments, merge conflict, approval, mute, and `🔒 locked` for a worktree held by
-`git worktree lock`. The table shows the same 🔒 before the workspace name. The PR itself reads like
+`git worktree lock` (or `cockpit nudge lock` / `unlock`). The table shows the same 🔒 before the workspace name. The PR itself reads like
 `🟢 PR #332 open ✓`, `⚪ draft`, `🟣 merged` or `🔴 closed`, in GitHub's colours.
 
 CI is the trailing mark on that line: `✓` passing, `✗` failing, `•` pending, `?` errored.
