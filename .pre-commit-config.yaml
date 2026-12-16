@@ -83,7 +83,7 @@ repos:
         name: docs name only CLI subcommands/flags that exist
         entry: uv run python scripts/check_doc_cli_drift.py
         language: system
-        files: ^((README|FEATURES)\.md|(docs|specs)/.*\.md|cockpit/(cli|cockpit|spawn|close|diff|broadcast|config_cmd|lib/nudge_cli)\.py|scripts/check_doc_cli_drift\.py)$
+        files: ^((README|FEATURES|AGENTS)\.md|(docs|specs|\.claude/rules)/.*\.md|cockpit/(cli|cockpit|spawn|close|diff|broadcast|config_cmd|lib/nudge_cli)\.py|scripts/check_doc_cli_drift\.py)$
         pass_filenames: false
 
       - id: pytest

@@ -1,0 +1,94 @@
+---
+paths:
+  - "cockpit/orchestrators/cycle.py"
+  - "cockpit/spawn.py"
+  - "cockpit/lib/{stacks,pills,cmux,cmux_config,colors,git,nudges}.py"
+  - "cockpit/tui/widgets/worktree_table.py"
+---
+
+# cmux sidebar rules: pills, groups, folds, names
+
+## `sidebar_color` — cosmetic, cmux-only, per-repo
+
+Applied by `_apply_repo_colors` (slow) and `_tint_repo_workspaces` (fast), deduped in `pill_state` under `color:<ref>`. Preflight validates it (`_validate_sidebar_colors`, `sys.exit(2)`) against `colors.CMUX_COLOR_ANSI`.
+
+## The `pr` pill replaces cmux's native PR row, which cockpit cannot set and must not trust
+
+cmux resolves a branch to a PR by name alone, so it shows the first of several PRs and a draft as `open`. `cockpit setup` turns that row off (`sidebar.showPullRequests: false`).
+
+- The `pr` pill is the one pill that names the PR. `draft`, `state` and the four `ci_*` kinds are still emitted, but their `_CMUX_RENDERERS` entries are `None`. **Do not** re-enable any without turning the `pr` pill off.
+- Keep `"ci"` in `ACTIONABLE_KEYS` although nothing writes it: it sweeps stale pills. `PR_KEY` is in `_PR_PILL_CLEAR_KEYS` but not `ACTIONABLE_KEYS`, so `clear_pr_pills` clears what `apply_pills` wrote.
+- CI rides the pill as a trailing glyph, and a non-passing build takes the colour.
+- Put the emoji in the value, not `set-status --icon`. The renderer contract is a `(key, value, color)` 3-tuple.
+- Emit it for every state including OPEN, so no pill means no tracked PR. **Do not** spawn pills for untracked workspaces.
+- `lib/cmux_config.py` edits `~/.config/cmux/cmux.json` as text, because the file is JSONC and a `json` round-trip strips comments. A trailing `MARKER` comment owns the line, so `teardown` undoes only its own edit. A file already reading `false` is the user's: no marker. Skip any layout the edit cannot prove by re-parsing, and print a by-hand instruction.
+- The write is setup-only and gated on `is_cmux()`. **Do not** move it to `watch` startup, which would override a user who turned the row back on.
+
+cmux shows three card rows before "Show more". Cockpit drops `wip` while `rebase` or `merge` is in flight, because it restates that pill. **Do not** fix a buried pill by reordering `KIND_ORDER`.
+
+## Stacked PRs: one cmux group + one indented TUI row, derived from `PR.base`, never stored
+
+`lib/stacks.py::find_stacks` derives chains from `PR.base`, matching on `PR.branch`. **Do not** shell out to `gh stack view` or persist a stack. A fork yields one chain, because a workspace is in one group.
+
+`cycle.py::_reconcile_sidebar_groups` groups each chain of two or more PRs with local workspaces (`square.stack`), titled `<tip> (N)` (the tip, **not** the root) under the repo's `sidebar_tag`. It never spawns, closes, nudges or writes a cell.
+
+- Reconcile against cmux's live `workspace-group list`, not a `pill_state` mirror. Match by member ref, never name. Touch only groups overlapping this repo's refs.
+- The header is cmux's spawned anchor, never a member. Spawn it with `--cwd $HOME`, or `_reap_workspace_orphans` reaps it. Close it on dissolve, because `ungroup` leaves a loose row. Also sweep groups where `icon == square.stack` and `members <= {anchor}`.
+- The anchor must own a live shell (`_durable_anchor`), because `create` spawns it with no command and it dies silently. `create_workspace_group` swaps in an anchor spawned with `ANCHOR_KEEPALIVE_COMMAND`, then closes the husk through `cmux_close_workspace_best_effort`. **Never** use a raw close, which routes into teardown as a user X. **Do not** revert to the anchor `create` returns.
+- `workspace-group rename` leaves the anchor alone, so every slow pass re-titles it (`cmux.py::rename_group_anchor`).
+- `create_workspace_group` refuses only an empty ref list. Callers set their own floor.
+- A stack whose tip is snoozed joins the `snoozed` fold whole and stays out of `desired`, because groups do not nest. Key on the tip. Gate the divert on `folds is not None`, or a repo-scoped kick strands members. **Do not** use a position-based answer.
+
+The TUI indents from the flat cell `pr-base`: `stacks.py::stack_order` returns `(index, depth)` and `_stack_rows` sorts each chain under its tip. Nesting is one level. **Do not** restore the per-level cascade. Key by index, not branch, so a base cycle falls back to flat rows.
+
+## Reviews and snoozed PRs sink to the bottom: row bands + two trailing cmux folds
+
+Both surfaces answer "is this my turn?" from flat cells, never a stored marker. A snoozed band collapses behind a per-repo `▸ N snoozed` row, so a snoozed row has no glyph.
+
+- `z` opens the fold, one key with three meanings like `h`; Enter and a single click toggle it too. **Do not** hang this off `h` or a new key.
+- The fold row carries `SNOOZED_CAP`, not `HEADER_CAP`, which would hide `z`. `_skip` suppresses every row key except `SNOOZED_ROW_ACTIONS`. Both drop their `ACTION_REQUIRES` entry via `req = None`, not an early return, which would skip `BACKEND_ACTIONS`.
+- The cursor-skip loop stops on it, keyed off its own sentinel, not `HEADER_KEY_PREFIX`.
+- A snooze moves the cursor onto the fold that swallowed the row. Ask the table, since a snooze below the tip folds nothing.
+- `_split_snoozed` partitions by chain, so `z` writes the whole chain's prefs. Membership is the render's own record (see Shared rules).
+- A snoozed row keeps the 🔔 suppression: `_status_glyph` returns blanks, but `pr-nudge` is never blanked. **Do not** drop the suppression with the glyph. 🔇 wins over snoozed.
+
+`_row_band`: 0 my queue, 1 a coworker's PR I review, 2 snoozed. Snooze outranks review. A chain bands by its tip. Mute is not a band.
+
+Coworker reviews fold into one trailing `<org> reviews (N)` group, the one fold that spans repos. `not PR.mine` workspaces get the `eyeglasses` icon and are re-parked at the bottom every cycle (`--to-index 9999`, since `workspace-group list` reports no index). That move only permutes groups among their own slots, so `cmux.py::lift_loose_workspaces` lifts loose rows and non-trailing groups back above the first fold. **Do not** drop the lift: without it a new workspace stays wedged between folds. The key is the repo's `org`, else its `name`. A bucket with a `sidebar_tag` is named by the glyph (`_fold_tag`).
+
+- Own pass, because one repo cannot see sibling reviews: `_reconcile_sidebar_groups` only collects into a `ReviewFolds` accumulator, and `_reconcile_review_groups` drains it once after every repo.
+- Ownership splits by icon: the per-repo pass filters review-iconed groups out. Stacks win overlap. A lone review folds too.
+- The drop-departed-members loop guards on `folds.owned`, not the bucket, because a hand-added workspace is the user's. **Do not** persist a "this is a review" marker.
+- An incomplete cycle suspends the dissolve (`ReviewFolds.partial`), the one irreversible step, because a repo that never reported leaves its bucket absent, which looks like "no reviews". **Do not** key this on the bucket being empty.
+- A review or snoozed PR whose worktree has no live workspace yet also sets `partial` (`cycle.py::_pile_workspace_pending`), because `_spawn_missing_workspaces` runs after the collect.
+
+Snoozed PRs fold into trailing `<tag> 💤 (N) <repo>` groups below reviews, one per repo, because an org-wide pile hid which repo a snooze belonged to. They share the accumulator and pass walking `_TRAILING_FOLDS`, with their own `ReviewFolds.snoozed_tags`. Membership is `NudgePref.snoozed`, mine included. Precedence on overlap: stacks, snoozed, reviews.
+
+- Order is grouped by org (`cycle.py::_fold_order`). The moves run after both families reconcile, in sorted order. **Do not** move a fold inside the reconcile loop, or it breaks the grouping.
+- Match the two families separately, or one claims the other's fold. The per-repo pass filters both icons out of `all_groups`, or it dissolves a snooze-iconed group every cycle.
+
+Both piles are born collapsed, at create time only; only `_reconcile_review_groups` passes `collapsed=True`. **Do not** re-assert collapse per cycle, which would slam shut a fold the user opened, and **do not** read `is_collapsed` back.
+
+`cycle.restore_trailing_folds` rebuilds a fold lost mid-interval on the fast tick, replaying the slow pass's `(name, refs)` record from `pill_state`. It is not a second authority.
+
+- It can only create: no dissolve, rename, member change or re-park. That permits 30s. The exception is `lift_loose_workspaces`, which reorders rows only.
+- Read `read_workspace_groups`, never `list_workspace_groups`, which flattens a failed read to `[]` (see Shared rules). **Do not** re-merge them.
+- A live same-icon group sharing any member means the fold exists. Match by overlap, not name.
+- Filter refs against live workspaces; if all are gone, skip and leave the record.
+- Keep the record in `pill_state`, never on disk. With no records, make no cmux call. Retiring a record rides `folds.partial`.
+
+Whatever destroys the folds is still unidentified. **Do not** treat it as solved.
+
+## Workspace names track repo + branch (`wt.workspace_name`), re-asserted on both ticks
+
+`wt.label` (`git.py::branch_label`) derives from the branch, not the dir basename, and is never `""`. The cmux name is `label` under an optional `<tag>` prefix. Every path that spawns, renames or matches by name uses `workspace_name`. Naming is cosmetic and never a `send`. To relabel, rename the branch. Any main-branch worktree (`wt.is_primary` or `wt.branch in MAIN_BRANCHES`) keeps its custom name; the branch half matters in a bare repo, where no sibling is `is_primary`.
+
+`sidebar_tag` is opt-in per repo, applied by one function, `git.py::tag_workspace_name`.
+
+- Expand `{repo}` once at load time (`config.py::expand_sidebar_tags`), right after the org merge, so an org can declare a tag and all five `repo_entry.get("sidebar_tag", "")` readers see it. **Do not** teach `tag_workspace_name` the token. The value is the repo's `name`, else path basename, as in `broadcast._repo_label`. Never persist it.
+- Apply the tag in both naming halves, or a fresh workspace is renamed a tick later: `Worktree.sidebar_tag` for the daemon, `spawn.py`'s `ws_name` for `cockpit new`. **Do not** add a third naming site.
+- `spawn.py` resolves the tag after every routing hop, since routing rewrites `args.repo`. With no determined repo (`--cwd` alone), apply no tag. **Do not** fall back to `discover_repo()`.
+- Pass the tag only where `workspace_name` is read: the fast tick's rename pass, `cycle_all`, the orphan reap's `wt_by_name`, and the TUI's `_resolve_worktree`.
+- The primary checkout takes no tag, which would double its repo name and break `_workspace_ref_by_name`.
+- A stack header takes the tag through `cycle.py::_stack_group_name`. A trailing fold spans repos, so `_fold_tag` reads the bucket's own declaration (the `orgs` block, or the repo entry for an org-less pile), reaching the cross-repo pass in `ReviewFolds.tags`. **Do not** feed a member's merged tag into a fold header: `{repo}` is already one repo there. In a fold `{repo}` expands to nothing and empty falls back to the bucket name. Keep the state word, or the two folds and a stack header look alike.
+- A tag ending in a non-alphanumeric takes a space, not `SIDEBAR_TAG_SEP`, because after a glyph the `·` renders as a stray dot. Test the last character, not for an emoji.

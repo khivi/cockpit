@@ -37,7 +37,7 @@ subprocesses, so `-n auto` parallelises it near-linearly (115s → 16s on 18 cor
 
 **Don't** lint/format with `uvx ruff` or a global `ruff` — it pulls a newer version than the pinned hook and rewrites unrelated lines into churn. The pinned pre-commit hook is the formatter CI enforces; scope it to your changed paths.
 
-Test layout and per-layer style (leaf vs orchestrator vs CLI vs TUI vs e2e; new files get their own `test_<name>.py`): [`AGENTS.md`](./AGENTS.md#test-layout).
+Test layout and per-layer style (leaf vs orchestrator vs CLI vs TUI vs e2e; new files get their own `test_<name>.py`): [`.claude/rules/testing.md`](./.claude/rules/testing.md).
 
 ## Specs
 
@@ -69,4 +69,4 @@ Rules and rationale: [`AGENTS.md`](./AGENTS.md#invariant-coverage--specs-is-the-
 
 ## Architecture
 
-Invariants + reasoning: [`AGENTS.md`](./AGENTS.md#architecture-notes). Control-flow diagrams: [`docs/state-machine.md`](./docs/state-machine.md). Read both before touching daemon/TUI/cache code — they encode fixes for real regressions.
+Invariants + reasoning: [`AGENTS.md`](./AGENTS.md#architecture-notes) and the subsystem rules in [`.claude/rules/`](./.claude/rules/). Control-flow diagrams: [`docs/state-machine.md`](./docs/state-machine.md). Read both before touching daemon/TUI/cache code — they encode fixes for real regressions.

@@ -247,7 +247,7 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   `TeardownRequest.worktree_path` — so the two `teardown(...)` nodes above are
   the same function with different requests, not two code paths. Everything else
   that closes (dedup, `h` parking, anchor swap, fold dissolve) calls the first
-  directly and is recoverable with `f`. Rules in AGENTS.md.
+  directly and is recoverable with `f`. Rules in `.claude/rules/teardown.md`.
 - **Autoclose hard blocker** (never overridden): uncommitted files, or a
   `git worktree lock`. A lock is also a hard blocker for `c`/`C`.
 - **Autoclose smart-skip**: even when merged & clean, skip if the branch has an
@@ -493,7 +493,7 @@ automatic sends are exactly three — the PR nudge, the diff-comment hand-over a
 the seed retry; the queued ask only defers a line the user typed. There is deliberately no manual *nudge* key: `N` sent a
 canned catch-all through this same path and was removed — `a` already did
 everything it added, and its preset was wrong on review rows, PR-less rows and
-healthy ones (see the row-actions invariant in AGENTS.md).
+healthy ones (see the row-actions invariant in `.claude/rules/tui.md`).
 
 `pref_key` is `nudges.pref_key(<repo nwo name>, <PR number>)`, not a bare PR
 number: numbers are only unique within a repo, so a bare one made every repo
@@ -578,7 +578,7 @@ workspace, the visible signal that nothing was torn down). cockpit's own closes
 — `h`/park, a trailing-fold anchor dissolve, `close_gone_cwd_workspaces`, and
 teardown's trailing close — are filtered first by the `cmux.was_self_closed`
 ledger; without it, park (workspace-only by definition) would tear down every
-worktree in the parked repo. See AGENTS.md's doorbell invariant.
+worktree in the parked repo. See the doorbell invariant in `.claude/rules/cmux.md`.
 
 The dotted `KEY → DISK` edge is the one write a row action makes. `pr-muted` and
 `pr-snoozed` are the only cells the daemon does not derive — it reads them back
