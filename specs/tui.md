@@ -16,6 +16,9 @@
   their label at the same cell column. The status glyph sits in a fixed-width
   slot. A glyphless row pays in blanks. The slot is measured in cells, not
   bytes.
+- [table.review-glyph~1] A coworker's PR shows 👓 in the status slot, and
+  its hover names the author. 🔇 and a snooze both win over it. My own PR
+  never shows it.
 - [table.answer-glyph~1] With no dialog open, the ✋ column shows ● for an
   unread answer and ○ for a read one. Its tooltip starts with "New answer"
   or "Last answer" and carries the body. A dialog glyph wins over both.

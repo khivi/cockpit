@@ -49,6 +49,7 @@ Run `cockpit watch`. You get one row per change, across every repo you've regist
 
 - `🔔` — this PR needs you: failing CI, open review threads, or a merge conflict.
 - `🔇` — you muted it. Mute wins over the bell.
+- `👓` — a coworker's PR you're reviewing.
 - Snoozed rows fold away behind a `▸ N snoozed` row at the bottom of their repo.
 
 Each repo sorts into three bands: your own queue first, then coworkers' PRs you're

@@ -71,7 +71,8 @@ conflicts on an OPEN PR) instead shows the 🔔 glyph, read from the `pr-nudge`
 cell — `PR.nudge_issue`, the same value the slow tick's nudge decision uses, so
 the bell can't disagree with whether a nudge would fire. Mute wins over 🔔 (a
 muted PR fires no nudge); the bell clears automatically when CI goes green /
-threads resolve / the PR merges. Snooze carries **no** glyph: a snoozed row only
+threads resolve / the PR merges. A coworker's PR (the `pr-author` cell) with
+neither shows 👓, the TUI's copy of the sidebar's review icon. Snooze carries **no** glyph: a snoozed row only
 ever renders inside its repo's `▾ N snoozed` fold, which says it for the whole
 group, so the slot stays free for the 🔇 of a row that is both.
 
@@ -115,6 +116,7 @@ from cockpit.lib.starship import (
     _PR_STATE_ICON,
     ICON_PR_MUTED,
     ICON_PR_NUDGE,
+    ICON_PR_REVIEW,
     ICON_STAGED,
     ICON_UNSTAGED,
     ICON_UNTRACKED,
@@ -594,7 +596,9 @@ def _snoozed_cells(
     )
 
 
-def _status_glyph(*, muted: bool, snoozed: bool, nudge: bool) -> Text:
+def _status_glyph(
+    *, muted: bool, snoozed: bool, nudge: bool, review: bool = False
+) -> Text:
     """The row's one status glyph, padded to `_STATUS_SLOT` cells — blanks when
     the row carries none, so every label starts at the same column.
 
@@ -613,6 +617,8 @@ def _status_glyph(*, muted: bool, snoozed: bool, nudge: bool) -> Text:
         return Text(" " * _STATUS_SLOT)
     elif nudge:
         glyph, style = ICON_PR_NUDGE, "yellow"
+    elif review:
+        glyph, style = ICON_PR_REVIEW, ""
     else:
         return Text(" " * _STATUS_SLOT)
     return Text.assemble((glyph, style), " " * (_STATUS_SLOT - cell_len(glyph)))
@@ -625,6 +631,7 @@ def _workspace_cell(
     muted: bool,
     nudge: bool,
     snoozed: bool = False,
+    review: bool = False,
     depth: int = 0,
 ) -> Text:
     """The workspace name, tinted with the repo's cmux colour when set and
@@ -658,7 +665,9 @@ def _workspace_cell(
         cell = Text.from_ansi(colorizer(label))
     else:
         cell = Text(label, style="bold")
-    cell = Text.assemble(_status_glyph(muted=muted, snoozed=snoozed, nudge=nudge), cell)
+    cell = Text.assemble(
+        _status_glyph(muted=muted, snoozed=snoozed, nudge=nudge, review=review), cell
+    )
     if depth:
         cell = Text.assemble((f"{_STACK_INDENT}└ ", "dim"), cell)
     return Text.assemble(ROW_INDENT, cell)
@@ -1005,6 +1014,7 @@ def worktree_cells(
             muted=bool(cell("pr-muted")),
             nudge=bool(cell("pr-nudge")),
             snoozed=bool(cell("pr-snoozed")),
+            review=bool(author),
             depth=depth,
         ),
         _session_wait_cell(cell("session-wait"), cell("session-answer-state")),
@@ -1184,6 +1194,8 @@ def row_tooltips(
         workspace = "Snoozed until a new comment or review"
     elif cell("pr-nudge"):
         workspace = "Nudge pending (CI / threads / conflicts)"
+    elif cell("pr-author"):
+        workspace = f"Reviewing @{cell('pr-author')}'s PR"
     else:
         workspace = None
     full_label = _full_label(wt)
