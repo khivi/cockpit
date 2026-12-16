@@ -26,6 +26,7 @@ Subsystem rules live in `.claude/rules/`. Claude Code loads each file when a ses
 - `.claude/rules/sidebar.md`: the `pr` pill, stacked-PR groups, review and snoozed folds, workspace names, `orgs`.
 - `.claude/rules/cmux.md`: nudge idle-gate, the three automatic sends, events, diff, broadcast, nudge prefs, capabilities.
 - `.claude/rules/tickets.md`: `tickets` config and routing, devdone, done-on-merge, failed spawns, ticket inbox.
+- `.claude/rules/tickets-ui.md`: the ticket inbox screen, its repo picker and the `c` check.
 - `.claude/rules/github.md`: `gh api` host, PR-per-branch, trunk heads, review decision, check suites, stale-branch updates.
 - `.claude/rules/spawn.md`: background worktree creation, prompts, Slack source, session cells, `wt-cost`.
 - `.claude/rules/teardown.md`: the two destructive primitives.
