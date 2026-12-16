@@ -74,7 +74,7 @@ muted PR fires no nudge); the bell clears automatically when CI goes green /
 threads resolve / the PR merges. A coworker's PR (the `pr-author` cell) with
 neither shows 👓, the TUI's copy of the sidebar's review icon. Snooze carries **no** glyph: a snoozed row only
 ever renders inside its repo's `▾ N snoozed` fold, which says it for the whole
-group, so the slot stays free for the 🔇 of a row that is both.
+group, so the slot stays free for 🔇 or 👓.
 
 The glyph sits in a **fixed-width slot** (`_STATUS_SLOT`) that every row pays for,
 glyphed or not — the labels of a belled row, a muted row and a quiet one then
@@ -609,13 +609,11 @@ def _status_glyph(
     PR, so a snooze that later goes CI-red would otherwise light a 🔔 that
     `should_nudge` will never ring (it gates on `quiet = muted or snoozed`).
     Dropping the glyph must not drop the suppression. That leaves the slot free
-    for the 🔇 of a row that is muted *and* snoozed, the one thing left worth
-    saying inside the fold — mute wins there, matching `row_tooltips`' order."""
+    for the 🔇 of a row that is muted *and* snoozed, or the 👓 of a snoozed
+    coworker PR — mute wins there, matching `row_tooltips`' order."""
     if muted:
         glyph, style = ICON_PR_MUTED, "yellow"
-    elif snoozed:
-        return Text(" " * _STATUS_SLOT)
-    elif nudge:
+    elif nudge and not snoozed:
         glyph, style = ICON_PR_NUDGE, "yellow"
     elif review:
         glyph, style = ICON_PR_REVIEW, ""
