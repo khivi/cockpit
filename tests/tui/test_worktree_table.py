@@ -1561,9 +1561,8 @@ def test_coworker_pr_shows_review_glyph_below_mute_and_snooze(cache_dir):
 
     wt, plain = row("theirs", pr_author="alice")
     assert plain == _ws("theirs", glyph=ICON_PR_REVIEW)
-    assert row_tooltips(wt, "r", "none", show_tickets=False)[0].startswith(
-        "Reviewing @alice's PR"
-    )
+    tip = row_tooltips(wt, "r", "none", show_tickets=False)[0]
+    assert tip is not None and tip.startswith("Reviewing @alice's PR")
     assert row("mine")[1] == _ws("mine")
     assert row("hushed", pr_author="alice", pr_muted="muted")[1] == _ws(
         "hushed", glyph=ICON_PR_MUTED
