@@ -1,13 +1,3 @@
-"""cmux CLI wrapper, workspace queries, and cockpit pill management.
-
-Backend *policy* (which of cmux/limux is in effect) lives in
-`cockpit.lib.tool`; this module owns the *implementation* — the `cmux()` CLI
-wrapper, ref parsing, pill management, and the per-backend actions
-(`workspace_cwds`, `spawn_workspace`) that branch on `tool.is_limux()`.
-Callers needing the policy predicates import `resolve_tool` / `is_cmux` /
-`is_limux` from `cockpit.lib.tool`; everything else comes from here.
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,12 +22,7 @@ from .issue_color import issue_color
 from .log_format import verb
 from .nudges import NudgePref
 from .pills import ci_glyph, decide_pills
-from .prompts import (
-    build_orphan_prompt,
-    build_pr_prompt,
-    claude_command,
-    split_prompt_prefix,
-)
+from .prompts import build_orphan_prompt, build_pr_prompt, claude_command, split_prompt_prefix
 
 GREEN = "#16a34a"
 RED = "#eb445a"
@@ -47,521 +32,73 @@ GREY = "#6b7280"
 YELLOW = "#facc15"
 PURPLE = "#8957e5"
 
-# cmux's named workspace-entry colors (`workspace-action --action set-color`).
-# These tint the whole sidebar row, distinct from the per-state pill colors
-# above. cmux also accepts #RRGGBB, but cockpit only exposes the names so a
-# repo's `sidebar_color` stays theme-agnostic (cmux maps the name per theme).
-# Sourced from `colors.CMUX_COLOR_ANSI` so the valid set and the log-echo
-# colorizers can't drift apart.
 WORKSPACE_COLORS = frozenset(CMUX_COLOR_ANSI)
 
-# Pill key kept for backward compatibility — older workspaces may have it set;
-# apply_pills clears it every cycle to clean up.
-COCKPIT_KEY = "cockpit_pr"
-
+COCKPIT_KEY = "cockpit_pr"  # legacy; apply_pills clears it every cycle
 PARKED_KEY = "parked"
 PARKED_ICON = "💤"
-
-# Set by the `PermissionRequest` hook, cleared at `Stop` / `StopFailure` /
-# `UserPromptSubmit` / the next finished tool call: the one positive "a dialog
-# is up" signal, which native `Needs input` is not.
 BLOCKED_KEY = "blocked"
-
 LOOP_KEY = "loop"
 LOOP_ICON = "🔁"
-
 ORPHAN_KEY = "worktree"
 ORPHAN_ICON = "🛠️"
-
 WIP_KEY = "wip"
 WIP_ICON = "✏️"
-
 STALE_KEY = "stale"
 STALE_ICON = "↻"
-
-# Linear "dev done" marker: set when a tracked PR's linked Linear ticket sits in
-# the configured dev-done workflow state (see config.linear_dev_done). It
-# is a passive sidebar visual managed directly in the slow tick (not via
-# apply_pills) and so is deliberately absent from ACTIONABLE_KEYS — it is never a
-# `send`. Gated on the repo being Linear-configured AND the branch carrying a
-# ticket id (the same branch→ticket alignment the footer renders).
-DEVDONE_KEY = "devdone"
+DEVDONE_KEY = "devdone"  # passive: not in ACTIONABLE_KEYS, never a send
 DEVDONE_ICON = "🏁"
-
 MUTED_KEY = "muted"
 MUTED_ICON = "🔇"
-
-# The PR-identity pill (`🟢 PR #332 open ✓`), replacing cmux's native sidebar PR
-# row — see the `pr` paragraph in pills.py for why that row can't be trusted or
-# configured. Passive like `devdone`, so it stays out of ACTIONABLE_KEYS, but it
-# IS written by apply_pills and so must be cleared with the rest.
 PR_KEY = "pr"
+OWNER_KEY = "owner"
+OWNER_ICON = "👥"
 
-# GitHub's own colour language, so the pill reads the same as the PR page:
-# grey draft, green open, purple merged, red closed.
 PR_STATUS_STYLE = {
     "draft": ("⚪", GREY),
     "open": ("🟢", GREEN),
     "merged": ("🟣", PURPLE),
     "closed": ("🔴", RED),
 }
-
-# CI overriding the status colour above, for the non-passing states only.
-# `failed` is prefix-matched (it carries a `:phase` suffix), so it isn't here.
 _CI_PILL_COLOR = {"pending": ORANGE, "unknown": RED}
+ACTIONABLE_KEYS = ("ci", "comments", "merge", "draft", "approved", "rebase", "wip", MUTED_KEY)
 
-ACTIONABLE_KEYS = (
-    "ci",
-    "comments",
-    "merge",
-    "draft",
-    "approved",
-    "rebase",
-    "wip",
-    MUTED_KEY,
-)
+# limux lacks these verbs, so they no-op there.
+_CMUX_ONLY_VERBS = frozenset({
+    "set-status", "clear-status", "workspace-action", "workspace-group", "reorder-workspace",
+    "diff", "tree", "move-surface", "close-surface",
+})
 
-OWNER_KEY = "owner"
-OWNER_ICON = "👥"
-
-# Verbs that need cmux specifically — the limux fork lacks the persistent-pill,
-# workspace-action (set-color), and workspace-group APIs. Gated here so they
-# no-op on limux instead of erroring; sidebar tint and stack grouping are both
-# additive cmux-only niceties. `tree`, `move-surface` and `close-surface` are
-# here for a narrower reason: cockpit only ever reaches for them to re-home or
-# retire a `diff` viewer, so off cmux there is nothing for them to act on.
-_CMUX_ONLY_VERBS = frozenset(
-    {
-        "set-status",
-        "clear-status",
-        "workspace-action",
-        "workspace-group",
-        "reorder-workspace",
-        "diff",
-        "tree",
-        "move-surface",
-        "close-surface",
-    }
-)
+STACK_GROUP_ICON = "square.stack"
+REVIEW_GROUP_ICON = "eyeglasses"
+SNOOZE_GROUP_ICON = "moon.zzz"
+ANCHOR_KEEPALIVE_COMMAND = "echo 'cockpit fold anchor — safe to ignore'"
+DIFF_VIEWER_URL_PREFIX = "cmux-diff-viewer://"
+_WS_REF = r"(workspace:[\w-]+)"
 
 
 class CmuxUnavailable(RuntimeError):
-    """Raised when the workspace backend (cmux/limux) refuses or fails a query.
-
-    Callers needing authoritative workspace state must let this propagate;
-    best-effort callers (status pings, close-by-ref) should keep `check=False`
-    and ignore empty output.
-    """
-
-
-def _has_pill(lines: list[str], *keys: str) -> bool:
-    """True if any `KEY=` line is present (KEY ∈ keys)."""
-    return any(line.lstrip().startswith(k + "=") for line in lines for k in keys)
-
-
-def _native_claude_state(lines: list[str]) -> str | None:
-    """cmux's own `claude_code=` agent state from a `list-status` dump, or None.
-
-    cmux's Claude wrapper drives three values (verified against the live event
-    stream): `Running` (mid-turn), `Idle` (Stop fired, parked at the prompt),
-    and `Needs input`. `Needs input` is AMBIGUOUS — it fires both for an
-    idle-at-prompt session aged past Claude's ~60s Notification *and* for a
-    pending y/n permission request mid-turn (which never fires Stop). So it is
-    not a safe at-rest signal on its own; only `Idle` is unambiguous. A line
-    looks like `claude_code=Needs input icon=bell.fill color=#4C8DFF`.
-    """
-    return _pill_value(lines, "claude_code")
-
-
-def _pill_value(lines: list[str], key: str) -> str | None:
-    """The value of the `key=` line in a `list-status` dump, without its
-    trailing `icon=` / `color=` attributes, or None."""
-    for line in lines:
-        s = line.strip()
-        if not s.startswith(key + "="):
-            continue
-        rest = s[len(key) + 1 :]
-        for sep in (" icon=", " color="):
-            idx = rest.find(sep)
-            if idx != -1:
-                rest = rest[:idx]
-        return rest.strip() or None
-    return None
-
-
-def _set_status(ref: str, key: str, value: str, color: str) -> None:
-    cmux("set-status", key, value, "--workspace", ref, "--color", color, check=False)
-
-
-def _clear_status(ref: str, key: str) -> None:
-    cmux("clear-status", key, "--workspace", ref, check=False)
-
-
-def _apply_count_pill(
-    ref: str, key: str, icon: str, count: int, *, color: str = ORANGE
-) -> None:
-    """Set `KEY=ICON N` when count>0, else clear it."""
-    if count > 0:
-        _set_status(ref, key, f"{icon} {count}", color)
-    else:
-        _clear_status(ref, key)
-
-
-def set_workspace_color(ref: str, color: str) -> None:
-    """Tint workspace `ref`'s sidebar entry to `color` (a `WORKSPACE_COLORS`
-    name). Best-effort and cmux-only — no-ops on limux (workspace-action is
-    gated in `_CMUX_ONLY_VERBS`) and never raises, so a missed tint can't stall a
-    reconcile. Callers validate `color` against `WORKSPACE_COLORS` first.
-    """
-    cmux(
-        "workspace-action",
-        "--action",
-        "set-color",
-        "--color",
-        color,
-        "--workspace",
-        ref,
-        check=False,
-    )
-
-
-# SF Symbol on a stacked-PR group's sidebar header. Not a pill — cmux renders
-# it on the group row itself, which is the one place "these belong together"
-# needs saying.
-STACK_GROUP_ICON = "square.stack"
-
-# SF Symbol on the coworker-review fold's header — someone else's PR I'm reading,
-# not mine to ship.
-REVIEW_GROUP_ICON = "eyeglasses"
-
-# SF Symbol on the snoozed fold's header — read and handed back, waiting on
-# someone else's comment or review (TUI `z`, `nudges.NudgePref.snoozed`).
-SNOOZE_GROUP_ICON = "moon.zzz"
-
-# Typed into a freshly spawned fold anchor purely to give it a terminal — see
-# `create_workspace_group`. It is the only thing a user who clicks the header
-# ever sees, so it says what the row is instead of leaving a bare prompt.
-ANCHOR_KEEPALIVE_COMMAND = "echo 'cockpit fold anchor — safe to ignore'"
-
-
-@dataclass(frozen=True)
-class WorkspaceGroup:
-    """A cmux sidebar group: a collapsible fold over member workspaces.
-
-    `ref` is a `workspace_group:N` handle (window-scoped, like `workspace:N`).
-    `anchor` is the workspace whose sidebar row *is* the group header — so
-    cockpit re-anchors the group onto a dedicated workspace of its own, leaving
-    every member visible as its own row below (see `create_workspace_group` and
-    `_durable_anchor`).
-    """
-
-    ref: str
-    name: str
-    anchor: str
-    members: tuple[str, ...]
-    icon: str = ""
-
-
-def _group_from_json(blob: dict) -> WorkspaceGroup | None:
-    ref = blob.get("ref")
-    if not ref:
-        return None
-    return WorkspaceGroup(
-        ref=ref,
-        name=blob.get("name") or "",
-        anchor=blob.get("anchor_workspace_ref") or "",
-        members=tuple(blob.get("member_workspace_refs") or ()),
-        icon=blob.get("icon_symbol") or "",
-    )
-
-
-def read_workspace_groups() -> list[WorkspaceGroup] | None:
-    """Every sidebar group in the window, or None when the read itself failed.
-
-    The distinction matters to exactly one caller. A reconcile pass that only
-    ever *removes* can treat a failed read as "no groups" and safely do nothing,
-    which is why `list_workspace_groups` flattens the two. A pass that *creates*
-    cannot: "cmux answered nothing" and "cmux did not answer" are the same empty
-    list, and building a fold on the second one duplicates a group that is still
-    on screen. Such a caller reads this and gives up on None.
-    """
-    out = cmux("workspace-group", "list", "--json", check=False)
-    try:
-        blobs = json.loads(out or "{}").get("groups") or []
-    except (json.JSONDecodeError, AttributeError):
-        return None
-    return [g for g in (_group_from_json(b) for b in blobs) if g is not None]
-
-
-def list_workspace_groups() -> list[WorkspaceGroup]:
-    """Every sidebar group in the window. Empty on any failure (cmux absent,
-    limux, malformed JSON) — grouping is additive, so a failed read just means
-    "reconcile nothing this cycle", never an exception into the tick.
-    """
-    return read_workspace_groups() or []
-
-
-def create_workspace_group(
-    name: str,
-    refs: list[str],
-    *,
-    icon: str = STACK_GROUP_ICON,
-    collapsed: bool = False,
-) -> WorkspaceGroup | None:
-    """Fold `refs` into one sidebar group named `name`, headed by its own row.
-
-    The anchor's sidebar row **is** the group header. `cmux workspace-group
-    create` may spawn a fresh workspace to own the group, or (cmux 0.65) anchor
-    it on one of the `--from` refs. Leaving the group anchored on a member
-    would swallow that member's row — a four-PR stack rendering three rows
-    under a header that says four. So cockpit gives the group a dedicated
-    header workspace instead: the fold reads
-    `<tip> (N)` with all N members listed below it.
-
-    The anchor is spawned in `$HOME`, outside every registered repo, so
-    `_reap_workspace_orphans` (which only owns workspaces whose cwd sits under
-    a repo) never reaps it out from under the group. It is cockpit's to close
-    when the stack dissolves — see `_reconcile_sidebar_groups`.
-
-    Either way the anchor is then **swapped for one that owns a live shell**
-    (`_durable_anchor`); a workspace `create` spawns has no command and so no
-    terminal, and does not survive. That swap is what stops the fold churning.
-
-    **One member is a valid group.** cmux drops a group only when the *anchor*
-    is its sole workspace, and the dedicated anchor means a one-member fold
-    still holds two — so a single coworker review folds under its own
-    `<org> reviews (1)` header rather than sitting loose in the sidebar. (This
-    guard used to be `< 2`, from before the anchor was split out of the
-    members.) Callers that need a real minimum enforce their own: a one-PR
-    chain isn't a stack, so `_reconcile_sidebar_groups` still skips it.
-
-    `collapsed` folds the new group shut. cmux always creates a group *expanded*
-    (`is_collapsed: false`), so a pile that is by definition not-my-turn pops
-    open on the very tick that builds it — see `_reconcile_review_groups`, the
-    one caller that asks for this. It is create-time only, never re-asserted: a
-    per-cycle collapse would slam shut a fold the user had just expanded to read.
-
-    Returns the created group, or None if anything failed.
-    """
-    if not refs:
-        return None
-    # cmux prepends each `--from` entry, so pass them reversed to land the
-    # caller's first ref (a stack's tip) at the top of the fold.
-    created = cmux(
-        "workspace-group",
-        "create",
-        "--name",
-        name,
-        "--cwd",
-        str(Path.home()),
-        "--from",
-        ",".join(reversed(refs)),
-        "--json",
-        check=False,
-    )
-    try:
-        group = _group_from_json(json.loads(created or "{}").get("group") or {})
-    except (json.JSONDecodeError, AttributeError):
-        return None
-    if group is None:
-        return None
-    _set_group_icon(group.ref, icon)
-    if collapsed:
-        cmux("workspace-group", "collapse", group.ref, check=False)
-    return _durable_anchor(group, name, refs)
-
-
-def _durable_anchor(
-    group: WorkspaceGroup, name: str, refs: list[str]
-) -> WorkspaceGroup:
-    """Re-anchor `group` onto a workspace that owns a live shell.
-
-    `workspace-group create` spawns its anchor with **no command**, and cmux
-    gives a command-less workspace no terminal surface at all (`read-screen`
-    answers `Failed to read terminal text`, and no shell process holds the cwd).
-    Such a workspace does not survive: both trailing folds' anchors were
-    observed dying 287ms apart as `surface.closed` → `workspace.closed`, which
-    silently takes the fold with them — silently because cockpit never ran a
-    dissolve, so no `ungrouped` line is printed and nothing here notices. The
-    next slow cycle then rebuilds the whole fold, which is the sidebar churn:
-    a new group ref, a new anchor, and the pile reshuffled, every few minutes.
-
-    Cockpit's *other* workspaces do not die because `spawn_workspace` always
-    passes a command, so the fix is to spawn the anchor the same way and
-    `set-anchor` onto it. `create` gives no way to seed its own anchor with a
-    command, hence the swap rather than a flag.
-
-    The old anchor is closed only when it is a husk `create` spawned. When cmux
-    anchored on one of `refs` it is a real member (a review or stack
-    workspace): closing it would tear down the session it folds, and the next
-    cycle respawns it — a loop. It is re-added as a member instead, in case
-    `set-anchor` dropped it.
-
-    Fails **open**: if the spawn or the re-anchor fails, the throwaway anchor
-    cmux made is left in place and the caller gets exactly the previous
-    behaviour — a fold that may churn is strictly better than no fold.
-
-    The anchor keeps `$HOME` as its cwd (see `create_workspace_group`), so it
-    still sits outside every registered repo and stays invisible to
-    `_reap_workspace_orphans`, `close_gone_cwd_workspaces` and
-    `_dedupe_workspaces`.
-    """
-    anchor = spawn_workspace(name, Path.home(), ANCHOR_KEEPALIVE_COMMAND)
-    if anchor is None:
-        return group
-    cmux(
-        "workspace-group",
-        "add",
-        "--group",
-        group.ref,
-        "--workspace",
-        anchor,
-        check=False,
-    )
-    cmux(
-        "workspace-group",
-        "set-anchor",
-        "--group",
-        group.ref,
-        "--workspace",
-        anchor,
-        check=False,
-    )
-    if group.anchor in refs:
-        cmux(
-            "workspace-group",
-            "add",
-            "--group",
-            group.ref,
-            "--workspace",
-            group.anchor,
-            check=False,
-        )
-    else:
-        # Routed through the shared funnel, never a raw close: it records the
-        # UUID via `_note_self_close`, without which the `workspace.closed`
-        # event reads as the user clicking cmux's ✕ and gets routed into
-        # teardown.
-        cmux_close_workspace_best_effort(group.anchor)
-    return replace(group, anchor=anchor)
-
-
-def _set_group_icon(group_ref: str, icon: str) -> None:
-    cmux("workspace-group", "set-icon", group_ref, "--symbol", icon, check=False)
-
-
-def add_to_workspace_group(group_ref: str, ref: str) -> None:
-    cmux(
-        "workspace-group", "add", "--group", group_ref, "--workspace", ref, check=False
-    )
-
-
-def remove_from_workspace_group(ref: str) -> None:
-    cmux("workspace-group", "remove", "--workspace", ref, check=False)
-
-
-def rename_workspace_group(group_ref: str, name: str) -> None:
-    cmux("workspace-group", "rename", group_ref, "--name", name, check=False)
-
-
-def rename_group_anchor(anchor: str, name: str) -> None:
-    """Re-title a fold's anchor workspace, which `_durable_anchor` names once at
-    spawn and `workspace-group rename` leaves alone.
-    """
-    if anchor:
-        cmux("rename-workspace", "--workspace", anchor, name, check=False)
-
-
-def move_workspace_group_to_end(group_ref: str) -> None:
-    """Park the group at the bottom of the sidebar.
-
-    `--to-index` clamps, so a number past the end is "last" without having to
-    read the sidebar's current length (`workspace-group list` doesn't report an
-    index). Best-effort like every other group verb.
-    """
-    cmux("workspace-group", "move", group_ref, "--to-index", "9999", check=False)
-
-
-def loose_row_moves(
-    rows: list[str], groups: list[WorkspaceGroup], trailing_icons: frozenset[str]
-) -> list[tuple[str, str, str]]:
-    """`(verb, ref, before)` moves that lift every row sitting below the first
-    trailing fold back above it, in sidebar order.
-
-    `workspace-group move` permutes groups among their own slots, so
-    `move_workspace_group_to_end` never pushes a fold past a loose row. A
-    non-trailing group moves whole by its anchor; its other members ride along.
-    """
-    trailing = [g for g in groups if g.icon in trailing_icons]
-    sunk = {ref for g in trailing for ref in g.members}
-    head_index = next((i for i, ref in enumerate(rows) if ref in sunk), None)
-    if head_index is None:
-        return []
-    head = next(g for g in trailing if rows[head_index] in g.members)
-    other_by_anchor = {g.anchor: g for g in groups if g.icon not in trailing_icons}
-    other_members = {
-        ref for g in groups if g.icon not in trailing_icons for ref in g.members
-    }
-    moves: list[tuple[str, str, str]] = []
-    for ref in rows[head_index + 1 :]:
-        if ref in sunk:
-            continue
-        if ref in other_by_anchor:
-            moves.append(("group", other_by_anchor[ref].ref, head.ref))
-        elif ref not in other_members:
-            moves.append(("workspace", ref, head.anchor))
-    return moves
-
-
-def lift_loose_workspaces(trailing_icons: frozenset[str]) -> None:
-    """Move every loose row and non-trailing group above the trailing folds."""
-    groups = read_workspace_groups()
-    if not groups:
-        return
-    for kind, ref, before in loose_row_moves(list_workspaces(), groups, trailing_icons):
-        if kind == "group":
-            cmux("workspace-group", "move", ref, "--before", before, check=False)
-        else:
-            cmux(
-                "reorder-workspace", "--workspace", ref, "--before", before, check=False
-            )
-
-
-def ungroup_workspaces(group_ref: str) -> None:
-    """Dissolve the group, keeping every member workspace open."""
-    cmux("workspace-group", "ungroup", group_ref, check=False)
+    pass
 
 
 def _resolve_binary(verb: str) -> str | None:
-    """Pick a workspace-CLI binary for `verb`. Pills require cmux; everything
-    else accepts cmux or its limux fork. Honours cfg['tool'].
-    """
     backend = tool.resolve_tool()
-    if backend == "none":
+    if backend == "none" or (verb in _CMUX_ONLY_VERBS and backend != "cmux"):
         return None
-    if verb in _CMUX_ONLY_VERBS and backend != "cmux":
-        return None  # limux has no pills / workspace-action / workspace-group
     return backend if shutil.which(backend) else None
 
 
 def require_workspace_binary() -> None:
-    """Exit cleanly with a one-liner if no workspace backend is available.
-    Use at the top of slash-command entry scripts so the user gets a useful
-    message instead of a Python traceback.
-    """
     backend = tool.resolve_tool()
     if backend != "none" and shutil.which(backend):
         return
-    msg = (
+    print(
         "cockpit: tool=none in config — workspace commands disabled"
         if backend == "none"
-        else (
-            f"cockpit: '{backend}' not found on PATH — install cmux "
-            "(https://github.com/manaflow-ai/cmux) or limux "
-            "(https://github.com/am-will/limux)"
-        )
+        else f"cockpit: '{backend}' not found on PATH — install cmux "
+        "(https://github.com/manaflow-ai/cmux) or limux (https://github.com/am-will/limux)",
+        file=sys.stderr,
     )
-    print(msg, file=sys.stderr)
     sys.exit(2)
 
 
@@ -581,6 +118,206 @@ def cmux(*args: str, check: bool = True) -> str:
     return run([binary, *args], check=check)
 
 
+def _json(*args: str):
+    """Parsed output of a cmux call that must succeed; raises RuntimeError/FileNotFoundError/ValueError."""
+    return json.loads(cmux(*args, check=True))
+
+
+def _has_pill(lines: list[str], *keys: str) -> bool:
+    return any(line.lstrip().startswith(k + "=") for line in lines for k in keys)
+
+
+def _pill_value(lines: list[str], key: str) -> str | None:
+    """Value of `key=` in a list-status dump, minus trailing icon=/color= attributes."""
+    for line in lines:
+        s = line.strip()
+        if s.startswith(key + "="):
+            rest = s[len(key) + 1:]
+            for sep in (" icon=", " color="):
+                if (idx := rest.find(sep)) != -1:
+                    rest = rest[:idx]
+            return rest.strip() or None
+    return None
+
+
+def _native_claude_state(lines: list[str]) -> str | None:
+    return _pill_value(lines, "claude_code")
+
+
+def _status_lines(ref: str) -> list[str]:
+    return cmux("list-status", "--workspace", ref, check=False).splitlines()
+
+
+def _set_status(ref: str, key: str, value: str, color: str) -> None:
+    cmux("set-status", key, value, "--workspace", ref, "--color", color, check=False)
+
+
+def _clear_status(ref: str, key: str) -> None:
+    cmux("clear-status", key, "--workspace", ref, check=False)
+
+
+def _apply_count_pill(ref: str, key: str, icon: str, count: int, *, color: str = ORANGE) -> None:
+    if count > 0:
+        _set_status(ref, key, f"{icon} {count}", color)
+    else:
+        _clear_status(ref, key)
+
+
+def set_workspace_color(ref: str, color: str) -> None:
+    cmux("workspace-action", "--action", "set-color", "--color", color, "--workspace", ref, check=False)
+
+
+@dataclass(frozen=True)
+class WorkspaceGroup:
+    ref: str
+    name: str
+    anchor: str  # the workspace whose sidebar row is the group header
+    members: tuple[str, ...]
+    icon: str = ""
+
+
+def _group_from_json(blob: dict) -> WorkspaceGroup | None:
+    if not blob.get("ref"):
+        return None
+    return WorkspaceGroup(
+        ref=blob["ref"],
+        name=blob.get("name") or "",
+        anchor=blob.get("anchor_workspace_ref") or "",
+        members=tuple(blob.get("member_workspace_refs") or ()),
+        icon=blob.get("icon_symbol") or "",
+    )
+
+
+def read_workspace_groups() -> list[WorkspaceGroup] | None:
+    """None when the read failed, unlike list_workspace_groups: a creating pass must not mistake it for "no groups"."""
+    out = cmux("workspace-group", "list", "--json", check=False)
+    try:
+        blobs = json.loads(out or "{}").get("groups") or []
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    return [g for g in map(_group_from_json, blobs) if g is not None]
+
+
+def list_workspace_groups() -> list[WorkspaceGroup]:
+    return read_workspace_groups() or []
+
+
+def _group_cmd(*args: str) -> None:
+    cmux("workspace-group", *args, check=False)
+
+
+def _durable_anchor(group: WorkspaceGroup, name: str, refs: list[str]) -> WorkspaceGroup:
+    """Swap the command-less anchor `create` makes (no terminal, dies, so the fold churns) for one with a live shell."""
+    anchor = spawn_workspace(name, Path.home(), ANCHOR_KEEPALIVE_COMMAND)
+    if anchor is None:
+        return group
+    _group_cmd("add", "--group", group.ref, "--workspace", anchor)
+    _group_cmd("set-anchor", "--group", group.ref, "--workspace", anchor)
+    if group.anchor in refs:  # a real member: closing it would kill its session
+        _group_cmd("add", "--group", group.ref, "--workspace", group.anchor)
+    else:
+        cmux_close_workspace_best_effort(group.anchor)
+    return replace(group, anchor=anchor)
+
+
+def create_workspace_group(
+    name: str, refs: list[str], *, icon: str = STACK_GROUP_ICON, collapsed: bool = False
+) -> WorkspaceGroup | None:
+    if not refs:
+        return None
+    # cmux prepends each --from entry, so reverse to put the first ref on top.
+    created = cmux(
+        "workspace-group", "create", "--name", name, "--cwd", str(Path.home()),
+        "--from", ",".join(reversed(refs)), "--json", check=False,
+    )
+    try:
+        group = _group_from_json(json.loads(created or "{}").get("group") or {})
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    if group is None:
+        return None
+    _group_cmd("set-icon", group.ref, "--symbol", icon)
+    if collapsed:
+        _group_cmd("collapse", group.ref)
+    return _durable_anchor(group, name, refs)
+
+
+def add_to_workspace_group(group_ref: str, ref: str) -> None:
+    _group_cmd("add", "--group", group_ref, "--workspace", ref)
+
+
+def remove_from_workspace_group(ref: str) -> None:
+    _group_cmd("remove", "--workspace", ref)
+
+
+def rename_workspace_group(group_ref: str, name: str) -> None:
+    _group_cmd("rename", group_ref, "--name", name)
+
+
+def rename_group_anchor(anchor: str, name: str) -> None:
+    if anchor:
+        cmux("rename-workspace", "--workspace", anchor, name, check=False)
+
+
+def move_workspace_group_to_end(group_ref: str) -> None:
+    _group_cmd("move", group_ref, "--to-index", "9999")  # clamps to last
+
+
+def loose_row_moves(
+    rows: list[str], groups: list[WorkspaceGroup], trailing_icons: frozenset[str]
+) -> list[tuple[str, str, str]]:
+    """(kind, ref, before) moves lifting rows below the first trailing fold back above it."""
+    trailing = [g for g in groups if g.icon in trailing_icons]
+    sunk = {ref for g in trailing for ref in g.members}
+    head_index = next((i for i, ref in enumerate(rows) if ref in sunk), None)
+    if head_index is None:
+        return []
+    head = next(g for g in trailing if rows[head_index] in g.members)
+    others = [g for g in groups if g.icon not in trailing_icons]
+    other_by_anchor = {g.anchor: g for g in others}
+    other_members = {ref for g in others for ref in g.members}
+    moves: list[tuple[str, str, str]] = []
+    for ref in rows[head_index + 1:]:
+        if ref in sunk:
+            continue
+        if ref in other_by_anchor:
+            moves.append(("group", other_by_anchor[ref].ref, head.ref))
+        elif ref not in other_members:
+            moves.append(("workspace", ref, head.anchor))
+    return moves
+
+
+def lift_loose_workspaces(trailing_icons: frozenset[str]) -> None:
+    groups = read_workspace_groups()
+    if not groups:
+        return
+    for kind, ref, before in loose_row_moves(list_workspaces(), groups, trailing_icons):
+        if kind == "group":
+            _group_cmd("move", ref, "--before", before)
+        else:
+            cmux("reorder-workspace", "--workspace", ref, "--before", before, check=False)
+
+
+def ungroup_workspaces(group_ref: str) -> None:
+    _group_cmd("ungroup", group_ref)
+
+
+def _surface_tree() -> dict:
+    try:
+        tree = json.loads(cmux("tree", "--json", "--id-format", "both", check=False))
+    except ValueError:
+        return {}
+    return tree if isinstance(tree, dict) else {}
+
+
+def _move_diff_to_caller_pane(diff_stdout: str) -> None:
+    """Cosmetic: re-home the new diff split as a tab in the caller's pane; failures leave the split."""
+    found = re.search(r"\bsurface=(\S+)", diff_stdout)
+    pane = (_surface_tree().get("caller") or {}).get("pane_id") if found else None
+    if pane:
+        cmux("move-surface", "--surface", found.group(1), "--pane", pane, "--focus", "true", check=False)
+
+
 def render_diff(
     patch: str | None = None,
     *,
@@ -590,71 +327,19 @@ def render_diff(
     base: str | None = None,
     timeout: float = 30.0,
 ) -> str:
-    """Render a diff in cmux's viewer. Returns "" on success, else an error.
-
-    The one `cmux diff` invocation, and it has exactly one caller: `cockpit
-    diff`, which always runs *inside* the workspace it targets. That is what
-    lets this touch neither `--workspace` nor `--surface` — cmux's own
-    `$CMUX_WORKSPACE_ID` / `$CMUX_SURFACE_ID` defaults are already the right
-    ones, and the environment passes through untouched.
-
-    **A daemon-side caller could not reuse this**, which is why the TUI's `d`
-    key was removed rather than kept: from `cockpit watch` both defaults are the
-    dashboard's own, so the split opened beside a Textual TUI, and the inherited
-    `CMUX_SURFACE_ID` was stale for the row's workspace — fatal, `not_found:
-    Source surface not found`. Adding a `workspace=`/`keep_surface=` pair back
-    here means re-introducing that whole class of bug for a second caller.
-
-    Exactly one of `patch` (a unified diff piped on stdin — the only way to show
-    a *PR*, which cmux has no source for) or `source` (one of cmux's own git
-    sources: `unstaged`, `staged`, `branch`, `last-turn`). The source form is
-    deliberately handed to cmux rather than reimplemented here: it already
-    resolves the merge base, and `last-turn` reads a surface's agent-turn
-    baseline that cockpit cannot reconstruct at all.
-
-    `--layout unified` rather than split: the pane lands beside whatever it was
-    cut from and is therefore narrowish, where the split columns overprint each
-    other (observed). Unified degrades gracefully.
-
-    `--cwd` AND the subprocess's own cwd, because the comments left in the
-    viewer are persisted per REPO ROOT (`lib.diff_comments`) and cmux derives
-    that root here. Which of the two inputs it actually reads for a piped patch
-    is undocumented — the flag is written up for `--source`/git diffs only —
-    and guessing wrong fails silently, so set both.
-
-    `--focus true` because cmux defaults it to false, which opens the pane
-    without the keyboard: you have to click into it before you can scroll the
-    thing you just asked to read. Taking focus is safe here in a way it would
-    not be from the daemon — `cockpit diff` is typed by the user at their own
-    prompt, so the session is at rest by construction and there is no live turn
-    to interrupt.
-
-    The viewer is then pulled into the caller's own pane as a **tab** rather
-    than left as the split cmux opens — see `_move_diff_to_caller_pane`.
-    """
+    """Returns "" on success, else an error. Must run inside the target workspace (inherits CMUX_*_ID)."""
     if (patch is None) == (source is None):
         raise ValueError("render_diff needs exactly one of patch= or source=")
     if _resolve_binary("diff") is None:
         return f"diff viewer requires cmux (current tool: {tool.resolve_tool()})"
-    # The binary is spelled out rather than threaded from `_resolve_binary`,
-    # which for a `_CMUX_ONLY_VERBS` verb can only ever return "cmux" — the gate
-    # above is what makes that true. Keeping it a literal also keeps the verb
-    # visible to `tests/e2e/test_cmux_surface.py`, which reads invoked verbs out
-    # of the AST and cannot see one that arrives in a variable.
-    cmd = ["cmux", "diff"]
-    cmd += ["--source", source] if source else ["-"]
-    cmd += ["--title", title, "--layout", "unified", "--cwd", str(cwd)]
-    cmd += ["--focus", "true"]
+    cmd = ["cmux", "diff", *(["--source", source] if source else ["-"])]
+    cmd += ["--title", title, "--layout", "unified", "--cwd", str(cwd), "--focus", "true"]
     if base:
         cmd += ["--base", base]
     try:
+        # cwd is set too: comments are stored per repo root and cmux's choice of input is undocumented.
         proc = subprocess.run(
-            cmd,
-            input=patch or None,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=str(cwd),
+            cmd, input=patch or None, capture_output=True, text=True, timeout=timeout, cwd=str(cwd)
         )
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return f"cmux failed: {e}"
@@ -662,80 +347,12 @@ def render_diff(
         _move_diff_to_caller_pane(proc.stdout or "")
         return ""
     err = proc.stderr.strip()
-    # The one failure worth naming precisely: the diff viewer is a browser
-    # surface and the browser is a runtime toggle. Say the fix.
     if "browser_disabled" in err:
         return "diff viewer needs the cmux browser — `cmux enable-browser`"
     return f"diff failed: {err[:80]}"
 
 
-# What a diff-viewer surface's URL starts with (`cmux tree --json` reports it).
-# The viewer is an ordinary browser surface, so this scheme is the only thing
-# that tells one apart from a page the user opened — deliberately not the title,
-# which cockpit authors and would tie recognition to its own wording.
-DIFF_VIEWER_URL_PREFIX = "cmux-diff-viewer://"
-
-# `cmux diff` answers `OK surface=surface:28 pane=pane:28`.
-_DIFF_SURFACE_RE = re.compile(r"\bsurface=(\S+)")
-
-
-def _surface_tree() -> dict:
-    """cmux's window/pane/surface hierarchy with UUIDs, `{}` when unreadable.
-
-    One call rather than `cmux identify` beside it: the tree carries a `caller`
-    block of its own, so the same JSON answers both "which pane am I in" and
-    "which surfaces are open here".
-    """
-    try:
-        tree = json.loads(cmux("tree", "--json", "--id-format", "both", check=False))
-    except ValueError:
-        return {}
-    return tree if isinstance(tree, dict) else {}
-
-
-def _move_diff_to_caller_pane(diff_stdout: str) -> None:
-    """Re-home the diff cmux just opened into the caller's pane, as a tab.
-
-    `cmux diff` has no say in where it lands: it always cuts a new pane beside
-    the source surface, which halves the width of the terminal you are reading
-    the diff *for*. A diff is the widest thing a review looks at, so it wants the
-    whole pane — and as a tab it is also one keystroke from being out of the way
-    again, where a split has to be closed.
-
-    **This does not re-open the `workspace=`/`surface=` question `render_diff`
-    refuses.** Both calls resolve the *caller* — cmux's own `caller.pane_id`, the
-    pane this process is running in — so there is still nothing here for a
-    daemon-side caller to point at a row's workspace, which is the bug that
-    removed the TUI's `d` key.
-
-    Cosmetic and therefore silent: a tree that won't parse, a cmux whose `diff`
-    stops naming the surface it made, or a refused move all leave the split
-    standing, which is what this used to do unconditionally.
-    """
-    found = _DIFF_SURFACE_RE.search(diff_stdout)
-    if not found:
-        return
-    pane = (_surface_tree().get("caller") or {}).get("pane_id")
-    if not pane:
-        return
-    cmux(
-        "move-surface",
-        "--surface",
-        found.group(1),
-        "--pane",
-        pane,
-        "--focus",
-        "true",
-        check=False,
-    )
-
-
 def diff_viewer_surfaces(tree: dict, workspace_id: str) -> list[str]:
-    """The diff-viewer surface ids open in `workspace_id`, per a `tree` payload.
-
-    Takes the tree rather than fetching one, so the walk is testable without a
-    backend and the I/O stays at the one call site (`close_diff_viewers`).
-    """
     out = []
     for window in tree.get("windows") or []:
         for workspace in window.get("workspaces") or []:
@@ -743,60 +360,31 @@ def diff_viewer_surfaces(tree: dict, workspace_id: str) -> list[str]:
                 continue
             for pane in workspace.get("panes") or []:
                 for surface in pane.get("surfaces") or []:
-                    url = surface.get("url") or ""
-                    if url.startswith(DIFF_VIEWER_URL_PREFIX) and surface.get("id"):
+                    if (surface.get("url") or "").startswith(DIFF_VIEWER_URL_PREFIX) and surface.get("id"):
                         out.append(surface["id"])
     return out
 
 
 def close_diff_viewers() -> int:
-    """Close the diff-viewer tabs in the caller's workspace. Returns how many.
-
-    The other half of the tab: `cockpit diff --ack` is the point at which the
-    notes have been addressed, so the diff they were written on has nothing left
-    to say. There is no earlier signal to use — cmux fires no event when a
-    comment is written or submitted (`comments.list` is an rpc method, and the
-    "included when you submit" composer belongs to its *agent* surfaces, not to
-    the terminal one a cockpit workspace runs).
-
-    Scoped to the caller's workspace, and closes **by UUID**: refs are renumbered
-    as surfaces close, so a second ref read before the first close can name
-    something else entirely.
-    """
     tree = _surface_tree()
     workspace = (tree.get("caller") or {}).get("workspace_id")
     if not workspace:
         return 0
     surfaces = diff_viewer_surfaces(tree, workspace)
-    for surface in surfaces:
+    for surface in surfaces:  # by UUID: refs renumber as surfaces close
         cmux("close-surface", "--surface", surface, check=False)
     return len(surfaces)
 
 
 def apply_wip_pill(ref: str, dirty_count: int) -> None:
-    """Set or clear the WIP pill on `ref` based on dirty-file count."""
     _apply_count_pill(ref, WIP_KEY, WIP_ICON, dirty_count)
 
 
 def apply_stale_pill(ref: str, behind_base: int) -> None:
-    """Set or clear the rebase-staleness pill on `ref`.
-
-    Surfaces "branch is N commits behind base" on orphan workspaces, where
-    no PR-side conflict pill will catch it. PR-tracked workspaces already
-    get conflict signal from PR review state, so this pill is intentionally
-    omitted there.
-    """
     _apply_count_pill(ref, STALE_KEY, STALE_ICON, behind_base)
 
 
 def apply_devdone_pill(ref: str, ticket: str | None) -> None:
-    """Set the Linear "dev done" pill on `ref` to `ticket`, or clear it when
-    `ticket` is falsy. See `DEVDONE_KEY` for the design rationale. Green because
-    "development complete" is a positive milestone, not an action item. The 🏁
-    icon + green already convey "dev-done", so the label is just the caller's
-    `ticket` string (the id, or a Trello card number) — no literal "dev-done"
-    word, leaving more room for the label.
-    """
     if ticket:
         _set_status(ref, DEVDONE_KEY, f"{DEVDONE_ICON} {ticket}", GREEN)
     else:
@@ -804,214 +392,77 @@ def apply_devdone_pill(ref: str, ticket: str | None) -> None:
 
 
 def list_workspaces() -> list[str]:
-    out = cmux("list-workspaces", check=False)
-    refs: list[str] = []
-    for line in out.splitlines():
-        m = re.search(r"(workspace:[\w-]+)", line)
-        if m:
-            refs.append(m.group(1))
-    return refs
+    return re.findall(_WS_REF, cmux("list-workspaces", check=False))
 
 
-def wait_for_new_workspace_ref(
-    existing: set[str], *, attempts: int = 20, delay: float = 0.15
-) -> str | None:
-    """Poll list-workspaces for a ref that wasn't in `existing`. Workaround for
-    `cmux new-workspace` not returning the new ref on stdout.
-    """
+def wait_for_new_workspace_ref(existing: set[str], *, attempts: int = 20, delay: float = 0.15) -> str | None:
     for _ in range(attempts):
         time.sleep(delay)
-        diff = set(list_workspaces()) - existing
-        if diff:
-            return sorted(diff)[0]
+        if new := set(list_workspaces()) - existing:
+            return sorted(new)[0]
     return None
 
 
 def spawn_workspace(name: str, cwd: Path, command: str) -> str | None:
-    """Spawn a new workspace and return its ref, or None on failure.
-
-    cmux: passes --name/--focus, polls list-workspaces for the new ref since
-    `cmux new-workspace` does not echo it on stdout.
-
-    limux: passes --cwd/--command only (limux's new-workspace lacks --name
-    and --focus). Parses the ref from stdout ("OK workspace:<uuid>") and
-    follows up with `rename-workspace` so cockpit's name conventions match.
-    """
     if tool.is_limux():
-        out = cmux(
-            "new-workspace",
-            "--cwd",
-            str(cwd),
-            "--command",
-            command,
-            check=False,
-        )
-        m = re.search(r"(workspace:[\w-]+)", out)
+        m = re.search(_WS_REF, cmux("new-workspace", "--cwd", str(cwd), "--command", command, check=False))
         if m is None:
             return None
-        ref = m.group(1)
-        cmux("rename-workspace", "--workspace", ref, name, check=False)
-        return ref
-
+        cmux("rename-workspace", "--workspace", m.group(1), name, check=False)
+        return m.group(1)
     before = set(list_workspaces())
-    cmux(
-        "new-workspace",
-        "--name",
-        name,
-        "--cwd",
-        str(cwd),
-        "--command",
-        command,
-        "--focus",
-        "false",
-    )
+    cmux("new-workspace", "--name", name, "--cwd", str(cwd), "--command", command, "--focus", "false")
     return wait_for_new_workspace_ref(before)
 
 
-# How long to wait for a freshly-spawned claude to register a `claude_code=`
-# status before delivering the follow-up submission. The prefix's first turn is
-# an LLM turn, so claude reports state within a few seconds; the cap is a
-# backstop so a never-booting session doesn't hang the caller indefinitely.
 _FOLLOWUP_READY_TIMEOUT_SECONDS = 20.0
 _FOLLOWUP_POLL_INTERVAL_SECONDS = 0.5
-
-# Budget for confirming the body reached the composer. Measured on a cold
-# spawn, `claude_code=` registers ~2s in, while the composer takes longer on a
-# repo with hooks, MCP connectors and a large CLAUDE.md — so the first attempt
-# can land in a terminal that is up but not yet taking input.
-#
-# Most of the budget is spent WAITING for the echo rather than re-typing,
-# because a re-send whose predecessor did land (an echo check that reads the
-# screen wrong) stacks a second copy in the composer. Two attempts is the most
-# duplication a false negative can cause, and the wait is what actually covers
-# a slow boot.
 _FOLLOWUP_SEND_ATTEMPTS = 2
 _FOLLOWUP_ECHO_POLLS = 10
 _FOLLOWUP_ECHO_POLL_SECONDS = 1.0
-# Enough of the body to identify it on screen, short enough to survive the
-# composer's own wrapping and its `[Pasted text #N]` collapsing of a long line.
 _FOLLOWUP_ECHO_PREFIX_CHARS = 24
-
-# Claude Code writes the transcript record asynchronously, so the first look
-# after a submit usually misses.
 _BODY_CHECK_POLLS = 6
 _BODY_CHECK_POLL_SECONDS = 1.0
 
 
-def _claude_ready(ref: str) -> bool:
-    """True once the workspace's claude has registered any `claude_code=` state
-    — i.e. its TUI is up, so typed input queues instead of being dropped into a
-    not-yet-rendered terminal.
-
-    Necessary but NOT sufficient, which is why `deliver_followup` verifies the
-    body landed rather than trusting this: cmux registers the state as soon as
-    it sees the wrapped process, seconds before Claude Code renders a composer
-    that accepts keystrokes.
-    """
-    lines = cmux("list-status", "--workspace", ref, check=False).splitlines()
-    return _native_claude_state(lines) is not None
-
-
 def _screen_shows(ref: str, needle: str) -> bool | None:
-    """Whether `needle` is on the workspace's screen — None when the question
-    can't be answered (limux has no `read-screen`, or the read came back empty).
-
-    None is the fail-open answer, deliberately distinct from False: a caller
-    that can't see the screen must fall back to an unverified send, never to
-    treating an unreadable screen as evidence of a dropped one.
-    """
+    """None when the screen cannot be read: silence is not evidence."""
     if not tool.is_cmux():
         return None
     screen = cmux("read-screen", "--workspace", ref, "--lines", "40", check=False)
-    if not screen.strip():
-        return None
-    return needle in screen
+    return needle in screen if screen.strip() else None
 
 
 def _queue_retry(ref: str, text: str) -> bool:
-    """Hand an undelivered body to the daemon and return False regardless.
-
-    The return is always False because the caller's question is "did this land",
-    and it did not. Queuing changes who tries next, not the answer — and a
-    caller that treated a queued body as delivered would print "workspace
-    spawned" with no hint that its seed is still in flight.
-    """
     seed_queue.enqueue(seed_queue.SeedRequest(ref=ref, text=text))
     return False
 
 
+def one_line(text: str) -> str:
+    for esc in ("\\n", "\\r", "\\t"):  # cmux send treats the literal two-char escapes as Enter/Tab
+        text = text.replace(esc, " ")
+    return " ".join(text.split())
+
+
 def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
-    """Deliver `text` as a SEPARATE submission into an already-spawned
-    workspace's claude — the second half of the two-send `prompt_prefix` flow
-    (the prefix slash command rides in as the initial `--command`, the task body
-    follows here).
-
-    Waits (bounded) for claude to boot, types the text, CONFIRMS it is sitting
-    in the composer, and only then submits with Enter — the same primitive the
-    attach path and `nudge_if_idle` use. Best-effort: a send failure is logged,
-    never raised.
-
-    The confirmation is the correctness half. `_claude_ready` alone was trusted
-    to mean "keystrokes will queue", and it does not: on a cold spawn cmux
-    reports `claude_code=` about two seconds in, well before Claude Code's
-    composer accepts input, so the body was typed into a terminal that dropped
-    it — `cmux send` still exited 0, so nothing warned and the session came up
-    knowing only its branch name. That shipped, and it cost a cold ticket spawn
-    its fetch prompt whenever a `prompt_prefix` was configured (with none, the
-    body rides in on `--command` and never takes this path at all, which is why
-    it read as working). So the send is retried until the body is visible, and
-    a body that never appears is reported instead of being submitted blind.
-
-    Verification FAILS OPEN, in both directions. An unreadable screen (limux,
-    or a `read-screen` that returns nothing) leaves the single unverified send
-    exactly as it was, and so does a needle already on screen *before* the
-    send, where a match would prove nothing — re-delivering the same prompt
-    into a session that still has it in scrollback is the ordinary case there.
-
-    Collapsed to one line for the same reason `nudge_if_idle` does it: both
-    spellings of a newline arrive as **Enter**, which in a claude composer means
-    submit, so an un-normalized multi-line prompt submits its first fragment as
-    its own truncated instruction. This is the second funnel — every send that
-    does NOT go through the idle gate goes through here, so no call site has to
-    remember. **Do not** re-add a raw `cmux send` pair beside it.
-
-    `cwd` is threaded from the caller (which already holds it) rather than
-    resolved here, on `_screen_signals_idle`' rule. Omitting it keeps every
-    prior behaviour and only gives up the post-submit check.
-
-    Deliberately NOT idle-gated, unlike `nudge_if_idle`. Both callers are
-    delivering a prompt the user just asked for into a workspace cockpit is
-    spawning or re-using, and a refusal means the prompt is silently dropped —
-    the exact bug the existing-workspace call site was added to fix. The prefix
-    flow also *wants* mid-turn delivery: its first turn is the slash command
-    still running, and the body is meant to queue behind it.
-
-    With the `/cockpit-seed` template installed, only its token is typed and
-    the body travels by file (`seed_bodies`), so it keeps its newlines and
-    skips the keystroke path entirely. Everything below — echo check, retry
-    queue, Enter — then operates on the token.
-    """
     body = text
     seed_id = seed_bodies.write(text) if seed_bodies.command_installed() else None
     text = one_line(seed_bodies.token(seed_id) if seed_id else text)
     deadline = time.monotonic() + _FOLLOWUP_READY_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        if _claude_ready(ref):
+        if _native_claude_state(_status_lines(ref)) is not None:
             break
         time.sleep(_FOLLOWUP_POLL_INTERVAL_SECONDS)
-
     needle = text[:_FOLLOWUP_ECHO_PREFIX_CHARS].strip()
     verify = bool(needle) and _screen_shows(ref, needle) is False
     attempts = _FOLLOWUP_SEND_ATTEMPTS if verify else 1
     landed = not verify
+    who = tool.resolve_tool()
     for _ in range(attempts):
         try:
             cmux("send", "--workspace", ref, text, check=True)
         except (RuntimeError, FileNotFoundError) as e:
-            print(
-                f"  warn: {tool.resolve_tool()} followup send failed for {ref}: {e}",
-                flush=True,
-            )
+            print(f"  warn: {who} followup send failed for {ref}: {e}", flush=True)
             return _queue_retry(ref, text)
         if not verify:
             break
@@ -1022,83 +473,41 @@ def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
                 break
         if landed:
             break
-
     if not landed:
-        # Deliberately no Enter. Submitting an unconfirmed composer is how the
-        # body was lost in the first place, and here it would also submit
-        # whatever the retry stacked up.
         print(
-            f"  warn: {tool.resolve_tool()} followup never reached the composer "
-            f"for {ref} after {attempts} attempts — not submitted: {needle}…",
+            f"  warn: {who} followup never reached the composer for {ref} "
+            f"after {attempts} attempts — not submitted: {needle}…",
             flush=True,
         )
         return _queue_retry(ref, text)
-
     try:
         cmux("send-key", "--workspace", ref, "enter", check=True)
     except (RuntimeError, FileNotFoundError) as e:
-        # NOT queued. The body is sitting in the composer — only the submit
-        # failed — so a retry would type a second copy in front of it and
-        # submit both. The text is on screen where the user can press Enter.
-        print(
-            f"  warn: {tool.resolve_tool()} followup typed but not submitted "
-            f"for {ref}: {e}",
-            flush=True,
-        )
+        print(f"  warn: {who} followup typed but not submitted for {ref}: {e}", flush=True)
         return False
     _warn_if_body_garbled(ref, body if seed_id else text, cwd)
     return True
 
 
 def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:
-    """Report a submitted body that does not match what was sent.
-
-    The echo above confirms only `_FOLLOWUP_ECHO_PREFIX_CHARS`, so it is blind
-    to loss past them; a live prompt arrived with two chunks gone from its
-    middle, prefix intact, and was submitted. The screen cannot answer this at
-    all for a long body — see `transcript.submitted_body`.
-
-    Warns only; deliberately no `_queue_retry`. A garbled body still *reached*
-    the session, so re-sending stacks a second prompt on a turn already acting
-    on the first — the same reason a failed Enter is not queued.
-    """
-    if cwd is None:
-        return
     prefix = text[:_FOLLOWUP_ECHO_PREFIX_CHARS]
-    if not prefix:
+    if cwd is None or not prefix:
         return
     for _ in range(_BODY_CHECK_POLLS):
         time.sleep(_BODY_CHECK_POLL_SECONDS)
         landed = transcript.submitted_body(cwd, prefix)
         if landed is None:
             continue
-        # rstrip: a template expansion may add or drop a trailing newline.
         if landed.rstrip() != text.rstrip():
             print(
-                f"  warn: followup body reached {ref} garbled — sent "
-                f"{len(text)} chars, session received {len(landed)}. "
-                f"The session is acting on a corrupted prompt.",
+                f"  warn: followup body reached {ref} garbled — sent {len(text)} chars, "
+                f"session received {len(landed)}. The session is acting on a corrupted prompt.",
                 flush=True,
             )
         return
 
 
-def rename_workspace_if_needed(
-    ref: str, expected_name: str, current_name: str, *, dry: bool = False
-) -> bool:
-    """Re-assert workspace `ref`'s name to `expected_name` (its worktree's
-    `workspace_name`, `[<repo>] <branch>`) when the live cmux name has drifted.
-
-    cockpit names a workspace `wt.workspace_name` at spawn, but the name can
-    diverge — the user renames it by hand, a closed-then-reopened PR reuses the
-    branch, or a limux spawn lands a uuid name. cockpit resolves workspaces by
-    cwd→path, never by name, so drift is otherwise silently tolerated; this keeps
-    the workspace name tracking repo + branch. `rename-workspace` is not a pill
-    verb, so it works on both cmux and limux.
-
-    No-op (returns False) when `expected_name` is empty or already current.
-    Returns True iff a rename was issued (or, under `dry`, would have been).
-    """
+def rename_workspace_if_needed(ref: str, expected_name: str, current_name: str, *, dry: bool = False) -> bool:
     if not expected_name or current_name == expected_name:
         return False
     if not dry:
@@ -1107,36 +516,8 @@ def rename_workspace_if_needed(
 
 
 def reconcile_workspace_names(
-    names: dict[str, str],
-    cwds: dict[str, Path],
-    wts: list[Worktree],
-    *,
-    dry: bool = False,
+    names: dict[str, str], cwds: dict[str, Path], wts: list[Worktree], *, dry: bool = False
 ) -> list[tuple[str, str, str]]:
-    """Rename every workspace whose cmux name has drifted from its worktree's
-    `workspace_name` (the `[<repo>] <label>` branch-derived name). Used by the
-    fast tick to recover divergence within ~30s.
-
-    Resolution is cwd→path only, mirroring `find_cockpit_workspaces`'s primary
-    match: a workspace is bound to a worktree by its current directory, and its
-    expected name is that worktree's `workspace_name`. A workspace that would
-    only match by name already equals it, so it never needs a rename and is
-    skipped.
-
-    Any worktree on a **main branch** (`wt.is_primary` or `wt.branch in
-    MAIN_BRANCHES`) is exempt: its `label` derivation collapses to the branch
-    name (`main`/`master`), so a forced rename would either clobber a sibling
-    already named that or revert a deliberate user-supplied name with no escape
-    hatch ("rename the branch" can't apply to a trunk the user won't rename). In
-    a **bare repo** no sibling worktree is ever `is_primary` (there's no
-    canonical checkout), so the branch check is what protects a feature worktree
-    temporarily parked on `main`. The slow-tick rename paths already skip these
-    (no PR → never `tracked`; `branch ∈ MAIN_BRANCHES`); this keeps the fast tick
-    from clobbering them back to the branch label.
-
-    Returns `[(ref, old_name, new_name)]` for the renames issued (or, under
-    `dry`, that would be issued).
-    """
     wt_by_path = {wt.path.resolve(): wt for wt in wts}
     renamed: list[tuple[str, str, str]] = []
     for ref, cwd in cwds.items():
@@ -1149,150 +530,52 @@ def reconcile_workspace_names(
     return renamed
 
 
-def _idle_skip_reason(status_lines: list[str]) -> str | None:
-    """Why `status_lines` is unsafe to `send` into — `None` when it is safe.
-
-    The gate itself, factored out so a caller can *report* the verdict without
-    re-deriving it from a second `list-status` (which would be both a wasted
-    round-trip and a second copy of the rule that must never drift from this
-    one). Guard order matches `nudge_if_idle`'s: `Running` outranks the at-rest
-    check, which outranks `parked=`, so a mid-turn parked workspace reports
-    "mid-turn". The strings are user-facing in `cockpit broadcast`'s summary.
-    """
-    native = _native_claude_state(status_lines)
+def _idle_skip_reason(lines: list[str]) -> str | None:
+    # Native "Needs input" is ambiguous (idle-aged or a pending permission), so only "Idle" proves rest.
+    native = _native_claude_state(lines)
     if native == "Running":
         return "mid-turn"
-    if _has_pill(status_lines, BLOCKED_KEY):
+    if _has_pill(lines, BLOCKED_KEY):
         return "awaiting permission"
-    if not (_has_pill(status_lines, "idle") or native == "Idle"):
-        # `Needs input` is the ambiguous one — a pending y/n permission looks
-        # exactly like a session parked at the composer, so both land here.
+    if not (_has_pill(lines, "idle") or native == "Idle"):
         return f"not at rest ({native or 'no Claude session'})"
-    if _has_pill(status_lines, PARKED_KEY):
+    if _has_pill(lines, PARKED_KEY):
         return "parked"
     return None
 
 
 def rest_pending(reason: str | None) -> bool:
-    """True when `_idle_skip_reason`'s verdict only means "not yet" — the
-    session is mid-turn or not provably at rest, which ends on its own.
-    `parked` is the user's own done-waiting marker and is not."""
-    return reason is not None and (
-        reason in ("mid-turn", "awaiting permission")
-        or reason.startswith("not at rest")
-    )
-
-
-def one_line(text: str) -> str:
-    r"""Collapse `text` to a single line so `cmux send` delivers it as one prompt.
-
-    `cmux send` synthesizes keypresses; it does NOT do a bracketed paste. Its
-    own help says "Escape sequences: \n and \r send Enter, \t sends Tab", and
-    probing cmux 0.64.22 confirms both spellings of a newline — the literal
-    two-character `\n` AND a real 0x0A byte in the argv — arrive as **Enter**.
-
-    In a Claude Code composer Enter means submit, so an un-normalized
-    multi-line message does not deliver one prompt with newlines in it: it
-    submits the first fragment as its own truncated prompt and the remainder as
-    a second. `cockpit broadcast 'fix the \n handling'` hit exactly that.
-
-    There is no escape that survives — `\\` arrives as two literal backslashes
-    and the Enter still fires — so collapsing is the only faithful delivery.
-    Applied inside `nudge_if_idle` rather than at each call site, for the same
-    single-funnel reason `_note_self_close` lives inside
-    `cmux_close_workspace_best_effort`: a new send path is covered for free.
-    """
-    for esc in ("\\n", "\\r", "\\t"):
-        text = text.replace(esc, " ")
-    # Bare `.split()` also folds real newlines, tabs and runs of spaces.
-    return " ".join(text.split())
+    return reason is not None and (reason in ("mid-turn", "awaiting permission") or reason.startswith("not at rest"))
 
 
 def rest_skip_reason(ref: str) -> str | None:
-    """Why a `send` into `ref` would be refused right now — None when it'd land.
-
-    One `list-status`, then the gate's own `_idle_skip_reason`. The point is
-    that a display caller (the TUI's `a` modal, warning you before you type
-    into a session that will refuse the message) gets the verdict from the
-    *same* function `nudge_if_idle` gates on, so the warning and the decision
-    can never disagree. Advisory only: the gate re-checks at send time and
-    stays the authority, because a turn can end while you type.
-    """
-    return _idle_skip_reason(
-        cmux("list-status", "--workspace", ref, check=False).splitlines()
-    )
+    return _idle_skip_reason(_status_lines(ref))
 
 
 def nudge_if_idle(
-    ref: str,
-    message: str,
-    *,
-    dry: bool = False,
-    tag: str = "",
-    pref_key: str | None = None,
+    ref: str, message: str, *, dry: bool = False, tag: str = "", pref_key: str | None = None,
     skips: dict[str, str] | None = None,
 ) -> bool:
-    """Send `message` + enter to workspace `ref` if it's idle and not parked.
+    actor = tag or "cockpit"
 
-    For PR-attached nudges (`pref_key` set — `nudges.pref_key(repo, number)`,
-    per-repo because PR numbers collide across repos), check the file-backed
-    mute state in `lib.nudges` so the user's `cockpit nudge mute` survives
-    daemon restarts. For orphan (no-PR) nudges, fire unconditionally when idle.
+    def skip(reason: str, *, log: bool = True) -> bool:
+        if skips is not None:
+            skips[ref] = reason
+        if log:
+            action_log.record("skip", actor=actor, ref=ref, detail=reason)
+        return False
 
-    Gates on two independent at-rest signals so a dropped Stop-hook write can't
-    silently suppress nudges forever:
-
-    - cmux's native `claude_code=Running` always blocks — an active turn is
-      never safe, and this also catches a dropped `idle=` clear (a stale pill
-      left on a now-running session).
-    - Otherwise the workspace is "at rest and safe" iff the persistent `idle=`
-      pill is present OR cmux reports the unambiguous native `Idle` state. The
-      `idle=` pill is set only at Stop (permission prompts are mid-turn and
-      never fire Stop), so it never coincides with a pending y/n. Native
-      `Needs input` is deliberately NOT trusted: it is the same value cmux
-      shows for a pending permission request, and nudging there would type into
-      the confirmation.
-    - When native `Idle` holds but the `idle=` pill is missing, re-assert it —
-      self-healing a Stop-hook write that the daemon never landed.
-
-    Still skips when `parked=` is present (user's done-waiting marker).
-
-    There is no time-based throttle. The slow tick's cadence
-    (`slow_poll_interval_seconds`, default 300s) is the implicit rate limit
-    — each tick re-evaluates and re-fires if the underlying issue persists.
-
-    `skips` is an optional out-dict: on a gate skip it gets `{ref: reason}`,
-    so a fan-out caller can report *why* each workspace was passed over. The
-    return value stays "the nudge actually fired" — under `dry` an eligible
-    workspace returns False (it sent nothing), and its absence from `skips` is
-    what marks it as would-have-received.
-    """
     if pref_key is not None:
         from . import nudges
 
         if not nudges.should_nudge(pref_key):
-            if skips is not None:
-                skips[ref] = "muted or snoozed"
-            if not dry:
-                action_log.record(
-                    "skip", actor=tag or "cockpit", ref=ref, detail="muted or snoozed"
-                )
-            return False
-    status_lines = cmux("list-status", "--workspace", ref, check=False).splitlines()
-    native = _native_claude_state(status_lines)
-    reason = _idle_skip_reason(status_lines)
+            return skip("muted or snoozed", log=not dry)
+    lines = _status_lines(ref)
+    reason = _idle_skip_reason(lines)
     if reason is not None:
-        if skips is not None:
-            skips[ref] = reason
-        if not dry:
-            action_log.record("skip", actor=tag or "cockpit", ref=ref, detail=reason)
-        return False
-    has_idle_pill = _has_pill(status_lines, "idle")
-    if native == "Idle" and not has_idle_pill and not dry:
+        return skip(reason, log=not dry)
+    if _native_claude_state(lines) == "Idle" and not _has_pill(lines, "idle") and not dry:
         _set_status(ref, "idle", "idle", GREY)
-    # Every newline in `message` would arrive as Enter and split it into
-    # several truncated prompts — see `one_line`. Normalized before the dry
-    # print so `--dry` reports the text that would actually be delivered.
     message = one_line(message)
     if dry:
         print(f"  [dry] nudge {tag} → {ref}: {message[:70]}", flush=True)
@@ -1302,11 +585,8 @@ def nudge_if_idle(
         cmux("send-key", "--workspace", ref, "enter", check=True)
     except (RuntimeError, FileNotFoundError) as e:
         print(f"  warn: {tool.resolve_tool()} send failed for {ref}: {e}", flush=True)
-        if skips is not None:
-            skips[ref] = "send failed"
-        action_log.record("skip", actor=tag or "cockpit", ref=ref, detail="send failed")
-        return False
-    action_log.record("send", actor=tag or "cockpit", ref=ref, detail=message[:200])
+        return skip("send failed")
+    action_log.record("send", actor=actor, ref=ref, detail=message[:200])
     if pref_key is not None:
         from . import nudges
 
@@ -1314,101 +594,33 @@ def nudge_if_idle(
     return True
 
 
-def refs_at(
-    cwds: Mapping[str, Path],
-    paths: Iterable[Path],
-    *,
-    exclude: str | None = None,
-) -> list[str]:
-    """The refs in `cwds` rooted at one of `paths`, sorted.
-
-    The cmux half of `git.repo_worktree_paths`' rule: matched on the **resolved
-    cwd, exactly**, never by prefix. A session in a subdirectory belongs to
-    whoever opened it there, and a `use_worktree: false` repo deliberately hosts
-    several sessions at one cwd — so this returns a *list*, and a caller wanting
-    "the" workspace for a worktree takes the first.
-
-    Takes the listing rather than calling `workspace_cwds()` itself: every
-    caller already wraps that read in its own error handling and reports a
-    backend failure in its own voice ("ask: could not enumerate…", "park:
-    …", broadcast's exit 1), and a matching rule with no I/O in it can be
-    tested as the pure thing it is. Sorted so a fan-out delivers in a stable
-    order; `exclude` drops the caller's own ref.
-    """
+def refs_at(cwds: Mapping[str, Path], paths: Iterable[Path], *, exclude: str | None = None) -> list[str]:
     targets = {p.resolve() for p in paths}
-    return sorted(
-        ref for ref, cwd in cwds.items() if cwd.resolve() in targets and ref != exclude
-    )
+    return sorted(ref for ref, cwd in cwds.items() if cwd.resolve() in targets and ref != exclude)
 
 
 def skip_summary(skips: dict[str, str]) -> list[tuple[str, list[str]]]:
-    """`{ref: reason}` regrouped as `[(reason, refs)]`, biggest group first.
-
-    A bare count invites the reader to guess the cause, and the guess is usually
-    "they're all mid-turn" — in practice the big group is `Needs input` without
-    an `idle=` pill, a different and more fixable thing. Ties break on the
-    reason so the order is stable rather than dict-insertion order, which is
-    ref order and therefore arbitrary. Formatting is the caller's.
-    """
     groups: dict[str, list[str]] = {}
     for ref, reason in skips.items():
         groups.setdefault(reason, []).append(ref)
-    return sorted(
-        ((reason, sorted(refs)) for reason, refs in groups.items()),
-        key=lambda kv: (-len(kv[1]), kv[0]),
-    )
+    return sorted(((r, sorted(refs)) for r, refs in groups.items()), key=lambda kv: (-len(kv[1]), kv[0]))
 
 
 def workspace_names() -> dict[str, str]:
-    """{ref: name} from `cmux list-workspaces` or `limux --json list-workspaces`.
-
-    Raises `CmuxUnavailable` if the query exits nonzero — callers must not treat
-    an empty dict as "no workspaces" when the backend itself failed.
-    """
     try:
         out = cmux("list-workspaces", check=True)
     except (RuntimeError, FileNotFoundError) as e:
-        # cmux() raises FileNotFoundError when the backend binary is absent.
         raise CmuxUnavailable(f"list-workspaces failed: {e}") from e
     names: dict[str, str] = {}
     for line in out.splitlines():
-        # `list-workspaces` is `[*] workspace:<ref>  <name>  [flag]…`. The name
-        # may contain spaces (`[repo] label`) and is followed by zero or more
-        # bracketed status flags (`[selected]`). Capture the whole tail, then
-        # strip the trailing flags — a bare `\S+` truncated `[repo] label` to
-        # `[repo]`, collapsing every repo's workspaces into one dedupe group and
-        # thrashing spawn/rename/dedupe every tick.
-        m = re.search(r"(workspace:[\w-]+)\s+(.+)", line)
-        if m:
-            name = re.sub(r"(?:\s+\[[^\]]*\])+\s*$", "", m.group(2)).strip()
-            names[m.group(1)] = name
+        if m := re.search(_WS_REF + r"\s+(.+)", line):
+            names[m.group(1)] = re.sub(r"(?:\s+\[[^\]]*\])+\s*$", "", m.group(2)).strip()
     return names
 
 
 def workspace_cwds(*, include_self: bool = False) -> dict[str, Path]:
-    """{ref: current_directory} via `cmux rpc workspace.list` (cmux) or `limux --json list-workspaces` (limux).
-
-    Raises `CmuxUnavailable` on nonzero rc or unparsable output, so a backend
-    hiccup is not misread as an empty workspace set.
-
-    Excludes the caller's OWN workspace (id == $CMUX_WORKSPACE_ID) by default:
-    the daemon/TUI resolves *other* workspaces to switch/match against, and its
-    own dashboard is never a valid focus/PR target — resolving an in-place repo
-    that shares the dashboard's cwd to self makes `select-workspace` a no-op.
-    Pass `include_self=True` when operating ON the current workspace (e.g.
-    `cockpit close` run from inside the worktree it's tearing down).
-
-    limux uses `--json` as a global flag (before the command), so the limux
-    path bypasses the `cmux()` wrapper — `cmux("--json", ...)` would still
-    work, but the global flag is clearer as a direct `run([...])` invocation.
-    """
     if tool.is_limux():
-        cwd_key = "cwd"
-        label = "limux --json list-workspaces"
-        # This path uses raw run() (not the cmux() wrapper, which which-checks the
-        # binary), so guard explicitly: run() sys.exit(2)s when the binary is
-        # absent — a SystemExit that neither this except nor the daemon's degrade
-        # would catch, crashing the tick instead of degrading gracefully.
+        cwd_key, label = "cwd", "limux --json list-workspaces"
         if shutil.which("limux") is None:
             raise CmuxUnavailable(f"{label}: limux not found on PATH")
         try:
@@ -1416,47 +628,31 @@ def workspace_cwds(*, include_self: bool = False) -> dict[str, Path]:
         except RuntimeError as e:
             raise CmuxUnavailable(f"{label} failed: {e}") from e
     else:
-        cwd_key = "current_directory"
-        label = "rpc workspace.list"
+        cwd_key, label = "current_directory", "rpc workspace.list"
         try:
             out = cmux("rpc", "workspace.list", "{}", check=True)
         except (RuntimeError, FileNotFoundError) as e:
-            # cmux() raises FileNotFoundError when the binary is absent.
             raise CmuxUnavailable(f"{label} failed: {e}") from e
-
     try:
         data = json.loads(out)
     except json.JSONDecodeError as e:
         raise CmuxUnavailable(f"{label} returned non-JSON: {e}") from e
-    # `CMUX_WORKSPACE_ID` is the caller's own workspace UUID `id` (not its
-    # `ref`); absent outside cmux/limux, so the guard degrades to skipping
-    # nobody. See the docstring for why self is excluded by default.
     self_id = None if include_self else os.environ.get("CMUX_WORKSPACE_ID")
-    cwds: dict[str, Path] = {}
-    for ws in data.get("workspaces", []):
-        if self_id and ws.get("id") == self_id:
-            continue
-        ref = ws.get("ref")
-        cwd = ws.get(cwd_key)
-        if ref and cwd:
-            cwds[ref] = Path(cwd)
-    return cwds
+    return {
+        ws["ref"]: Path(ws[cwd_key])
+        for ws in data.get("workspaces", [])
+        if not (self_id and ws.get("id") == self_id) and ws.get("ref") and ws.get(cwd_key)
+    }
 
 
 @dataclass(frozen=True)
 class Answer:
-    """A session's latest finished turn, from cmux's `Completed in …` notification."""
-
     body: str
     created_at: str
     is_read: bool
 
 
-def answers_by_cwd(
-    notifications: Iterable[Mapping], workspaces: Iterable[Mapping]
-) -> dict[Path, Answer]:
-    """Newest `Completed` notification per workspace cwd. `Waiting` entries are
-    cmux's idle ping, not an answer, so they never count."""
+def answers_by_cwd(notifications: Iterable[Mapping], workspaces: Iterable[Mapping]) -> dict[Path, Answer]:
     self_id = os.environ.get("CMUX_WORKSPACE_ID")
     cwd_by_id = {
         ws["id"]: Path(ws["current_directory"])
@@ -1468,23 +664,18 @@ def answers_by_cwd(
         cwd = cwd_by_id.get(n.get("workspace_id"))
         if cwd is None or not str(n.get("subtitle", "")).startswith("Completed"):
             continue
-        answer = Answer(
-            str(n.get("body", "")), str(n.get("created_at", "")), bool(n.get("is_read"))
-        )
+        answer = Answer(str(n.get("body", "")), str(n.get("created_at", "")), bool(n.get("is_read")))
         if cwd not in out or answer.created_at > out[cwd].created_at:
             out[cwd] = answer
     return out
 
 
 def latest_answers() -> dict[Path, Answer] | None:
-    """`answers_by_cwd` over the live notification and workspace lists. None
-    when cmux couldn't be asked (or isn't the backend), so a failed read never
-    blanks every row."""
     if not tool.is_cmux():
         return None
     try:
-        notifications = json.loads(cmux("list-notifications", "--json", check=True))
-        workspaces = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+        notifications = _json("list-notifications", "--json")
+        workspaces = _json("rpc", "workspace.list", "{}")
     except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
         return None
     if not isinstance(notifications, list):
@@ -1493,8 +684,6 @@ def latest_answers() -> dict[Path, Answer] | None:
 
 
 def parse_ports(raw: object) -> list[int]:
-    """Ports from a workspace's `listening_ports`, whose element shape cmux does
-    not document: accept ints, numeric strings and `{"port": N}` objects."""
     if not isinstance(raw, list):
         return []
     found: set[int] = set()
@@ -1510,179 +699,76 @@ def parse_ports(raw: object) -> list[int]:
 
 
 def workspace_ports() -> dict[str, list[int]]:
-    """{ref: listening ports} from `cmux rpc workspace.list`. cmux only; limux
-    reports no ports. Raises `CmuxUnavailable` like `workspace_cwds`."""
     if tool.is_limux():
         return {}
     try:
-        data = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+        data = _json("rpc", "workspace.list", "{}")
     except (RuntimeError, FileNotFoundError, json.JSONDecodeError) as e:
         raise CmuxUnavailable(f"rpc workspace.list (ports) failed: {e}") from e
-    return {
-        ws["ref"]: parse_ports(ws.get("listening_ports"))
-        for ws in data.get("workspaces", [])
-        if ws.get("ref")
-    }
+    return {ws["ref"]: parse_ports(ws.get("listening_ports")) for ws in data.get("workspaces", []) if ws.get("ref")}
 
 
 def workspace_state() -> tuple[dict[str, str], dict[str, Path]]:
-    """Fetch names and cwds in parallel."""
     with ThreadPoolExecutor(max_workers=2) as ex:
-        names_fut = ex.submit(workspace_names)
-        cwds_fut = ex.submit(workspace_cwds)
+        names_fut, cwds_fut = ex.submit(workspace_names), ex.submit(workspace_cwds)
         return names_fut.result(), cwds_fut.result()
 
 
 def workspace_is_idle(ref: str) -> bool:
-    """True if the workspace has an `idle=` pill (set by the Stop hook)."""
-    out = cmux("list-status", "--workspace", ref, check=False)
-    return _has_pill(out.splitlines(), "idle")
+    return _has_pill(_status_lines(ref), "idle")
 
 
-# Screen text `_screen_signals_idle` treats as unambiguous evidence of a
-# pending choice (a y/n permission or an `AskUserQuestion`-style numbered
-# prompt) — both render as a boxed list ending in one of these, never as the
-# bare composer. Their presence anywhere in the read refuses, on the same
-# "when in doubt, don't" bias as `_native_claude_state`'s own ambiguity note.
-# Matched casefolded: extra markers and looser matching can only refuse more.
 _PENDING_SCREEN_MARKERS = (
-    "enter to select",
-    "esc to cancel",
-    "to navigate",
-    "do you want to proceed",  # y/n permission
-    "would you like to proceed",  # plan approval
-    "requests your input",  # MCP elicitation form
-    "enter to submit",  # question form
+    "enter to select", "esc to cancel", "to navigate", "do you want to proceed",
+    "would you like to proceed", "requests your input", "enter to submit",
 )
-
-# Claude Code's own insert-mode indicator, shown in the composer's border while
-# it has focus. It says the composer is available for typing; it does NOT say
-# the session is at rest, since a running turn keeps focus so type-ahead can be
-# queued. A pending choice does take focus away, so this rules out a dialog the
-# markers above might have missed — the turn axis belongs to `transcript`.
 _IDLE_SCREEN_MARKER = "-- INSERT --"
 
 
 def _screen_signals_idle(ref: str, cwd: Path | None = None, *, lines: int = 12) -> bool:
-    """Best-effort check that `ref` is at rest, for the one case
-    `reassert_idle_pills` otherwise can never reach: cmux reporting no
-    `claude_code=` state for `ref` at all (see that function's docstring).
-
-    Two independent axes, because neither source covers both:
-
-    - **Is a turn running?** `transcript.turn_in_flight(cwd)`, where only a
-      definite `False` passes. The screen cannot answer this: `-- INSERT --`
-      survives a running turn, so this function returned True for a session
-      reporting `claude_code=Running` — the defect `cwd` was added to fix.
-    - **Is a choice pending?** The screen, unchanged. Any pending-choice marker
-      refuses, the insert-mode indicator must be present (a permission prompt
-      or an `AskUserQuestion` takes focus off the composer, so it disappears),
-      and the prompt line must be empty.
-
-    Never used to gate a `send` — only to decide whether *this* self-heal
-    should write the pill, so a false positive costs one wrongly-early pill
-    write, not a delivered message into a live confirmation.
-
-    cmux-only (limux has no `read-screen`); fails closed on an absent cwd, an
-    unreadable transcript, a read failure, a missing/renamed indicator, or an
-    unexpected screen shape — the screen half is a heuristic over a third
-    party's terminal chrome, and it may drift under an unrelated cmux or Claude
-    Code UI change.
-    """
-    if not tool.is_cmux():
-        return False
-    if cwd is None or transcript.turn_in_flight(cwd) is not False:
+    """Idle only when the transcript says no turn is running AND the screen shows a bare composer."""
+    if not tool.is_cmux() or cwd is None or transcript.turn_in_flight(cwd) is not False:
         return False
     screen = cmux("read-screen", "--workspace", ref, "--lines", str(lines), check=False)
     if not screen or any(m in screen.casefold() for m in _PENDING_SCREEN_MARKERS):
         return False
-    if _IDLE_SCREEN_MARKER not in screen:
-        return False
-    return any(line.rstrip() == "❯" for line in screen.splitlines())
+    return _IDLE_SCREEN_MARKER in screen and any(line.rstrip() == "❯" for line in screen.splitlines())
+
+
+def _pooled(fn, refs):
+    with ThreadPoolExecutor(max_workers=min(8, len(refs))) as pool:
+        return list(pool.map(fn, refs))
 
 
 def reassert_idle_pills(cwds: Mapping[str, Path]) -> list[str]:
-    """Write `idle=` for every ref that's actually at rest but carries no
-    pill. Returns the refs healed.
-
-    The same rule `nudge_if_idle` applies at line-of-send, hoisted onto the
-    fast tick so it runs *unprompted*. That distinction is the whole point:
-    the pill is the durable signal and native state is the perishable one, so
-    the window in which cmux still says `Idle` is the only chance to record it.
-    Left to the send path, a workspace whose native state later disappears
-    (cmux restart, a Claude relaunched outside cmux's wrapper) has no pill and
-    no way back — permanently unreachable to `a`/`A`/nudge. Writing it while
-    the evidence is still there is what makes the pill survive.
-
-    For a ref reporting NO native state at all — cmux never registered it, or
-    lost it before this ever ran — there is no `Idle` window to catch, so the
-    fallback is `_screen_signals_idle`, which needs the ref's cwd to reach the
-    transcript. Hence the mapping: the caller already holds one, so nothing
-    here fetches its own input. It never overrides an unambiguous refusal
-    (`Running`, `Needs input`) — those still wait for the ordinary `Idle`
-    window like everything else.
-
-    Deliberately only ever *writes* a pill, never clears one: a stale `idle=`
-    on a now-running session is already handled by the gate's `Running` guard,
-    whereas a wrongly-cleared pill would silence a reachable session. Every
-    failure mode therefore costs at most one interval of a missing pill.
-    """
     if not cwds:
         return []
 
     def _one(ref: str) -> str | None:
-        lines = cmux("list-status", "--workspace", ref, check=False).splitlines()
+        lines = _status_lines(ref)
         if _has_pill(lines, "idle") or _has_pill(lines, BLOCKED_KEY):
             return None
         native = _native_claude_state(lines)
-        if native != "Idle" and not (
-            native is None and _screen_signals_idle(ref, cwds[ref])
-        ):
+        if native != "Idle" and not (native is None and _screen_signals_idle(ref, cwds[ref])):
             return None
         _set_status(ref, "idle", "idle", GREY)
         return ref
 
-    # One `list-status` subprocess per workspace, ~150ms each and mutually
-    # independent — serial that is ~3.5s of a 30s tick at fleet scale. The
-    # no-native-state fallback pays a local transcript read and, only past it,
-    # a second `read-screen` round-trip. That case is NOT rare — 20 of 22
-    # workspaces reported no native state when this was measured — but the
-    # transcript read is a file glob, and most of those already carry a pill
-    # and return above before either.
-    with ThreadPoolExecutor(max_workers=min(8, len(cwds))) as pool:
-        return [r for r in pool.map(_one, cwds) if r]
+    return [r for r in _pooled(_one, list(cwds)) if r]
 
 
 def blocked_reasons(cwds: Mapping[str, Path]) -> dict[str, str]:
-    """`{ref: value}` of every workspace's `blocked=` pill: what its open dialog
-    waits on (`permission`, `question`, `plan`). Refs with no pill are absent.
-    Display-only; the gate reads the key itself (`_idle_skip_reason`)."""
     if not cwds:
         return {}
-
-    def _one(ref: str) -> tuple[str, str | None]:
-        lines = cmux("list-status", "--workspace", ref, check=False).splitlines()
-        return ref, _pill_value(lines, BLOCKED_KEY)
-
-    # ponytail: a second list-status per ref beside reassert_idle_pills'; share
-    # one read if the fast tick's cmux time starts to matter.
-    with ThreadPoolExecutor(max_workers=min(8, len(cwds))) as pool:
-        return {ref: v for ref, v in pool.map(_one, cwds) if v}
+    refs = list(cwds)
+    values = _pooled(lambda ref: _pill_value(_status_lines(ref), BLOCKED_KEY), refs)
+    return {ref: v for ref, v in zip(refs, values) if v}
 
 
 def find_cockpit_workspaces(
-    prs: list[PR],
-    wts: list[Worktree],
-    *,
-    names: dict[str, str] | None = None,
+    prs: list[PR], wts: list[Worktree], *, names: dict[str, str] | None = None,
     cwds: dict[str, Path] | None = None,
 ) -> dict[str, tuple[PR, Worktree]]:
-    """Match cmux workspaces to (PR, Worktree) by cwd → wt → branch → PR.
-
-    Path-first matching catches workspaces whose name doesn't match the worktree
-    dir (e.g. ticket-named workspaces rooted in a feature worktree). Falls back
-    to name match. Returns {ref: (PR, Worktree)}.
-    """
     wt_by_path = {wt.path.resolve(): wt for wt in wts}
     wt_by_name = {wt.workspace_name: wt for wt in wts}
     pr_by_branch = {pr.branch: pr for pr in prs}
@@ -1695,23 +781,12 @@ def find_cockpit_workspaces(
         wt = wt_by_path.get(cwds[ref].resolve()) if ref in cwds else None
         if wt is None:
             wt = wt_by_name.get(names.get(ref, ""))
-        if wt is None:
-            continue
-        pr = pr_by_branch.get(wt.branch)
-        if pr is None:
-            continue
-        out[ref] = (pr, wt)
+        if wt is not None and (pr := pr_by_branch.get(wt.branch)) is not None:
+            out[ref] = (pr, wt)
     return out
 
 
 def _pr_pill(p: dict) -> tuple[str, str, str]:
-    """`pr` kind → the PR-identity pill, with CI as a trailing glyph.
-
-    Unknown status falls back to grey. A pill carries exactly one colour, so a
-    CI that isn't passing takes it: red `✗` is the actionable half of the line,
-    and a green "open" saying nothing about a broken build is the reading this
-    replaces. A passing or absent CI leaves GitHub's colour language alone.
-    """
     icon, color = PR_STATUS_STYLE.get(p["status"], ("🔀", GREY))
     ci = str(p.get("ci") or "")
     color = RED if ci.startswith("failed") else _CI_PILL_COLOR.get(ci, color)
@@ -1720,163 +795,80 @@ def _pr_pill(p: dict) -> tuple[str, str, str]:
     return (PR_KEY, f"{label} {glyph}" if glyph else label, color)
 
 
+# Pill kinds absent here, or mapped to None, render nothing in cmux.
 _CMUX_RENDERERS = {
     "muted": lambda _p: (MUTED_KEY, f"{MUTED_ICON} muted", YELLOW),
     "rebase": lambda _p: ("rebase", "🔄 rebasing", ORANGE),
     "merge": lambda _p: ("merge", "🔀 merging", ORANGE),
     "wip": lambda p: ("wip", f"✏️ {p['count']} dirty", ORANGE),
-    # The four `ci_*` kinds join `draft` and `state` as footer-only: the `pr`
-    # pill below already names draftness, MERGED/CLOSED and CI, so rendering any
-    # of them here would print the same fact twice on one card. All six stay
-    # emitted by decide_pills — the footer renders them, and `state` is besides
-    # load-bearing for merged-but-dirty workspaces, where autoclose is blocked
-    # and a non-OPEN PR persists in `ctx.prs` across cycles.
-    "ci_failed": lambda _p: None,
-    "ci_pending": lambda _p: None,
-    "ci_passed": lambda _p: None,
-    "ci_unknown": lambda _p: None,
     "unaddressed": lambda p: ("comments", f"💬 {p['count']} unaddressed", RED),
     "changes_requested": lambda _p: ("comments", "💬 changes requested", RED),
     "conflict": lambda _p: ("merge", "⚠️ conflict", ORANGE),
-    "draft": lambda _p: None,
     "approved": lambda _p: ("approved", "✅ approved", GREEN),
-    "state": lambda _p: None,
     "pr": _pr_pill,
 }
 
 
 def status_pills(
-    pr: PR,
-    wt: Worktree | None = None,
-    self_user: str | None = None,
-    pref: NudgePref | None = None,
+    pr: PR, wt: Worktree | None = None, self_user: str | None = None, pref: NudgePref | None = None
 ) -> list[tuple[str, str, str]]:
-    """(key, value, color) tuples for cmux set-status. Maps decide_pills output.
-
-    When `self_user` is given and `pr.author` differs, prepends an `owner` pill
-    so coworker-owned PRs are visible in the sidebar. Prepended so reversed
-    set-order in `apply_pills` places it at the bottom of the visual stack.
-
-    `pref` carries the daemon-resolved mute state; pure consumer — does not
-    load it. See cycle.py for the single-authority pref load.
-    """
     out: list[tuple[str, str, str]] = []
     if self_user and pr.author and pr.author != self_user:
         out.append((OWNER_KEY, f"{OWNER_ICON} @{pr.author}", BLUE))
     for p in decide_pills(pr, wt, pref):
         renderer = _CMUX_RENDERERS.get(p["kind"])
-        if renderer is None:
-            continue
-        tup = renderer(p)
-        if tup is not None:
-            out.append(tup)
+        if renderer is not None:
+            out.append(renderer(p))
     return out
-
-
-def apply_pills(
-    ref: str,
-    pr: PR,
-    wt: Worktree | None = None,
-    self_user: str | None = None,
-    pref: NudgePref | None = None,
-) -> frozenset[tuple[str, str, str]]:
-    """Idempotently sync cmux pills; return the desired snapshot for diffing.
-
-    cmux ordering rule: new pills prepend; re-setting an existing key keeps its
-    slot. To force a deterministic order — and push cmux's own `claude_code`
-    pill (e.g. "Needs input") to the bottom — clear all our keys first, then
-    re-set in reverse display order. The `idle=` pill is owned by
-    `cockpit/hooks/cmux-idle-pill.sh` (Stop / UserPromptSubmit) — not touched here.
-    """
-    desired = tuple(status_pills(pr, wt, self_user, pref))
-    _clear_pr_pill_keys(ref)
-    for key, value, color in reversed(desired):
-        _set_status(ref, key, value, color)
-
-    return frozenset(desired)
 
 
 _PR_PILL_CLEAR_KEYS = [*ACTIONABLE_KEYS, COCKPIT_KEY, OWNER_KEY, PR_KEY]
 
 
-def _clear_pr_pill_keys(ref: str) -> None:
-    """Clear every PR-derived pill key from workspace `ref` in parallel."""
+def clear_pr_pills(ref: str) -> None:
     with ThreadPoolExecutor(max_workers=len(_PR_PILL_CLEAR_KEYS)) as ex:
         for f in [ex.submit(_clear_status, ref, k) for k in _PR_PILL_CLEAR_KEYS]:
             f.result()
 
 
-def clear_pr_pills(ref: str) -> None:
-    """Remove all PR pills from workspace `ref`, leaving no PR marker on the card.
-
-    Used when a merged/closed PR's branch has been reused for new local work
-    (`cycle._is_reused_branch_merge`): the stale merged pill is cleared so the
-    card shows no PR until a new one is opened. Same key set `apply_pills`
-    clears, with nothing re-set.
-    """
-    _clear_pr_pill_keys(ref)
+def apply_pills(
+    ref: str, pr: PR, wt: Worktree | None = None, self_user: str | None = None, pref: NudgePref | None = None
+) -> frozenset[tuple[str, str, str]]:
+    desired = tuple(status_pills(pr, wt, self_user, pref))
+    clear_pr_pills(ref)
+    for key, value, color in reversed(desired):
+        _set_status(ref, key, value, color)
+    return frozenset(desired)
 
 
 def select_workspace(ref: str, *, check: bool = False) -> str:
-    """Switch the active cmux workspace to `ref`.
-
-    The verb is `select-workspace` (a stable legacy alias for `workspace
-    select`), NOT `focus` — `cmux focus` is not a command and exits nonzero,
-    which `check=False` would silently swallow. Centralised here so the TUI's
-    `f`/Enter/double-click focus actions all use the one correct verb.
-    """
     return cmux("select-workspace", "--workspace", ref, check=check)
 
 
-# Workspace UUIDs cockpit itself just closed, each with a monotonic deadline.
-# `workspace.closed` says nothing about *who* closed a workspace, and cockpit
-# closes them for four reasons that are explicitly NOT teardown: `h`/park
-# ("parking is not teardown"), a trailing-fold anchor dissolve, the dead-cwd
-# sweep, and teardown's own trailing close. Without this ledger the TUI's
-# close-event handler would read cockpit's own park as a user gesture and tear
-# down every worktree in the parked repo.
 _SELF_CLOSE_TTL_SECONDS = 120.0
+_FORCE_CLOSE_TIMEOUT_SECONDS = 5.0
+_FORCE_CLOSE_POLL_SECONDS = 0.25
 _self_closed: dict[str, float] = {}
 _self_closed_lock = threading.Lock()
 
 
 def _note_self_close(short_or_ref: str) -> None:
-    """Record the UUID behind `short_or_ref` so the close event can be filtered.
-
-    Resolved *before* the close, while the workspace is still listable. Keyed by
-    UUID rather than cwd because a `use_worktree: false` repo can host several
-    workspaces rooted at one checkout, and cockpit closing one of them must not
-    swallow the user's close of its neighbour. cmux-only — limux has no event
-    stream, so there is nothing to filter and nothing to pay for.
-    """
+    """Remember workspaces cockpit closes itself so the close event is not read as the user's X click."""
     if not tool.is_cmux():
         return
     try:
-        data = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+        data = _json("rpc", "workspace.list", "{}")
     except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
-        # Unresolvable: the close still happens, it just isn't filtered. The
-        # handler's own blockers gate is the backstop.
         return
     deadline = time.monotonic() + _SELF_CLOSE_TTL_SECONDS
     with _self_closed_lock:
         for ws in data.get("workspaces", []):
-            keys = (
-                ws.get("ref"),
-                ws.get("id"),
-                ws.get("custom_title"),
-                ws.get("title"),
-            )
+            keys = (ws.get("ref"), ws.get("id"), ws.get("custom_title"), ws.get("title"))
             if short_or_ref in keys and ws.get("id"):
                 _self_closed[str(ws["id"])] = deadline
 
 
 def was_self_closed(workspace_id: str) -> bool:
-    """True when cockpit itself closed `workspace_id`. Consumes the record.
-
-    Consuming matters: a workspace id is unique per workspace, so one recorded
-    close answers for exactly one event — leaving it would let a *later* user
-    close of a re-created workspace inherit the same id's suppression.
-    """
     now = time.monotonic()
     with _self_closed_lock:
         for wsid, deadline in list(_self_closed.items()):
@@ -1885,31 +877,16 @@ def was_self_closed(workspace_id: str) -> bool:
         return _self_closed.pop(workspace_id, None) is not None
 
 
+def _workspace_listed(short_or_ref: str) -> bool:
+    return short_or_ref in cmux("list-workspaces", check=False).split()
+
+
 def cmux_close_workspace_best_effort(short_or_ref: str) -> bool:
-    """Close the workspace identified by name or ref.
-
-    Returns True if the workspace no longer appears in `cmux list-workspaces`.
-
-    Every cockpit-initiated close funnels through here, which is why the
-    self-close ledger is recorded here too rather than at each call site — a new
-    close path gets the filtering for free.
-
-    This is the *smaller* of cockpit's two destructive primitives, and the
-    distinction is the one people get wrong: this closes a session and touches
-    nothing on disk, so pressing `f` gets it back. Removing a worktree or a
-    branch is `teardown`, which calls this as its first step. See AGENTS.md's
-    "Two destructive primitives" rule.
-    """
     _note_self_close(short_or_ref)
     cmux("close-workspace", "--workspace", short_or_ref, check=False)
     if not _workspace_listed(short_or_ref):
         return True
-    # cmux 0.65 refuses to close a workspace with a live process
-    # (confirmation_required) unless `--force`; older cmux rejects the flag,
-    # so it is only a retry. Every caller has already run its own safety gate.
     cmux("close-workspace", "--workspace", short_or_ref, "--force", check=False)
-    # `--force` returns before the process dies, so the workspace lingers in
-    # the listing for a moment; an immediate check aborts teardown.
     deadline = time.monotonic() + _FORCE_CLOSE_TIMEOUT_SECONDS
     while _workspace_listed(short_or_ref):
         if time.monotonic() >= deadline:
@@ -1918,115 +895,63 @@ def cmux_close_workspace_best_effort(short_or_ref: str) -> bool:
     return True
 
 
-_FORCE_CLOSE_TIMEOUT_SECONDS = 5.0
-_FORCE_CLOSE_POLL_SECONDS = 0.25
-
-
-def _workspace_listed(short_or_ref: str) -> bool:
-    # Token match: a substring test reads `workspace:1` as present while
-    # `workspace:10` is.
-    return short_or_ref in cmux("list-workspaces", check=False).split()
-
-
 def spawn_pr_workspace(
-    pr: PR,
-    wt: Worktree,
-    *,
-    self_user: str | None = None,
-    pref: NudgePref | None = None,
-    dry: bool = False,
-    strip_env: Iterable[str],
-    deny: Iterable[str],
+    pr: PR, wt: Worktree, *, self_user: str | None = None, pref: NudgePref | None = None, dry: bool = False,
+    strip_env: Iterable[str], deny: Iterable[str],
 ) -> str | None:
-    """Spawn the tracked cmux workspace for a PR; apply pills, log to stdout.
-
-    `strip_env` and `deny` pass through to `claude_command`."""
     if dry:
         print(f"  [dry] spawn {wt.short}  #{pr.number}  cwd={wt.path}", flush=True)
         for key, value, _ in status_pills(pr, wt, self_user, pref):
             print(f"  [dry]   pill {key}={value}", flush=True)
         return None
     resume = transcript.has_conversation(wt.path)
-    initial, followup = (
-        (None, None) if resume else split_prompt_prefix(build_pr_prompt(pr))
-    )
+    initial, followup = (None, None) if resume else split_prompt_prefix(build_pr_prompt(pr))
     ref = spawn_workspace(
-        wt.workspace_name,
-        wt.path,
-        claude_command(
-            initial, strip_env=strip_env, deny=deny, review=not pr.mine, resume=resume
-        ),
+        wt.workspace_name, wt.path,
+        claude_command(initial, strip_env=strip_env, deny=deny, review=not pr.mine, resume=resume),
     )
     if ref is None:
-        print(
-            f"  warn: could not resolve new workspace ref for {wt.short}",
-            file=sys.stderr,
-            flush=True,
-        )
+        print(f"  warn: could not resolve new workspace ref for {wt.short}", file=sys.stderr, flush=True)
         return None
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
     apply_pills(ref, pr, wt, self_user, pref)
     print(
-        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  #{pr.number}"
-        f"  [{issue_color(pr.display_issue)(pr.display_issue)}]",
+        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  #{pr.number}  "
+        f"[{issue_color(pr.display_issue)(pr.display_issue)}]",
         flush=True,
     )
     return ref
 
 
 def spawn_orphan_workspace(
-    wt: Worktree,
-    *,
-    dry: bool = False,
-    strip_env: Iterable[str],
-    deny: Iterable[str],
-    review: bool,
+    wt: Worktree, *, dry: bool = False, strip_env: Iterable[str], deny: Iterable[str], review: bool
 ) -> str | None:
-    """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
-
-    `review` is required: an orphan carries no PR to say whose tree it is, so
-    the caller must decide (`gh.head_is_foreign`)."""
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
     resume = transcript.has_conversation(wt.path)
-    initial, followup = (
-        (None, None) if resume else split_prompt_prefix(build_orphan_prompt(wt))
-    )
+    initial, followup = (None, None) if resume else split_prompt_prefix(build_orphan_prompt(wt))
     ref = spawn_workspace(
-        wt.workspace_name,
-        wt.path,
-        claude_command(
-            initial, strip_env=strip_env, deny=deny, resume=resume, review=review
-        ),
+        wt.workspace_name, wt.path,
+        claude_command(initial, strip_env=strip_env, deny=deny, resume=resume, review=review),
     )
     if ref is None:
-        print(
-            f"  warn: could not resolve orphan workspace ref for {wt.short}",
-            file=sys.stderr,
-            flush=True,
-        )
+        print(f"  warn: could not resolve orphan workspace ref for {wt.short}", file=sys.stderr, flush=True)
         return None
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
     _set_status(ref, ORPHAN_KEY, ORPHAN_ICON, ORANGE)
     apply_wip_pill(ref, wt.dirty_count)
     print(
-        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  {dim(f'orphan branch={wt.branch}')}",
+        f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  "
+        f"{dim(f'orphan branch={wt.branch}')}",
         flush=True,
     )
     return ref
 
 
 def close_gone_cwd_workspaces(*, dry: bool = False) -> list[str]:
-    """Close cmux workspaces whose cwd no longer exists on disk; returns refs closed.
-
-    A worktree can be removed externally (manual `git worktree remove`, an
-    autoclose pass that crashed before closing the workspace, sync tools)
-    without taking its cmux workspace with it. The workspace becomes unusable
-    because its processes have no cwd. Close it.
-    """
     closed: list[str] = []
     names, cwds = workspace_state()
     for ref, cwd in cwds.items():
@@ -2034,18 +959,11 @@ def close_gone_cwd_workspaces(*, dry: bool = False) -> list[str]:
             continue
         ws_name = names.get(ref, ref)
         action = "[dry] autoclose" if dry else "autoclose"
-        print(
-            f"  {verb(action)} {dim(f'closing workspace {ws_name} ({ref}) — cwd missing: {cwd}')}",
-            flush=True,
-        )
+        print(f"  {verb(action)} {dim(f'closing workspace {ws_name} ({ref}) — cwd missing: {cwd}')}", flush=True)
         if dry:
             continue
         if cmux_close_workspace_best_effort(ref):
             closed.append(ref)
         else:
-            print(
-                f"  warn: could not close workspace {ws_name} ({ref})",
-                file=sys.stderr,
-                flush=True,
-            )
+            print(f"  warn: could not close workspace {ws_name} ({ref})", file=sys.stderr, flush=True)
     return closed

@@ -1,12 +1,3 @@
-"""Listening TCP processes: who runs from a worktree, and who holds a declared port.
-
-A dev server outlives the session that started it and is reparented to
-launchd, so a process-tree walk loses it on exactly the case that matters. The
-process's cwd survives, so ownership is cwd containment.
-
-Read-only: it reports, never kills.
-"""
-
 from __future__ import annotations
 
 import re
@@ -24,56 +15,47 @@ class Listener:
     cwd: Path | None = None
 
 
-def _lsof(args: list[str], *, partial_ok: bool = False) -> str | None:
+def _run(cmd: list[str]):
     try:
-        proc = subprocess.run(
-            ["lsof", *args], capture_output=True, text=True, timeout=10, check=False
-        )
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    # lsof exits 1 both for "nothing matched" and for errors (including a pid it
-    # may not inspect); only empty output with exit 1 is a clean "nothing".
-    if proc.returncode == 0 or (
-        proc.returncode == 1 and (partial_ok or not proc.stdout.strip())
-    ):
+
+
+def _lsof(args: list[str], *, partial_ok: bool = False) -> str | None:
+    proc = _run(["lsof", *args])
+    if proc is None:
+        return None
+    # lsof exits 1 for both "nothing matched" and errors; only empty output is a clean nothing.
+    if proc.returncode == 0 or (proc.returncode == 1 and (partial_ok or not proc.stdout.strip())):
         return proc.stdout
     return None
 
 
 def _fields(out: str) -> list[dict[str, list[str]]]:
-    """`-F` output grouped per process: `{"p": [pid], "c": [cmd], "n": [...]}`."""
     procs: list[dict[str, list[str]]] = []
     for line in out.splitlines():
         if not line:
             continue
-        tag, value = line[0], line[1:]
-        if tag == "p":
+        if line[0] == "p":
             procs.append({})
         if procs:
-            procs[-1].setdefault(tag, []).append(value)
+            procs[-1].setdefault(line[0], []).append(line[1:])
     return procs
 
 
 def all_listeners() -> list[Listener] | None:
-    """Every listening socket, with its process cwd when lsof may read it.
-
-    None means lsof could not be asked; [] means nothing is listening.
-    """
+    """None: lsof could not be asked. []: nothing is listening."""
     out = _lsof(["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"])
     if out is None:
         return None
     sockets = {
-        p["p"][0]: (
-            p.get("c", ["?"])[0],
-            sorted({n.rsplit(":", 1)[-1] for n in p.get("n", [])}),
-        )
+        p["p"][0]: (p.get("c", ["?"])[0], sorted({n.rsplit(":", 1)[-1] for n in p.get("n", [])}))
         for p in _fields(out)
     }
     if not sockets:
         return []
-    cwd_out = _lsof(
-        ["-a", "-d", "cwd", "-p", ",".join(sockets), "-Fpn"], partial_ok=True
-    )
+    cwd_out = _lsof(["-a", "-d", "cwd", "-p", ",".join(sockets), "-Fpn"], partial_ok=True)
     if cwd_out is None:
         return None
     cwds: dict[str, Path] = {}
@@ -93,10 +75,6 @@ def _within(path: Path | None, root: Path) -> bool:
 
 
 def listeners_under(root: Path) -> list[Listener] | None:
-    """Listening sockets whose process cwd is `root` or below it.
-
-    None means lsof could not be asked; [] means nothing is listening there.
-    """
     found = all_listeners()
     if found is None:
         return None
@@ -104,44 +82,22 @@ def listeners_under(root: Path) -> list[Listener] | None:
     return [x for x in found if _within(x.cwd, root)]
 
 
-_PUBLISHED = re.compile(r":(\d+)->")
-
-
 def docker_published() -> dict[str, str]:
-    """Host port -> container name for every running container's published ports.
-
-    Docker Desktop and OrbStack listen through a backend proxy, so lsof alone
-    names the proxy, never the container. {} when docker is absent or fails.
-    """
+    """Host port -> container name; {} when docker is absent or fails."""
     if not shutil.which("docker"):
         return {}
-    try:
-        proc = subprocess.run(
-            ["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    if proc.returncode != 0:
+    proc = _run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"])
+    if proc is None or proc.returncode != 0:
         return {}
     out: dict[str, str] = {}
     for line in proc.stdout.splitlines():
         name, _, published = line.partition("\t")
-        for port in _PUBLISHED.findall(published):
+        for port in re.findall(r":(\d+)->", published):
             out.setdefault(port, name)
     return out
 
 
-def holders(
-    port: int,
-    listeners: list[Listener],
-    worktrees: dict[Path, str],
-    docker: dict[str, str],
-) -> list[str]:
-    """Who holds `port`: a docker container, a worktree by label, or a process."""
+def holders(port: int, listeners: list[Listener], worktrees: dict[Path, str], docker: dict[str, str]) -> list[str]:
     key = str(port)
     if key in docker:
         return [f"docker {docker[key]}"]
@@ -151,24 +107,16 @@ def holders(
         if x.port != key:
             continue
         owner = next((lbl for p, lbl in deepest_first if _within(x.cwd, p)), None)
-        if owner is not None:
-            label = f"worktree {owner} ({x.command}, pid {x.pid})"
-        else:
-            label = f"{x.command} (pid {x.pid})"
+        label = f"worktree {owner} ({x.command}, pid {x.pid})" if owner is not None else f"{x.command} (pid {x.pid})"
         if label not in labels:
             labels.append(label)
     return labels
 
 
-def describe(listeners: list[Listener]) -> str:
-    return ", ".join(f":{x.port} {x.command} (pid {x.pid})" for x in listeners)
-
-
 def close_warning(worktree: Path) -> str | None:
-    """The line `c` and `cockpit close` show when a server would be left behind."""
     listeners = listeners_under(worktree)
     if not listeners:
         return None
-    return "still listening from this worktree, close does not stop it: " + describe(
-        listeners
+    return "still listening from this worktree, close does not stop it: " + ", ".join(
+        f":{x.port} {x.command} (pid {x.pid})" for x in listeners
     )

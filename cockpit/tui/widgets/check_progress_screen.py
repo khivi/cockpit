@@ -1,16 +1,3 @@
-"""Spinner + live status while the ticket check runs, with escape to cancel.
-
-The check is the one inbox gesture that reaches a tracker, so it is also the one
-that can sit for several seconds against an unreachable host with nothing on
-screen. It reports per *repo*, the only unit with an observable boundary.
-
-Cancellation is cooperative and the flag lives here rather than on the worker:
-a Textual thread worker cannot be interrupted mid-fetch, so the running check
-reads `cancelled` at each repo boundary and raises out. The screen therefore
-dismisses immediately on the keypress while the in-flight round-trip finishes
-and is discarded.
-"""
-
 from __future__ import annotations
 
 from contextlib import suppress
@@ -25,7 +12,7 @@ from textual.widgets import LoadingIndicator, Static
 
 
 class CheckProgressScreen(ModalScreen[None]):
-    """A dismissable overlay showing what the check is working on."""
+    """The running check polls `cancelled` at repo boundaries; the thread worker can't be interrupted."""
 
     DEFAULT_CSS = """
     CheckProgressScreen { align: center middle; }
@@ -59,9 +46,7 @@ class CheckProgressScreen(ModalScreen[None]):
             yield Static("esc / q to cancel", classes="check-hint")
 
     def set_status(self, text: str) -> None:
-        """The first repo can be reported before the overlay has mounted, so the
-        text is held and `compose` reads it rather than the update being lost."""
-        self._status = text
+        self._status = text  # may arrive before mount; compose reads it
         with suppress(NoMatches):
             self.query_one("#check-status", Static).update(text)
 

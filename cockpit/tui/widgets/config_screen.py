@@ -1,19 +1,3 @@
-"""Modal config viewer + command-palette commands.
-
-`ConfigScreen` is a read-only scrollable overlay that prints a JSON blob (the
-whole `config.json`). `ConfigCommands` registers "Output" / "Show config: all
-repos" / "Edit config" / "Feature guide" / "What's new" entries in the built-in
-command palette (Ctrl+P): the show entries push the screen with a captured body;
-the edit entry opens `config.json` in $EDITOR; the last two hand a URL to the
-browser. All of them are yielded by `discover` (the empty palette) as well as
-`search` (a typed query) — implementing only the latter hides them until the
-user types a name they have no way to guess.
-
-Like the rest of the TUI the *viewer* never writes a cell — it only reads
-`load_config()`. The edit entry delegates to `app.action_edit_config`, the one
-sanctioned full-config write (mirroring `save_tui_theme`).
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -31,8 +15,6 @@ from cockpit.lib.cache import strip_control_keep_sgr
 
 
 class ConfigScreen(ModalScreen[None]):
-    """A dismissable overlay showing a title + a (pre-formatted) config body."""
-
     DEFAULT_CSS = """
     ConfigScreen { align: center middle; }
     ConfigScreen > VerticalScroll {
@@ -57,26 +39,13 @@ class ConfigScreen(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with VerticalScroll():
             yield Static(self._title, classes="config-title")
-            # The body goes through `Text.from_ansi` (not a markup string): the
-            # captured tick output carries ANSI colour codes and stray brackets
-            # (`[clean]`, `[timestamp]`), and JSON config bodies contain `[` `]`
-            # array delimiters — both of which Textual's markup parser mangles
-            # into garbled cream-highlighted boxes. `from_ansi` decodes the
-            # colour codes and disables markup interpretation; on a body with no
-            # ANSI (the JSON views) it yields plain, unstyled text.
+            # from_ansi, not markup: bodies hold ANSI colours and literal brackets.
             yield Static(Text.from_ansi(strip_control_keep_sgr(self._body)))
             yield Static("esc / q to close", classes="config-hint")
 
 
 class ConfigCommands(Provider):
-    """Command-palette entries for cockpit's app-level actions."""
-
-    # (label, app action, help text) — walked by BOTH `discover` and `search`,
-    # and `discover` yields in THIS order, so the tuple IS the empty-palette
-    # menu. Ordered by how far each entry takes you from the dashboard: the two
-    # in-app overlays, then the one that hands you to $EDITOR, then the two that
-    # open a browser — and inside each pair, read before write and recent before
-    # reference. Slot a new entry by that rule rather than appending to the end.
+    # discover() yields in this order, so it is the empty-palette menu.
     COMMANDS = (
         (
             "Day (d): where to start, what changed since yesterday",
@@ -120,16 +89,6 @@ class ConfigCommands(Provider):
         return lambda: getattr(app, action)()
 
     async def discover(self) -> Hits:
-        """Every entry as it appears on an *empty* palette.
-
-        Textual calls `search` only once the box has a query, and the base
-        `Provider.discover` yields nothing — so a provider implementing `search`
-        alone is invisible the moment the palette opens, which is the only state
-        someone hunting for these ever sees it in. Without this, `^P` listed
-        Textual's own system commands and nothing of cockpit's, leaving every
-        entry reachable solely by typing a name you'd have no way to guess.
-        None of them has a key, so that made them unreachable.
-        """
         for label, action, help_text in self.COMMANDS:
             yield DiscoveryHit(label, self._runner(action), text=label, help=help_text)
 
@@ -138,9 +97,4 @@ class ConfigCommands(Provider):
         for label, action, help_text in self.COMMANDS:
             score = matcher.match(label)
             if score > 0:
-                yield Hit(
-                    score,
-                    matcher.highlight(label),
-                    self._runner(action),
-                    help=help_text,
-                )
+                yield Hit(score, matcher.highlight(label), self._runner(action), help=help_text)

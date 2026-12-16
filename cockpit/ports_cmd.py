@@ -1,12 +1,6 @@
 """`cockpit ports` — who holds the TCP ports a repo declares it needs.
 
-Read-only and on demand: one lsof pass, one `docker ps`, no daemon. A holder is
-named as a docker container, a worktree of any configured repo, or a bare
-process (an ssh tunnel shows as `ssh (pid N)`).
-
-Exits 0 when every declared port is free, 1 when any is held, and 2 when the
-answer is unknown: no configured repo here, no ports declared, or lsof could not
-be asked. "Couldn't ask" is never reported as free.
+Exit 0: all free; 1: any held; 2: unknown (no repo, no ports, or lsof unavailable).
 """
 
 from __future__ import annotations
@@ -23,12 +17,9 @@ from cockpit.lib.git import worktrees_basic
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cockpit ports",
-        description="Show who holds each port a repo declares in config `ports`.",
+        prog="cockpit ports", description="Show who holds each port a repo declares in config `ports`."
     )
-    parser.add_argument(
-        "--all", action="store_true", help="every configured repo, not just the cwd's"
-    )
+    parser.add_argument("--all", action="store_true", help="every configured repo, not just the cwd's")
     return parser
 
 
@@ -37,9 +28,7 @@ def _worktree_labels(repos: list[dict]) -> dict[Path, str]:
     for repo in repos:
         name = _repo_label(repo)
         try:
-            wts = worktrees_basic(
-                Path(repo["path"]).expanduser(), repo.get("branch_prefix", ""), name
-            )
+            wts = worktrees_basic(Path(repo["path"]).expanduser(), repo.get("branch_prefix", ""), name)
         except RuntimeError:
             continue
         for wt in wts:
@@ -48,10 +37,7 @@ def _worktree_labels(repos: list[dict]) -> dict[Path, str]:
 
 
 def render(
-    targets: list[dict],
-    listeners: list[ports.Listener],
-    worktrees: dict[Path, str],
-    docker: dict[str, str],
+    targets: list[dict], listeners: list[ports.Listener], worktrees: dict[Path, str], docker: dict[str, str]
 ) -> tuple[list[str], bool]:
     lines: list[str] = []
     held = False
@@ -60,9 +46,7 @@ def render(
         for port in repo.get("ports", []):
             found = ports.holders(port, listeners, worktrees, docker)
             held |= bool(found)
-            lines.append(
-                f"  :{port}  " + ("held by " + ", ".join(found) if found else "free")
-            )
+            lines.append(f"  :{port}  " + ("held by " + ", ".join(found) if found else "free"))
     return lines, held
 
 
@@ -82,12 +66,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     listeners = ports.all_listeners()
     if listeners is None:
-        print(
-            "cockpit ports: lsof could not be asked; holders unknown", file=sys.stderr
-        )
+        print("cockpit ports: lsof could not be asked; holders unknown", file=sys.stderr)
         return 2
-    lines, held = render(
-        targets, listeners, _worktree_labels(repos), ports.docker_published()
-    )
+    lines, held = render(targets, listeners, _worktree_labels(repos), ports.docker_published())
     print("\n".join(lines))
     return 1 if held else 0

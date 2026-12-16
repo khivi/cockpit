@@ -1,12 +1,3 @@
-"""`cockpit status` — read-only listing of the state cockpit remembers.
-
-Answers "why is this repo missing / why was nothing sent?" for the stores
-`cockpit nudge list` does not cover: parked repos, pending seed retries,
-queued asks and queued close requests. Reads each store through its own
-module and writes nothing, so a stale marker shows its age instead of being
-pruned. A marker's age is its file mtime, which `enqueue` sets once.
-"""
-
 from __future__ import annotations
 
 import sys
@@ -37,30 +28,24 @@ def _stale(path: Path, now: float, limit: float) -> str:
 
 def render(*, now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
-    out: list[str] = []
-
     parked = sorted(hidden.load_hidden())
-    out.append(f"parked repos ({len(parked)}): `h` on the row un-parks")
-    out += [f"  {p}" for p in parked]
-
+    out = [f"parked repos ({len(parked)}): `h` on the row un-parks", *(f"  {p}" for p in parked)]
     for title, items, limit in (
         ("pending seed retries", seed_queue.iter_pending(), seed_queue.STALE_SECONDS),
         ("queued asks", ask_queue.iter_pending(), ask_queue.STALE_SECONDS),
     ):
         out.append(f"{title} ({len(items)})")
-        for path, req in items:
-            out.append(
-                f"  {req.ref}  {req.cwd or '-'}  {_age(path, now)}"
-                f"{_stale(path, now, limit)}"
-            )
-
+        out += [
+            f"  {req.ref}  {req.cwd or '-'}  {_age(path, now)}{_stale(path, now, limit)}"
+            for path, req in items
+        ]
     closes = daemon_signal.iter_pending()
     out.append(f"queued close requests ({len(closes)})")
-    for cpath, creq in closes:
-        kind = "forced" if creq.forced else "close"
+    for path, req in closes:
+        kind = "forced" if req.forced else "close"
         out.append(
-            f"  {creq.repo_name or '-'}/{creq.name or creq.ref}  {kind}  {_age(cpath, now)}"
-            f"{_stale(cpath, now, daemon_signal.STALE_SECONDS)}"
+            f"  {req.repo_name or '-'}/{req.name or req.ref}  {kind}  {_age(path, now)}"
+            f"{_stale(path, now, daemon_signal.STALE_SECONDS)}"
         )
     return out
 

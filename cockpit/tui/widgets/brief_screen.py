@@ -1,13 +1,3 @@
-"""Modal overlay for `d` ("Day"): where to start today, what changed since
-yesterday, and counts for what sits outside the table.
-
-Read-only, like every renderer: the app gathers every row on a worker and hands
-them over; the screen never fetches, touches git or writes. A click on a linked
-row posts `Follow` and the app acts on it. Titles, commit
-subjects and session replies come from outside the process, so they pass
-`cache.strip_control`.
-"""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -29,7 +19,6 @@ from cockpit.lib.cache import strip_control
 _NOTHING = Text("Nothing.", style="grey62")
 _COMMITS_PER_REPO = 5
 
-#: Maps a row key to the click style for it, or None when the row has no target.
 Link = Callable[[str], Style | None]
 
 
@@ -41,8 +30,13 @@ def _styled(base: str, link: Style | None) -> Style:
     return Style.parse(base) + link if link else Style.parse(base)
 
 
+def _row(out: Text, handle: str, detail: str, trailing: str, link: Style | None) -> None:
+    out.append(f"  {strip_control(handle)} ", style=_styled("cyan", link))
+    out.append(strip_control(detail), style="yellow")
+    out.append(f"  {strip_control(trailing)}\n", style="grey62")
+
+
 def _by_repo(changes: list[Change], link: Link = _no_link) -> Text:
-    """PR changes → one block per repo, with gone PRs folded into one count."""
     groups: dict[str, list[tuple[str, str, str, str]]] = defaultdict(list)
     gone: dict[str, int] = defaultdict(int)
     for c in changes:
@@ -62,12 +56,9 @@ def _by_repo(changes: list[Change], link: Link = _no_link) -> Text:
 
 
 def _grouped(
-    rows: list[tuple[str, str, str, str]],
-    link: Link = _no_link,
-    cap: int | None = None,
+    rows: list[tuple[str, str, str, str]], link: Link = _no_link, cap: int | None = None
 ) -> Text:
-    """`(repo, handle, detail, trailing)` rows → one block per repo, the first
-    `cap` of each. A row's link key is `<repo> <handle>`."""
+    """Rows are (repo, handle, detail, trailing); a row's link key is '<repo> <handle>'."""
     groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     for repo, handle, detail, trailing in rows:
         groups[repo].append((handle, detail, trailing))
@@ -81,14 +72,6 @@ def _grouped(
     return out
 
 
-def _row(
-    out: Text, handle: str, detail: str, trailing: str, link: Style | None
-) -> None:
-    out.append(f"  {strip_control(handle)} ", style=_styled("cyan", link))
-    out.append(strip_control(detail), style="yellow")
-    out.append(f"  {strip_control(trailing)}\n", style="grey62")
-
-
 def _tickets_text(rows: list[tuple[str, str, str]], link: Link = _no_link) -> Text:
     out = Text()
     for tid, title, what in rows:
@@ -98,9 +81,7 @@ def _tickets_text(rows: list[tuple[str, str, str]], link: Link = _no_link) -> Te
     return out
 
 
-def _start_text(
-    start: list[tuple[str, str, str]], more: int, link: Link = _no_link
-) -> Text:
+def _start_text(start: list[tuple[str, str, str]], more: int, link: Link = _no_link) -> Text:
     out = Text()
     for i, (_kind, subject, reason) in enumerate(start, 1):
         out.append(f"{i}. ", style="bold")
@@ -128,13 +109,10 @@ class BriefScreen(ModalScreen[None]):
     BriefScreen .br-hint { color: $text-muted; }
     """
 
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape,q,d", "cancel", "Close"),
-    ]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,q,d", "cancel", "Close")]
 
     class Follow(Message):
-        """A linked row was clicked. `target` is `focus:<worktree path>` or
-        `start:<ticket source>`."""
+        """target is focus:<worktree path> or start:<ticket source>."""
 
         def __init__(self, target: str) -> None:
             super().__init__()
@@ -152,8 +130,6 @@ class BriefScreen(ModalScreen[None]):
         elsewhere: list[str],
         links: dict[str, str] | None = None,
     ) -> None:
-        """`links` maps a row key to its `Follow` target: a Start-here subject,
-        a PR cache key, or a ticket id."""
         super().__init__()
         self._since = since
         self._start = start
@@ -174,6 +150,7 @@ class BriefScreen(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         link = self._link
+        grey = lambda s: Text(s, style="grey62")  # noqa: E731
         with Vertical():
             yield Static("Day", classes="br-title")
             with VerticalScroll():
@@ -181,16 +158,11 @@ class BriefScreen(ModalScreen[None]):
                 yield Static(
                     _start_text(self._start, self._more, link)
                     if self._start
-                    else Text("Nothing needs you.", style="grey62")
+                    else grey("Nothing needs you.")
                 )
                 if self._since is None:
                     yield Static("Overnight", classes="br-head")
-                    yield Static(
-                        Text(
-                            "No baseline yet — changes show from tomorrow.",
-                            style="grey62",
-                        )
-                    )
+                    yield Static(grey("No baseline yet — changes show from tomorrow."))
                 else:
                     yield Static(f"Since {self._since}", classes="br-head")
                     sections = (
@@ -200,15 +172,9 @@ class BriefScreen(ModalScreen[None]):
                             self._commits,
                             lambda: _grouped(self._commits, cap=_COMMITS_PER_REPO),
                         ),
-                        (
-                            "Tickets",
-                            self._tickets,
-                            lambda: _tickets_text(self._tickets, link),
-                        ),
+                        ("Tickets", self._tickets, lambda: _tickets_text(self._tickets, link)),
                     )
-                    shown = [
-                        (name, rows, render) for name, rows, render in sections if rows
-                    ]
+                    shown = [s for s in sections if s[1]]
                     for name, rows, render in shown:
                         with Collapsible(title=f"{name} ({len(rows)})"):
                             yield Static(render())

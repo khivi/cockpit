@@ -62,61 +62,38 @@ from cockpit.lib.git import repo_worktree_paths, worktrees
 
 
 def _repo_label(repo: dict) -> str:
-    """The repo's one identity — the same `name`-or-basename the table shows.
-
-    Deliberately ONE axis, not "name or basename" as alternatives: under a bare
-    clone every repo's path ends in `.bare`, so accepting the basename as a
-    second spelling makes `--repo .bare` match whichever bare repo happens to
-    come first in the config and silently broadcast into the wrong one.
-    """
+    # One axis only: bare clones all end in `.bare`, so accepting the basename too would mis-match.
     return repo.get("name") or Path(os.path.expanduser(repo["path"])).name
 
 
 def _repo_paths(name: str) -> set[Path]:
-    """Every path a session in the configured repo `name` can be rooted at.
-
-    The cwd-not-prefix matching rule is `git.repo_worktree_paths`'; this only
-    resolves the *name* to a repo entry.
-
-    Raises `LookupError`, naming the configured repos, when nothing matches.
-    """
     repos = load_config().get("repos", [])
     for repo in repos:
-        # Casefolded: a config `name` is a display string ("Cockpit"), and
-        # failing a broadcast over its capital letter is a papercut with no
-        # upside.
         if _repo_label(repo).casefold() == name.casefold():
             path = Path(os.path.expanduser(repo["path"]))
-            return repo_worktree_paths(
-                path, worktrees(path, repo.get("branch_prefix", ""))
-            )
+            return repo_worktree_paths(path, worktrees(path, repo.get("branch_prefix", "")))
     known = ", ".join(sorted(_repo_label(r) for r in repos))
     raise LookupError(f"unknown repo {name!r}; configured: {known or '(none)'}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="cockpit broadcast",
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="cockpit broadcast", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument(
-        "message",
-        help="Text to send + enter to every idle workspace (e.g. '/compact').",
-    )
+    p.add_argument("message", help="Text to send + enter to every idle workspace (e.g. '/compact').")
     p.add_argument(
         "--dry",
         action="store_true",
         help="Report which workspaces would receive the message without sending.",
     )
-    scope_group = p.add_mutually_exclusive_group()
-    scope_group.add_argument(
+    g = p.add_mutually_exclusive_group()
+    g.add_argument(
         "--repo",
         metavar="NAME",
         help="Only send to workspaces in this configured repo, named as the "
         "dashboard names it (case-insensitive). Default: every idle workspace.",
     )
-    scope_group.add_argument(
+    g.add_argument(
         "--worktree",
         metavar="PATH",
         help="Only send to the session(s) rooted at this worktree, matched by "
@@ -125,14 +102,16 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = build_parser()
-    args = p.parse_args(argv)
+def _err(msg: str) -> None:
+    print(f"cockpit broadcast: {msg}", file=sys.stderr)
 
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     try:
         cwds = workspace_cwds()
     except CmuxUnavailable as e:
-        print(f"cockpit broadcast: workspace backend unavailable: {e}", file=sys.stderr)
+        _err(f"workspace backend unavailable: {e}")
         return 1
 
     scope = ""
@@ -142,26 +121,17 @@ def main(argv: list[str] | None = None) -> int:
         try:
             paths = _repo_paths(args.repo)
         except LookupError as e:
-            print(f"cockpit broadcast: {e}", file=sys.stderr)
+            _err(str(e))
             return 2
         except (RuntimeError, OSError) as e:
-            print(
-                f"cockpit broadcast: could not enumerate {args.repo} worktrees: {e}",
-                file=sys.stderr,
-            )
+            _err(f"could not enumerate {args.repo} worktrees: {e}")
             return 1
         refs = refs_at(cwds, paths)
         scope = f" in {args.repo}"
     elif args.worktree:
         target = Path(os.path.expanduser(args.worktree)).resolve()
-        # A path that isn't a directory is a typo, and the alternative — an
-        # empty filter reported as "no other workspaces there" — reads as a
-        # quiet success on a message that reached nobody.
         if not target.is_dir():
-            print(
-                f"cockpit broadcast: no such worktree: {args.worktree}",
-                file=sys.stderr,
-            )
+            _err(f"no such worktree: {args.worktree}")
             return 2
         refs = refs_at(cwds, [target])
         scope = f" in {target}"
@@ -170,26 +140,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     skips: dict[str, str] = {}
-    sent = sum(
-        1
-        for ref in refs
-        if nudge_if_idle(ref, args.message, dry=args.dry, tag="broadcast", skips=skips)
-    )
+    sent = sum(1 for r in refs if nudge_if_idle(r, args.message, dry=args.dry, tag="broadcast", skips=skips))
 
     queued = []
     if target is not None and not args.dry:
         queued = [
             ref
             for ref, reason in sorted(skips.items())
-            if rest_pending(reason)
-            and ask_queue.enqueue(ref, args.message, str(target)) is not None
+            if rest_pending(reason) and ask_queue.enqueue(ref, args.message, str(target)) is not None
         ]
         for ref in queued:
             del skips[ref]
 
     if args.dry:
-        # Under `dry` nothing is sent, so eligibility is the complement of the
-        # skip set — not `sent`, which is empty by construction.
         print(
             f"cockpit broadcast: dry-run — {len(refs) - len(skips)}/{len(refs)} "
             f"workspace(s){scope} would receive it"
@@ -203,12 +166,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _print_skips(skips: dict[str, str], *, retry: bool) -> None:
-    """One line per skip reason, biggest group first, with its refs.
-
-    The grouping and its order are `cmux.skip_summary`'s, shared with the TUI's
-    fan-out toast; only the wording here is broadcast's own — a terminal has
-    room to name the refs, a toast does not.
-    """
     if not skips:
         return
     print(f"  skipped {len(skips)}{' — re-run to retry' if retry else ''}:")
