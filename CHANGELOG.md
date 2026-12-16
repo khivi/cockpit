@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.17.2](https://github.com/khivi/cockpit/compare/v4.17.1...v4.17.2) (2026-12-16)
+
+
+### Documentation
+
+* **todo:** defer the "main went red after your merge" Day entry ([#716](https://github.com/khivi/cockpit/issues/716)) ([36f24b1](https://github.com/khivi/cockpit/commit/36f24b1470dbff19c7428867941173872cd2c5cb))
+
 ## [4.17.1](https://github.com/khivi/cockpit/compare/v4.17.0...v4.17.1) (2026-12-16)
 
 
