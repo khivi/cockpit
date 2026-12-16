@@ -75,7 +75,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF", "PTH", "PIE"]
 # The remaining long lines are in docstrings/f-strings that are intentionally verbatim.
 #
 # S603/S607 fire on every git/gh/cmux call — the leaf-module architecture
-# (AGENTS.md, "Leaf modules ... test against the real tool"). A CLI resolves
+# (.claude/rules/testing.md, "Leaf modules ... test against the real tool"). A CLI resolves
 # these off the user's PATH; there is no absolute path to pin. Every other
 # S-rule stays on, suppressed per call site with a rationale.
 #
@@ -90,7 +90,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF", "PTH", "PIE"]
 # catch identifier-confusable homoglyphs (a Cyrillic "а" impersonating Latin
 # "a"), not deliberate typography. This codebase's comments and docstrings use
 # en-dashes, "×" as multiplication, and box-drawing/prompt glyphs throughout
-# (see AGENTS.md's own prose), and `lib/cmux.py`'s "❯" match is load-bearing —
+# (see AGENTS.md's and .claude/rules/'s own prose), and `lib/cmux.py`'s "❯" match is load-bearing —
 # it's the literal character cmux's prompt renders, not a stand-in for ">".
 ignore = ["E501", "S603", "S607", "PTH111", "RUF001", "RUF002", "RUF003"]
 

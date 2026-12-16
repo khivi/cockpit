@@ -47,7 +47,9 @@ def _expand(glob: str) -> list[str]:
 def _regex(glob: str) -> re.Pattern[str]:
     out = ""
     for part in re.split(r"(\*\*/?|\*|\?)", glob):
-        if part in ("**", "**/"):
+        if part == "**/":
+            out += "(?:.*/)?"
+        elif part == "**":
             out += ".*"
         elif part == "*":
             out += "[^/]*"
@@ -61,9 +63,13 @@ def _regex(glob: str) -> re.Pattern[str]:
 @pytest.fixture(scope="module")
 def tracked() -> list[str]:
     out = subprocess.run(
-        ["git", "ls-files"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "-z"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    return out.stdout.split()
+    return [p for p in out.stdout.split("\0") if p]
 
 
 def test_rules_exist() -> None:
@@ -83,3 +89,6 @@ def test_expand_and_regex_agree_with_the_documented_semantics() -> None:
     assert _regex("cockpit/tui/**").match("cockpit/tui/widgets/x.py")
     assert not _regex("cockpit/lib/*.py").match("cockpit/lib/sub/x.py")
     assert not _regex("cockpit/spawn.py").match("cockpit/spawn.pyc")
+    deep = _regex("a/**/b")
+    assert deep.match("a/b") and deep.match("a/x/y/b")
+    assert not deep.match("a/xb")

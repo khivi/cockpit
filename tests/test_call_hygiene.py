@@ -500,8 +500,8 @@ def test_fast_tick_never_reaches_reconcile_review_groups() -> None:
 def test_update_stale_branches_never_shells_a_local_rebase_or_force_push() -> None:
     """`cycle.py::_update_stale_branches` brings a PR's head up to date via
     GitHub's server-side `updatePullRequestBranch` mutation, never a local
-    `git rebase` + force-push (see AGENTS.md's update-stale-branches
-    section): a conflicted local rebase could strand a `rebase-merge` state
+    `git rebase` + force-push (see the update-stale-branches section
+    in .claude/rules/github.md): a conflicted local rebase could strand a `rebase-merge` state
     that reads as dirty and wedges teardown, and no force-push may originate
     from an unattended process.
 
