@@ -21,8 +21,8 @@ paths:
 - **Do not** drop the `_STATUS_SLOT` padding: 🔇/🔔 differ in ink width.
 - An ellipsized cell **must** keep its full text on its tooltip (`row_tooltips`).
 - `pr-nudge` gives 🔔 and is `PR.nudge_issue`, so bell and nudge cannot disagree. Mute (🔇) wins. `pr-snoozed` gives fold membership and no glyph.
-- Every cell naming something on the web is an OSC 8 hyperlink (`worktree_table.py::_cell_links` / `_apply_links`). **Never** link a blank cell. **No underline and no click handler**: a `DataTable` handler would collide with row select or Focus.
-- The ticket URL **must** be cached: the daemon writes it every cycle, `None` included and on carried blocks, into the `ticket` block's `url` (`cycle._stamp_ticket_urls`), because three providers expose it only in the PR body's footer. **Do not** resolve a missing link in `worktree_table.py`. `t` reads the cached string first (`app._open_ticket_url`).
+- Every cell naming something on the web is an OSC 8 hyperlink (`worktree_table.py::_cell_links` / `_apply_links`). **Never** link a blank cell. **No underline and no click handler**: a `DataTable` handler would collide with row select or Focus, so `p` and `t` stay the keyboard route. `CI` links to `<pr-url>/checks`.
+- The ticket URL **must** be cached: the daemon writes it every cycle, `None` included and on carried blocks, into the `ticket` block's `url` (`cycle._stamp_ticket_urls`), because three providers expose it only in the PR body's footer. **Do not** resolve a missing link in `worktree_table.py`. `t` reads the cached string first (`app._open_ticket_url`), so key and click agree.
 
 ### Row actions
 
@@ -31,7 +31,7 @@ paths:
 - `f` resolves by repo name (`_workspace_ref_by_name`), then cwd, then spawn, because `use_worktree: false` repos host several sessions at one cwd.
 - `c` runs `probe_blockers`, enqueues a `TeardownRequest`, slow-kicks. The commit guard splits by ownership (`worktree_state_blockers`): own branch `git.count_unlanded`, coworker's `git.commits_only_local`. **Do not** collapse the two. **Do not** re-baseline `count_unlanded` on `origin/<branch>`.
 - `c` on a primary checkout: `teardown` always skips `git worktree remove`. On the default branch the guard relaxes. On a feature branch it deletes the branch and the guard does not.
-- `C` overrides the soft open-PR block but still refuses `worktree_state_blockers`. Closing never runs teardown inline.
+- `C` overrides the soft open-PR block but still refuses `worktree_state_blockers`. Closing never runs teardown inline; with no daemon the marker stays queued.
 - `m` and `z` repaint on the keypress (`app._repaint_pref` calls `cache.restamp_pref`), the one row-action cache write. It writes cells and snapshot, because `republish_pr_caches_from_disk` reverts cells alone. **Do not** extend it to a cell the daemon derives.
 - `n` launches `cockpit new <source>` detached via `python -m cockpit.cli new`. **Do not** run `spawn.py` by path.
 - **Do not** add a row key that pipes into `cmux diff`.
@@ -43,7 +43,7 @@ paths:
 - `cycle.py::_resolve_prefs` wakes a snooze on review activity (`wake_on`, from `total_from_others` not `unaddressed`), new work (`nudge_issue` differs from `wake_nudge`, non-empty), or a push to a PR I review (`head_oid` differs from `wake_head`, `not PR.mine` only). An empty snapshot wakes nothing.
 - **Do not** fold `head_oid` into `wake_signature`, which my own PRs share. **Do not** give the snooze a time-based `until`.
 - A stacked chain snoozes and wakes as one unit: the pressed row's direction applies to every member (`app._apply_snooze`), membership comes from `worktree_table.chain_paths` read on the main thread in `action_snooze_row` (see Shared rules), and the wake half is `cycle.py::_wake_chains`. `cockpit nudge snooze <N>` stays per-PR. **Do not** give the snoozed row a glyph to fix a half-snoozed chain.
-- A bare `cockpit nudge snooze` warns (`nudge_cli._warn_split_chain`). The tip comes from `stacks.py::chain_tip`. **Do not** re-derive a chain in `nudge_cli.py`.
+- A bare `cockpit nudge snooze` warns (`nudge_cli._warn_split_chain`). The tip comes from `stacks.py::chain_tip`. **Do not** re-derive a chain in `nudge_cli.py`. The warning fails silent on an absent cache.
 - Both CLI commands write unconditionally, because `restamp_pref` plus `kick_running` converges a diverged pref and surface. Re-snoozing re-arms the snapshots from the cached payload, except with no payload: blanking `wake_on` to `"0|"` would wake it next tick.
 
 ### `a` ask and `A` ask-snoozed
@@ -64,12 +64,12 @@ paths:
 
 - Global keys: `q`, `s` (in `GLOBAL_ORDER`, not `ROW_ACTIONS`) and the repo-scoped `h`. **Do not** give `action_show_output` a key back. **Do not** list sync in `COMMANDS` as well as binding it.
 - **Never** point `FEATURE_GUIDE_URL` at a local path, since the wheel may not ship the file. "What's new" is `action_open_release_notes` to `RELEASE_NOTES_URL`. **Do not** pin either URL to a tag.
-- `app._announce_upgrade` compares `version.upgraded_version()` against cockpit's own last run, with no network. **Do not** widen it into a version check.
+- `app._announce_upgrade` compares `version.upgraded_version()` against cockpit's own last run, with no network. **Do not** widen it into a version check. A first-ever run and an unresolvable `running_version()` stamp nothing.
 - `ConfigCommands` implements `discover` as well as `search`, because the palette is empty until `discover()` fills it. **Do not** add an entry without a `discover` hit.
-- `COMMANDS` order is the menu. **Do not** append to the end.
+- `COMMANDS` order is the menu: in-app overlays, then `$EDITOR`, then the browser pair. **Do not** append to the end.
 - `#header-repo` is fed by `app._refresh_footer_caps` and coloured from `_repo_color`, filled by `update_inventory`. **Never** call `load_config()` there. **Do not** add a Repo column or use `DataTable.fixed_rows`.
-- `#header-repo` owns the one `1fr` slot. **Do not** add a second growing segment, because segments right of it must stay right-anchored.
-- `brand_text` takes the URL as an argument, set from `RELEASE_NOTES_URL` onto the `version_url` reactive. **Do not** import the URL into the widget. **Do not** move the version into the menu.
+- `#header-repo` owns the one `1fr` slot. **Do not** add a second growing segment (`test_the_countdowns_do_not_move_when_the_cursor_changes_repo` pins it), because segments right of it must stay right-anchored.
+- `#header-brand` shows the running version, dim and linked; `brand_text` takes the URL as an argument, set from `RELEASE_NOTES_URL` onto the `version_url` reactive. **Do not** import the URL into the widget. **Do not** move the version into the menu.
 - `≡ Menu` (`#header-menu`) is unconditional, because `ctrl+p` cannot come from `BINDINGS`. **Do not** move it into `FooterBar` or print the key beside it. Override `link-color` and `link-style` in CSS, not `color`. Use a single-cell glyph, because `☰` measures two cells but draws one.
 - **Do not** put a glyph in the bar that the tooltip does not spell out (`SLOW_GLYPH` / `FAST_GLYPH`).
 - **Do not** rebuild the footer as a widget per key. Hover text comes from `TOOLTIPS`.
@@ -81,10 +81,10 @@ paths:
 - `on_click` on the hidden row **must** resolve the row from `event.style.meta`, never the cursor, because Textual runs it before the cursor moves.
 - Key by resolved path in `$COCKPIT_HOME/hidden-repos.json` (`lib/hidden.py`), never the config `name`. It fails open.
 - `cycle_all` filters a parked repo out, except when `only_repo` is set.
-- Parking closes the repo's cmux workspaces (`_park_workspaces`), workspace-only, matched by cwd (see Shared rules). It spares the daemon's own and any not `workspace_is_idle`. Un-parking closes and respawns nothing.
+- Parking closes the repo's cmux workspaces (`_park_workspaces`), workspace-only, matched by cwd (see Shared rules). It spares the daemon's own and any not `workspace_is_idle`. Un-parking closes and respawns nothing, and parking never costs a fetch.
 - A spawn into a parked repo un-parks it in `spawn.py::_unhide_spawn_target`, one gate for every mode, after the spawn, keyed off `main_worktree_path(wt)`. **Do not** move it into a per-mode branch or key it on the worktree path.
 - `n`'s repo picker keeps parked repos, sunk and dimmed. `_spawn_new` un-parks before launching, redundant with the gate so the row repaints at once. **Do not** filter parked repos out. **Do not** delete either half as duplication.
-- Parked repos collapse into one trailing session-only row (`HIDDEN_ROW_KEY`). `h` shows in the footer only on a repo-reading row (`HEADER_CAP`).
+- Parked repos collapse into one trailing session-only row (`HIDDEN_ROW_KEY`). `h` shows in the footer only on a repo-reading row (`HEADER_CAP`); the binding stays live everywhere.
 
 ## The brief (`d`, "Day") — a diff baseline nothing else reads
 
@@ -95,7 +95,6 @@ paths:
 - `cycle_all` calls `brief.record` only on a full, non-dry cycle. **Do not** record under `only_repo`: a scoped cycle is a keypress, not a tick.
 - `d` reads git (`git.log_since`) and transcripts (`transcript.turns_since`) on the keypress, in a `@work(thread=True)` worker. **Never** move either read onto a tick. **Never** fetch: `log_since` reads the `origin/HEAD` the last slow tick left.
 - Session errors in Start here come from transcripts, never `actions.jsonl`.
-- `F` stays bound and footerless (`HIDDEN_ACTIONS`), because Start here lists failed spawns and `#header-failures` flags them.
-- **Do not** record under `only_repo`: a scoped cycle is a keypress, not a tick.
+- `d` holds `F`'s footer slot. `F` stays bound and footerless (`HIDDEN_ACTIONS`), because Start here lists failed spawns and `#header-failures` flags them.
 - **Do not** auto-open it or add a send. It is pull-only.
 - Isolate `brief.STATE_PATH` in `tests/conftest.py::_isolate_runtime_dir`, since it binds at import.

@@ -20,9 +20,9 @@ All four `skills` fields default to unset and fall back to shipped prose, becaus
 
 `_too_young_to_adopt` refuses a worktree younger than `_SPAWN_ADOPT_GRACE_SECONDS` (120s, not configurable), because `cockpit new` creates worktree and workspace in two steps and a poll between them spawns a second Claude. Guard both attach paths (the `--pr` form races too). Use age, not a lock or spawn-side registration. Fail open: an unstattable path reads as old. **Do not** invert that.
 
-A coworker's PR is review-mode, never author-mode. `PR.mine` defaults to true. `nudge_issue` requires `mine`. `build_pr_prompt` branches on `mine`, so a coworker's PR gets `review.txt`, not `pr_authority.txt`'s force-push grant. **Do not** add a nudge or authority grant keyed on the worktree's existence alone.
+A coworker's PR is review-mode, never author-mode. `PR.mine` defaults to true. `nudge_issue` requires `mine`, which also quiets the 🔔 while pills, cells and the Issue column still show the issue. `build_pr_prompt` branches on `mine`, so a coworker's PR gets `review.txt`, not `pr_authority.txt`'s force-push grant. **Do not** add a nudge or authority grant keyed on the worktree's existence alone.
 
-`use_worktree: false` repos opt out of all of the above (default true). Read it as `not repo.get("use_worktree", True)`, because a bare `.get()` treats an unconfigured repo as opted out. **Do not** let these repos reach any auto-spawn.
+`use_worktree: false` repos opt out of all of the above (default true): the row shows only while a workspace is open on it, and `n` starts one. Read it as `not repo.get("use_worktree", True)`, because a bare `.get()` treats an unconfigured repo as opted out. **Do not** let these repos reach any auto-spawn.
 
 ## Slack thread source — codename branch, MCP-delegated fetch, no `claude mcp list` probe
 

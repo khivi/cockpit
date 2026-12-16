@@ -10,7 +10,7 @@ paths:
 
 Cockpit joins PR to worktree, workspace, row and cache by head branch. With two PRs on one head, `{pr.branch: pr}` is last-wins while `match_worktrees` emits both, so `_dedupe_workspaces` closes a freshly spawned workspace every cycle. `gh.list_relevant_prs` collapses through `gh._one_pr_per_branch`; `cache.prune_superseded_pr_caches` is the disk half. **Do not** harden one reader instead. Fix it at the producer.
 
-`gh._pr_rank` prefers OPEN before `updated_at` and number, matching `cache._pr_payload_rank`. **Do not** rank by number alone.
+The alias returns the newest PR in any state, so `gh._pr_rank` prefers OPEN before `updated_at` and number, matching `cache._pr_payload_rank`. **Do not** rank by number alone.
 
 ## Trunk-headed PRs get a synthesized branch
 
@@ -25,7 +25,7 @@ A cross-repo head the user did not author (`foreign_fork=True`) is renamed the s
 `git.py::origin_host` reads the host from the remote with no network. `gh.py::gh_env` states it as a per-child `GH_HOST`. **Never** set `GH_HOST` on the daemon process, since it would redirect every github.com repo. **Never** thread `cwd=` into an `api` call.
 
 - `""` means "state no host" (github.com, unparsable remote), and `gh_env("")` returns None, identical to the host-unaware call. A wrong host is worse than the default.
-- `_graphql`'s `host` is required, so each new call site must choose.
+- `_graphql`'s `host` is required, so each new call site must choose. Only the two internal phase helpers default it.
 - The login is per host (`gh_self_user(host)`; `self_user_for_host` is the tolerant wrapper), because `PR.mine` gates the nudge, the review-vs-author prompt and the force-push grant. `_prepare_cycle` resolves the host before `self_user`; the reaper resolves it per owning repo (`_my_prefix`).
 - `github_issues.py` derives the host at `_gh_json`, its one I/O seam. **Do not** thread it through the fetchers or `TicketProvider` signatures.
 - `preflight._warn_unauthenticated_hosts` is the only detector, since the failure looks like success. It uses `gh auth token --hostname`, never reads the token, and only warns.
@@ -58,6 +58,6 @@ Opt-in, slow-tick `_update_stale_branches`.
 - Scope it to approved or snoozed PRs. **Do not** widen it to every stale PR.
 - A new commit discards approval under stale-review dismissal, so `update_branch_skip_reason` refuses `APPROVED and <dismisses>`. **Do not** remove this gate.
 - `dismissesStaleReviews` covers classic branch protection only (a ruleset-only repo reports `branchProtectionRule: null`), so it is ORed with `gh.branch_dismisses_stale_reviews`, which reads the merged effective rules. **Do not** gate on the GraphQL field alone.
-- The ruleset lookup fails closed, the one place cockpit does: `None` means "dismisses", because a wrong answer silently discards an approval. **Do not** invert it for symmetry.
+- The ruleset lookup fails closed, the one place cockpit does: `None` means "dismisses", because a wrong answer silently discards an approval, and only the approved half pays for it. **Do not** invert it for symmetry.
 - Key the marker by head oid. A failed mutation pops it; a skip keeps it.
 - REBASE rewrites the head, so `git.resync_to_origin` reconciles the worktree. Its guard is also a compare-and-swap: refuse unless the tree is clean **and** HEAD equals the pre-update sha. **Do not** weaken `expected_head` to a dirty-check, which would reset away unpushed commits.

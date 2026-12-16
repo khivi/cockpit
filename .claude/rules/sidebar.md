@@ -53,7 +53,7 @@ The TUI indents from the flat cell `pr-base`: `stacks.py::stack_order` returns `
 
 Both surfaces answer "is this my turn?" from flat cells, never a stored marker. A snoozed band collapses behind a per-repo `▸ N snoozed` row, so a snoozed row has no glyph.
 
-- `z` opens the fold, one key with three meanings like `h`. **Do not** hang this off `h` or a new key.
+- `z` opens the fold, one key with three meanings like `h`; Enter and a single click toggle it too. **Do not** hang this off `h` or a new key.
 - The fold row carries `SNOOZED_CAP`, not `HEADER_CAP`, which would hide `z`. `_skip` suppresses every row key except `SNOOZED_ROW_ACTIONS`. Both drop their `ACTION_REQUIRES` entry via `req = None`, not an early return, which would skip `BACKEND_ACTIONS`.
 - The cursor-skip loop stops on it, keyed off its own sentinel, not `HEADER_KEY_PREFIX`.
 - A snooze moves the cursor onto the fold that swallowed the row. Ask the table, since a snooze below the tip folds nothing.
@@ -62,7 +62,7 @@ Both surfaces answer "is this my turn?" from flat cells, never a stored marker. 
 
 `_row_band`: 0 my queue, 1 a coworker's PR I review, 2 snoozed. Snooze outranks review. A chain bands by its tip. Mute is not a band.
 
-Coworker reviews fold into one trailing `<org> reviews (N)` group, the one fold that spans repos. `not PR.mine` workspaces get the `eyeglasses` icon and are re-parked at the bottom every cycle (`--to-index 9999`, since `workspace-group list` reports no index). That move only permutes groups among their own slots, so `cmux.py::lift_loose_workspaces` lifts loose rows and non-trailing groups back above the first fold. **Do not** drop the lift: without it a new workspace stays wedged between folds. **Do not** drop the lift. The key is the repo's `org`, else its `name`. A bucket with a `sidebar_tag` is named by the glyph (`_fold_tag`).
+Coworker reviews fold into one trailing `<org> reviews (N)` group, the one fold that spans repos. `not PR.mine` workspaces get the `eyeglasses` icon and are re-parked at the bottom every cycle (`--to-index 9999`, since `workspace-group list` reports no index). That move only permutes groups among their own slots, so `cmux.py::lift_loose_workspaces` lifts loose rows and non-trailing groups back above the first fold. **Do not** drop the lift: without it a new workspace stays wedged between folds. The key is the repo's `org`, else its `name`. A bucket with a `sidebar_tag` is named by the glyph (`_fold_tag`).
 
 - Own pass, because one repo cannot see sibling reviews: `_reconcile_sidebar_groups` only collects into a `ReviewFolds` accumulator, and `_reconcile_review_groups` drains it once after every repo.
 - Ownership splits by icon: the per-repo pass filters review-iconed groups out. Stacks win overlap. A lone review folds too.

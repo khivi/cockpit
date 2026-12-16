@@ -46,7 +46,7 @@ When you change `match_worktrees`, `_spawn_missing_workspaces`, `nudge_if_idle`,
 
 ### Docs have four altitudes — put a fact at exactly one of them
 
-`FEATURES.md` (user), `README.md` (visitor), `docs/config.md` (operator), and `AGENTS.md` + `.claude/rules/` + `docs/state-machine.md` + `specs/` (you). **A change to user-visible behaviour updates `FEATURES.md` in the same PR.** Nothing fails when it is skipped. **Don't restate across altitudes**: duplicated prose drifts silently. A user-facing doc names capabilities, never `file::symbol`. `FEATURE_GUIDE_URL` points at `main`: **do not** pin it to a tag, or it 404s during the release-PR window.
+`FEATURES.md` (user), `README.md` (visitor), `docs/config.md` (operator), and `AGENTS.md` + `.claude/rules/` + `docs/state-machine.md` + `specs/` (you: rulebook, control flow, behavior ledger). **A change to user-visible behaviour updates `FEATURES.md` in the same PR.** Nothing fails when it is skipped. **Don't restate across altitudes**: duplicated prose drifts silently. A user-facing doc names capabilities, never `file::symbol`. `FEATURE_GUIDE_URL` points at `main`: **do not** pin it to a tag, or it 404s during the release-PR window.
 
 ### Inventory is derived every cycle, never stored
 
@@ -56,10 +56,11 @@ Each cycle re-reads `git worktree list` and cmux's workspace list. Only PR paylo
 
 - **Add entry points as `cockpit <sub>` in `cli.py`**, never as file-path invocations. A new argparse parser goes in `cli.py::parsers`, which the `doc-cli-drift` pre-commit hook reads to reject docs naming a flag that no longer exists.
 - **`teardown`** (`config.teardown_claude_integration`) inverts `setup`'s `~/.claude` writes. Run it *before* `brew uninstall`.
-- **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no plugin, marketplace or self-update path.
+- **Claude footprint:** `setup` idempotently writes the statusLine command, idle-pill hooks, command templates under `~/.claude/commands/` and cmux's `sidebar.showPullRequests`, each inverted by `teardown_claude_integration`.
+- **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no plugin, marketplace or self-update path. The version is static in `pyproject.toml`, and `preflight._warn_cockpit_not_on_path` only warns.
 - **`_COCKPIT_HOOKS` is exactly six hooks**, listed in `.claude/rules/cmux.md`, each with a reader in `idle-pill`. **Do not** add one without a reader. `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names.
 - **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python` so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `config.repin_interpreter_if_stale` re-pins at `watch` startup.
-- **`-P` stays**, because both commands run in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it (`_repin_text` adds it to older pins). The idle-pill hook's `python3` helpers run with `-I` for the same reason.
+- **`-P` stays**, because both commands run in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it (`_repin_text` adds it to older pins). `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit. Its `python3` helpers run with `-I` for the same reason.
 - **Slash commands are user commands, not a plugin.** A `cockpit/claude_commands/*.md` template documents the CLI and **never** reimplements it. `parse_args` **errors** on a bare `--context`, because an unexpanded flag means the substitution failed: **do not** teach the CLI to synthesize its own context. Templates install as flat hyphenated files, since colon-namespacing is plugin-only. hatchling ships only VCS-tracked files, so `git add` a new template.
 - **Cockpit ships no agent skill.** **Do not** add one for a gesture the daemon already sends a command for (`DIFF_COMMENTS_NUDGE`).
 
@@ -90,13 +91,13 @@ Key every flat cell by worktree path (`cache.py::cwd_cache`) or session id. **Ne
 
 `config.COCKPIT_RUNTIME_DIR` owns `PID_FILE`, `daemon_signal.STATE_DIR` and `seed_queue.STATE_DIR`. These files key on local cmux refs, so under a synced home machines would fight over one pidfile, drain each other's close queue and type each other's prompts.
 
-- **Not** `$TMPDIR` (resolves per launch context) or a hostname stamp (`gethostname()` drifts on macOS).
-- Never read or delete the legacy files: reading honours a close from an unknown machine, and another machine may still use them.
+- **Not** `$TMPDIR` (the pidfile is an IPC rendezvous and `TMPDIR` resolves per launch context) or a hostname stamp (`gethostname()` drifts on macOS).
+- Name the legacy files, never read or delete them: reading honours a close from an unknown machine, and another machine may still use them.
 - Tests set the env var, not only module attributes, because fixtures reload `lib.config`. The two `COCKPIT_HOME`-inspecting `preflight` warnings need a hermetic home.
 
 ### Config surface has three faces — keep them in sync
 
-`cockpit/lib/config.py` is the authoritative reader. Its mirrors are `cockpit/config.example.json` (documentation only) and `docs/config.md`. Update all three in the same PR. `tests/test_config_faces.py` fails on a key `config.py` reads, or a `CONFIG_FIELDS` entry, with no `docs/config.md` row.
+`cockpit/lib/config.py` is the authoritative reader. Its mirrors are `cockpit/config.example.json` (documentation only, never installed) and `docs/config.md`. Provider ticket fields also flow through the provider's `CONFIG_FIELDS`. Update all three in the same PR. `tests/test_config_faces.py` fails on a key `config.py` reads, or a `CONFIG_FIELDS` entry, with no `docs/config.md` row.
 
 ## Dev setup and common commands
 
@@ -121,13 +122,13 @@ pre-commit run zizmor --all-files   # after touching .github/
 - **`COCKPIT_RUNTIME_DIR`** → `cockpit.pid` and `close-requests/`. It does not follow `COCKPIT_HOME`. If shared, every `cockpit close` routes into the dev build and runs the real `teardown`.
 - **`TMPDIR`** → flat cells live under `tempfile.gettempdir()`, so isolating only the home leaves the fast tick repainting the live footer.
 - **`tool: none`** → every cmux write becomes a no-op through the existing gates. **Not** a dev-only code branch.
-- **`--dry`** → covers what `tool: none` misses: `_maybe_autoclose` (removes worktrees, `git branch -D`) and tracker writes. It gates the reconcile cycle (`ctx.dry`), the fast tick (`state["dry"]`) and the TUI row keys that reach outside (`n`/`f`/`h`/`a`, via `_blocked_by_dry`), not `c`/`C` (they only enqueue) or `m`/`z`. **Do not** narrow it back to the cycle.
+- **`--dry`** → also suppresses cache writes, so snapshot mode copies the real PR JSONs in. It covers what `tool: none` misses: `_maybe_autoclose` (removes worktrees, `git branch -D`) and tracker writes. It gates the reconcile cycle (`ctx.dry`), the fast tick (`state["dry"]`) and the TUI row keys that reach outside (`n`/`f`/`h`/`a`, via `_blocked_by_dry`), not `c`/`C` (they only enqueue) or `m`/`z`. **Do not** narrow it back to the cycle.
 
 `dev.sh` forces `--dry` onto every `watch`. **Do not** re-hardcode `dry=False` in `cockpit.py` or add a second dev-only suppression path. It refuses `setup` (bakes a dying `.venv/bin/python`), `new` and `close` (`tool: none` and `--dry` do not gate git, and its config points at real repos). **Do not** add a subcommand that mutates through git without a refusal beside it.
 
 ### `.claude/skills/` is repo-local dev tooling — never an install target
 
-Nothing in `.claude/skills/` ships in the wheel or owes a teardown inverse. A skill wraps a command instead of reimplementing it. Keep its `description` under 250 bytes (it loads into every session) and set `allowed-tools` to least privilege. **Do not** put a rule here that a hook, a test, or this file would hold better.
+Nothing in `.claude/skills/` ships in the wheel (`packages = ["cockpit"]`) or owes a teardown inverse, so do not confuse it with cockpit's `~/.claude` footprint. A skill wraps a command instead of reimplementing it. Keep its `description` under 250 bytes (it loads into every session) and set `allowed-tools` to least privilege. A skill fits only a judgment nothing else can enforce (`coverage-audit` guards `COVERAGE_FLOOR`, which no hook can). **Do not** put a rule here that a hook, a test, or this file would hold better.
 
 ### `.github/workflows/tag.yml`'s checkout must keep its credentials
 
@@ -145,13 +146,13 @@ Release mechanics live in `docs/releasing.md`. Read it before touching any relea
 
 We squash-merge, so the PR title becomes the commit subject on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`. `pr-title.yml` enforces it as the required `lint-pr-title` check. Local WIP messages are unconstrained.
 
-Branch protection plus a repository ruleset guard `main`, so a plain `gh pr merge` fails even when green. A solo author cannot give the required approval, so merge with `gh pr merge <N> --squash --admin`.
+Branch protection plus a repository ruleset guard `main`, so a plain `gh pr merge` fails even when green. The ruleset requires approving and code-owner review (`gh api repos/khivi/cockpit/rulesets`). A solo author cannot approve, so merge with `gh pr merge <N> --squash --admin`.
 
 ## Invariant coverage — `specs/` is the ledger, and every bullet must be claimed
 
-`specs/*.md` is the human-owned behavior spec: `- [<id>~<rev>] <what the system does>`. This file holds the rule and its **Never**; the bullet holds the behavior. A test claims a bullet with `@pytest.mark.covers("<id>~<rev>")`. `tests/test_invariant_coverage.py` fails on an unknown id and on an unwaived bullet no test claims. Bullets flow spec to test, never the other way.
+`specs/*.md` is the human-owned behavior spec: `- [<id>~<rev>] <what the system does>`. This file holds the rule and its **Never**; the bullet holds the behavior. A test claims a bullet with `@pytest.mark.covers("<id>~<rev>")`. `tests/test_invariant_coverage.py` fails on an unknown id and on an unwaived bullet no test claims. Bullets flow spec to test, never the other way. Editing the spec is how you demand a test; `rg 'covers\(' tests/` maps test to id.
 
-- A plan for a behaviour change lists the bullets it adds or bumps, what is out of scope, and the open questions, before any code.
+- A plan for a behaviour change lists the bullets it adds or bumps (`<id>~<rev>`), what is out of scope, and the open questions, before any code, so the design review judges the promises, not the diff.
 - Bump `~<rev>` only when a bullet's claim changes: every test still claiming the old revision fails until re-checked.
 - `(untested: <reason>)` waives a bullet nothing runnable can assert. Adding one is a deliberate edit to `WAIVED_COUNT`. A test claiming a waived bullet fails.
 - A claim proves a guard exists, not that it is strong. `spec-audit` is the advisory check and never gates a merge.

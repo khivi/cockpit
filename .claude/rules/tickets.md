@@ -16,10 +16,10 @@ paths:
 - **Do not** re-add an alias arg or guess the provider from a sibling field.
 - Resolve per field: repo block, global block, default. Provider selection uses `_tickets_block`, where the repo's whole block wins.
 - `tickets::provider_for(cfg, repo_entry)` returns the `TicketProvider`, the single source for `dev_done_value`, `parse_footers`, `fetch_states`, `fetch_titles` and `narrow_repos`. **Do not** add `provider == "github" ? …` ternaries. Add a `TicketProvider` field.
-- `spawn.py` picks the prompt from `_TICKET_PROMPTS`, a `(mode, provider)` table. It reads `repo_tickets`, **never** the global `tickets()`, and runs **after** every routing hop, or it resolves the cwd's repo, not the target's. With no matching pair it falls to `_plan_only_prompt(..., source=…)`. **Do not** drop the `source` slot.
+- `spawn.py` picks the prompt from `_TICKET_PROMPTS`, a `(mode, provider)` table. It reads `repo_tickets`, **never** the global `tickets()`, and runs **after** every routing hop, or it resolves the cwd's repo, not the target's; the ticket-key routing gate is per-repo for the same reason. With no matching pair it falls to `_plan_only_prompt(..., source=…)`. **Do not** drop the `source` slot.
 - Credentials are env-only. Config, warnings, logs and errors name the variable, never the value.
 - `start_label` is the one spawn-time tracker write (GitHub, opt-in, best-effort).
-- `linear_team_keys` is provider-neutral, since Jira declares `keys` too.
+- `linear_team_keys` is provider-neutral, since Jira declares `keys` too. Pair it with the resolved provider.
 - A new setting goes in the provider's `CONFIG_FIELDS` plus a reader in `config.py`. **Do not** use a hardcoded preflight list or a top-level flat key. **Do not** flatten the per-provider schemas into one dict, since names repeat across providers.
 
 **Ticket→repo routing has two stages: a free match, then a paid tiebreak.** `find_repos_by_ticket_key` over `tickets.keys` is offline. `TicketProvider.narrow_repos` (on `tickets.project`, one fetch) runs **only when the free match returned more than one**, and never narrows to zero. It groups candidates by resolved credential, because a team key is workspace-scoped and another workspace answers about a different issue with the same identifier. **Do not** collapse this to one key read off `candidates[0]`.
@@ -45,19 +45,19 @@ paths:
 - Identity caches key on the resolved secret (`_secret_fingerprint`), not the variable name, or org B reads org A's viewer id.
 - Spawned sessions get no ticket credentials. `_bg_spawn_pr` passes the env minus `config.credential_env_names(cfg)`, because a `review_prs` session runs over an untrusted diff. Strip by resolved name, never a prefix guess, and touch nothing else.
 - The first-turn prompt states the repo's tracker identity (`spawn.py::_tickets_block`) and names no credential variable.
-- An unset credential warns at startup through `TicketProvider.credential_envs`; the provider names its own variables. **Do not** add a provider-name ternary. Keep it in step with `credential_env_names`, which a test pins.
+- An unset credential warns at startup through `TicketProvider.credential_envs`; the provider names its own variables. **Do not** add a provider-name ternary. Resolution is the repo's. Keep it in step with `credential_env_names`, which a test pins.
 
 ## `devdone=` pill — the ticket provider is the one auxiliary (read-only) state source
 
 The pill needs `repo_tickets(...) != "none"` and a PR-body delivery footer. Use footers only (`provider.parse_footers`), never a branch slug or bare mention. The `{provider, tickets, fetched_at}` block is cached in the PR JSON under `ticket`.
 
-`_prefetch_linear_blocks` decides refetch or carry-forward per PR (footer-id change or TTL) and resolves the union of due ids through `provider.fetch_states`, before the write loop. **Do not** fall back to a per-PR fetch fan-out. `title` never feeds a decision. `_track_dev_done` raises the pill only when every delivered ticket equals `provider.dev_done_value(...)`, casefolded. The pill never sends.
+`_prefetch_linear_blocks` decides refetch or carry-forward per PR (footer-id change or TTL) and resolves the union of due ids through `provider.fetch_states`, before the write loop. A per-source failure isolates to its own ids. **Do not** fall back to a per-PR fetch fan-out. `title` never feeds a decision. `_track_dev_done` raises the pill only when every delivered ticket equals `provider.dev_done_value(...)`, casefolded. The pill never sends.
 
 ## done-on-merge — the daemon's only sanctioned tracker *writes*, dispatched per provider
 
 Opt-in via `tickets.close_on_merge`. `_transition_merged_tickets` dispatches on `provider.name`, fired on `_is_post_merge_stale` independent of teardown. Each writer is guarded by a per-run marker in `pill_state`, viewer-gated, idempotent and logged.
 
-- Linear: `issueUpdate` to `merge_done`. Skip unless assigned to the API-key `viewer`, or if already at target or canceled (both are `completed`, so name equality decides). Cache the viewer id and team state maps.
+- Linear: `issueUpdate` to `merge_done`. Skip unless assigned to the API-key `viewer`, or if already at target or canceled (both are `completed`, so name equality decides). Cache the viewer id and team state maps; fetch the viewer lazily.
 - GitHub: `gh issue close` on each delivered issue still open and assigned to the auth login.
 - Jira: REST transitions API.
 - Trello: move the card to the list named `merge_done` (no default). Skip unless I'm a member.
@@ -107,7 +107,7 @@ A PR whose daemon-launched `cockpit new --pr` child failed has no worktree, henc
 - Ask through the `TicketProvider`, never a provider name. `whoami` runs first. `verify_scopes` runs only on a pass and asks about the declared `tickets.keys` / `tickets.board`, never for a listing, because a paginated listing can push a scope onto page two and report it missing.
 - `None` and `[]` stay distinct into the report. `unknown_scopes is None` renders as "not checked", never "all fine".
 - Report a credential by env var NAME, as `bool(os.environ.get(name))`. A value never enters the report.
-- `lib/mcp.py` probes the declared MCP server through `claude mcp list`, cockpit's one probe, allowed because it gates nothing. It returns **None** for "couldn't read it", never `{}`. `_mcp_verdict` reports "not listed" as a probable miss, never a verdict. Run it in the repo's cwd, deduped per cwd across a bucket. **Do not** let it reach a tick, a cell, or any gate.
+- `lib/mcp.py` probes the declared MCP server through `claude mcp list`, cockpit's one probe, allowed because it gates nothing. It returns **None** for "couldn't read it", never `{}`. `_mcp_verdict` reports "not listed" as a probable miss, never a verdict. Run it in the repo's cwd, deduped per cwd across a bucket, and skipped for a repo declaring no server. **Do not** let it reach a tick, a cell, or any gate.
 - The check is read-only and not `--dry` gated. It writes no cell, pill, `pill_state` or tracker state.
 - `check_bucket` has one `on_repo` hook, read by `CheckProgressScreen`, for progress and cancel. Push the overlay on the UI thread before the worker starts. Cancel by raising out of the hook. **Do not** use `worker.cancel()`, which stops only a queued worker. A cancelled run pushes **no report**.
 - Check per repo, not per credential, so a repo whose `tickets` block overrides the org's is reported. `c` on an empty inbox checks every bucket.
