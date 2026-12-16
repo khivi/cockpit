@@ -31,7 +31,7 @@ _TIMEOUT_SECONDS = 10
 
 
 def parse_jira_footers(body: str) -> list[str]:
-    return [k for k, _ in parse_jira_footer_links(body)]
+    return list(dict.fromkeys(k.upper() for k in JIRA_FOOTER_RE.findall(body or "")))
 
 
 def parse_jira_footer_links(body: str) -> list[tuple[str, str]]:
