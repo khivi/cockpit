@@ -43,6 +43,7 @@ from cockpit.tui.widgets.worktree_table import (
     HEADER_KEY_PREFIX,
     ICON_PR_MUTED,
     ICON_PR_NUDGE,
+    ICON_PR_REVIEW,
     ROW_INDENT,
     SNOOZED_CAP,
     WorktreeTable,
@@ -1548,6 +1549,26 @@ def test_a_snoozed_row_still_shows_its_mute(cache_dir):
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
     cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
     assert cell.plain == _ws("both", glyph=ICON_PR_MUTED)
+
+
+@pytest.mark.covers("table.review-glyph~1")
+def test_coworker_pr_shows_review_glyph_below_mute_and_snooze(cache_dir):
+    def row(name, **cells):
+        wt = _wt(path=name, branch=f"khivi/{name}", branch_prefix="khivi/")
+        for stem, value in cells.items():
+            cache_mod.cwd_cache(stem.replace("_", "-"), wt.path).write_text(value)
+        return wt, worktree_cells(wt, "r", None, "none", show_tickets=False)[0].plain
+
+    wt, plain = row("theirs", pr_author="alice")
+    assert plain == _ws("theirs", glyph=ICON_PR_REVIEW)
+    assert row_tooltips(wt, "r", "none", show_tickets=False)[0].startswith(
+        "Reviewing @alice's PR"
+    )
+    assert row("mine")[1] == _ws("mine")
+    assert row("hushed", pr_author="alice", pr_muted="muted")[1] == _ws(
+        "hushed", glyph=ICON_PR_MUTED
+    )
+    assert row("napping", pr_author="alice", pr_snoozed="snoozed")[1] == _ws("napping")
 
 
 @pytest.mark.covers("table.status-slot~1")
