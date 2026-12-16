@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.17.0](https://github.com/khivi/cockpit/compare/v4.16.0...v4.17.0) (2026-12-16)
+
+
+### Features
+
+* **tui:** show 👓 on coworker PR rows ([#713](https://github.com/khivi/cockpit/issues/713)) ([b9dd04f](https://github.com/khivi/cockpit/commit/b9dd04fcca3fc211e0d7060500f6def8073d4a96))
+
 ## [4.16.0](https://github.com/khivi/cockpit/compare/v4.15.0...v4.16.0) (2026-12-15)
 
 
