@@ -16,7 +16,7 @@ paths:
 - **Do not** re-add an alias arg or guess the provider from a sibling field.
 - Resolve per field: repo block, global block, default. Provider selection uses `_tickets_block`, where the repo's whole block wins.
 - `tickets::provider_for(cfg, repo_entry)` returns the `TicketProvider`, the single source for `dev_done_value`, `parse_footers`, `fetch_states`, `fetch_titles` and `narrow_repos`. **Do not** add `provider == "github" ? …` ternaries. Add a `TicketProvider` field.
-- `spawn.py` picks the prompt from `_TICKET_PROMPTS`, a `(mode, provider)` table. It reads `repo_tickets`, **never** the global `tickets()`, and runs **after** every routing hop, or it resolves the cwd's repo, not the target's; the ticket-key routing gate is per-repo for the same reason. With no matching pair it falls to `_plan_only_prompt(..., source=…)`. **Do not** drop the `source` slot.
+- `spawn.py` picks the prompt from `_TICKET_PROMPTS`, a `(mode, provider)` table (add a provider by adding its pair). It reads `repo_tickets`, **never** the global `tickets()`, and runs **after** every routing hop, or it resolves the cwd's repo, not the target's; the ticket-key routing gate is per-repo for the same reason. With no matching pair it falls to `_plan_only_prompt(..., source=…)`. **Do not** drop the `source` slot.
 - Credentials are env-only. Config, warnings, logs and errors name the variable, never the value.
 - `start_label` is the one spawn-time tracker write (GitHub, opt-in, best-effort).
 - `linear_team_keys` is provider-neutral, since Jira declares `keys` too. Pair it with the resolved provider.
@@ -43,8 +43,8 @@ paths:
 **Per-org credentials come from the env-name indirection** (`_tickets_field`), so an org block covers its members.
 
 - Identity caches key on the resolved secret (`_secret_fingerprint`), not the variable name, or org B reads org A's viewer id.
-- Spawned sessions get no ticket credentials. `_bg_spawn_pr` passes the env minus `config.credential_env_names(cfg)`, because a `review_prs` session runs over an untrusted diff. Strip by resolved name, never a prefix guess, and touch nothing else.
-- The first-turn prompt states the repo's tracker identity (`spawn.py::_tickets_block`) and names no credential variable.
+- Spawned sessions get no ticket credentials. `_bg_spawn_pr` passes the env minus `config.credential_env_names(cfg)`, because a `review_prs` session runs over an untrusted diff. Strip by resolved name, never a prefix guess, and touch nothing else (`PATH`, `COCKPIT_HOME`, `CMUX_*` pass through).
+- The first-turn prompt states the repo's tracker identity (`spawn.py::_tickets_block`), since a session cannot derive it, and names no credential variable.
 - An unset credential warns at startup through `TicketProvider.credential_envs`; the provider names its own variables. **Do not** add a provider-name ternary. Resolution is the repo's. Keep it in step with `credential_env_names`, which a test pins.
 
 ## `devdone=` pill — the ticket provider is the one auxiliary (read-only) state source
@@ -59,7 +59,7 @@ Opt-in via `tickets.close_on_merge`. `_transition_merged_tickets` dispatches on 
 
 - Linear: `issueUpdate` to `merge_done`. Skip unless assigned to the API-key `viewer`, or if already at target or canceled (both are `completed`, so name equality decides). Cache the viewer id and team state maps; fetch the viewer lazily.
 - GitHub: `gh issue close` on each delivered issue still open and assigned to the auth login.
-- Jira: REST transitions API.
+- Jira: REST transitions API, since Jira moves by transition.
 - Trello: move the card to the list named `merge_done` (no default). Skip unless I'm a member.
 
 Never cache a failed identity fetch. A failed write clears the marker to retry. Any future daemon tracker write must be opt-in, viewer-gated, idempotent and logged.
@@ -71,7 +71,7 @@ A PR whose daemon-launched `cockpit new --pr` child failed has no worktree, henc
 - **The child writes its own verdict.** `spawn.py::main` wraps `_run` for `--pr` only. A failure writes `$COCKPIT_RUNTIME_DIR/spawn-results/<repo>__<N>.json` (`lib/spawn_results.py`) with a consecutive `failures` count. A success deletes it. **Do not** write one for another source mode.
 - **Key by the repo's nwo plus the PR number**, as `NudgePref` does. The config `name` is the fallback when `gh` cannot say, so the daemon matches either. **Do not** key by number alone.
 - **Machine-local**, in the runtime dir and never `$COCKPIT_HOME`, for the `seed_queue` reason. `tests/conftest.py::_isolate_runtime_dir` redirects `spawn_results.STATE_DIR`.
-- **Only the daemon writes the cache and retires markers.** `orchestrators/spawn_failures.py` is shaped like `ticket_inbox`: the per-repo pass `add()`s, `publish()` drains once, only when `only_repo is None`. **Do not** add a network call.
+- **Only the daemon writes the cache and retires markers.** `orchestrators/spawn_failures.py` is shaped like `ticket_inbox`: the per-repo pass `add()`s, `publish()` drains once, only when `only_repo is None`. The title comes from `ctx.prs`. **Do not** add a network call.
 - **Retire** a marker when its PR is no longer open or its branch has a worktree. A repo that did not report keeps its markers. `iter_pending` returns `None` for "couldn't list" and `[]` for none, and `None` writes nothing. `SpawnFailures.partial` suppresses the write, as `TicketInbox.partial` does.
 - **`SpawnFailuresScreen` and `#header-failures` read the payload only.** The segment is auto-width and absent at zero, so **do not** give it a `1fr` or place it right of `#header-status`. Feed the count from `app._render_table`, never `_refresh_footer_caps`, which runs on every arrow key. Text passes `strip_control`.
 - **Do not** add a retry or back-off here. That is `_bg_spawn_pr`'s in-flight guard.

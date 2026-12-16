@@ -12,7 +12,7 @@ paths:
 
 `lib/events.py::watch_workspace_events` only kicks the fast tick, which re-derives everything. Gate on `has_capability("events.v1")` plus `is_cmux()`. **Do not** feed an event into a decision, a cell, or the slow tick.
 
-- Subscribe to `workspace.created` and `workspace.closed` only: `sidebar.metadata.*` and `workspace.renamed` make the daemon ring its own doorbell. Debounce via `_events_pending`.
+- Subscribe to `workspace.created` and `workspace.closed` only: `sidebar.metadata.*` and `workspace.renamed` make the daemon ring its own doorbell. Debounce in the app: an event during a fast tick sets `_events_pending`, and `_run_fast`'s `finally` kicks once more.
 - **Do not** grow cmux's resume-bookmark cursor file into inventory or route it through `cache.py`.
 - `on_unmount` `killpg`s the child, because killing the leader leaves a grandchild holding the stdout pipe. Give up after `_MAX_FAST_EXITS` quick exits.
 - The one payload read is the sidebar X (`_closed_workspace` to an optional `on_closed`). Nothing caches it. A raising `on_closed` is logged, not fatal.
@@ -28,7 +28,7 @@ paths:
 - A ref with no native state is covered by `_screen_signals_idle`. Turn running: ask the transcript (`lib/transcript.py::turn_in_flight`, only a definite `False` passes, union over every session at the cwd, cwd threaded in by the caller). **Do not** use the screen for that, because `-- INSERT --` tracks composer focus, not turn state. Choice pending: ask the screen (a marker (`Enter to select`, `Esc to cancel`, `to navigate`) refuses, `-- INSERT --` must be present, the prompt line must be empty). It feeds only the self-heal, is cmux-only, and fails closed. **Do not** let the transcript reach the send gate: a running turn and a pending permission both look like one unanswered `tool_use`.
 - The hook's liveness guard matches `cmux workspace list --json` (UUIDs), not `cmux list-workspaces` (refs only), which would exit 0 for every session. **Do not** stub that listing with a `workspace:N` id.
 - `_idle_skip_reason(status_lines)` is the one verdict, in the order `nudge_if_idle` applies. `rest_skip_reason(ref)` wraps it for display callers. **Do not** re-derive it at a call site.
-- `cmux.one_line` runs inside `nudge_if_idle`, because `cmux send` turns newlines into Enter and submits a truncated prompt. **Do not** re-implement it per call site. Hence the `a` modal is an `Input`, never a `TextArea`.
+- `cmux.one_line` runs inside `nudge_if_idle`, before the `dry` print, because `cmux send` turns newlines into Enter and submits a truncated prompt. **Do not** re-implement it per call site. Hence the `a` modal is an `Input`, never a `TextArea`.
 - `cmux.deliver_followup` types a spawn's seeded body and confirms it on screen before Enter, because `claude_code=` registers before Claude Code takes input. Retry until `_screen_shows` finds the body's leading characters. A body that never appears is reported and gets no Enter. Verification fails open when the screen is unreadable or the needle was already present: `_screen_shows` returns `None`, not `False`, when it cannot see. `_FOLLOWUP_SEND_ATTEMPTS` is 2, because a re-send whose predecessor landed stacks a second copy. **Do not** raise it for a slow spawn.
 - The echo covers only the first `_FOLLOWUP_ECHO_PREFIX_CHARS`, so `_warn_if_body_garbled` re-checks via `transcript.submitted_body`. It warns and does not `_queue_retry`, because a garbled body still reached the session. No matching record is never corruption. **Do not** widen the needle to the whole body. What drops bytes is unidentified.
 - With the `/cockpit-seed` template installed, `deliver_followup` writes the body under `$COCKPIT_RUNTIME_DIR/seed-bodies/` (`lib/seed_bodies.py`) and types only `/cockpit-seed <id>`. **Do not** add a second token path at a call site. Absent template (a stat of the file) or unwritable store falls back to typing the body. A read never deletes. The template carries no lead line. `write` prunes on `RETAIN_SECONDS`, past `seed_queue.STALE_SECONDS`. Validate the id before it names a file.
@@ -40,7 +40,7 @@ paths:
 - **Do not** give `cmux.py::render_diff` a `workspace=`/`keep_surface=` pair: it has one caller and names neither `--workspace` nor `--surface` and passes the environment untouched.
 - It takes exactly one of `patch=` (stdin, the only way to show a PR) or `source=` (cmux's `unstaged`/`staged`/`branch`/`last-turn`). **Do not** reimplement a git source, add an in-overlay renderer or add a `delta` dependency.
 - Pass `--layout unified`, `--cwd` and the subprocess `cwd`. `"diff"` is in `_CMUX_ONLY_VERBS`. Comments stay local to cmux.
-- `_move_diff_to_caller_pane` resolves the caller (never a target) with one `tree` call. Every failure is silent and degrades to the split.
+- `_move_diff_to_caller_pane` re-homes the viewer as a tab in the caller's pane. It resolves the caller (never a target) with one `tree` call. Every failure is silent and degrades to the split.
 - `close_diff_viewers` recognises a viewer by the `cmux-diff-viewer://` scheme, never by title, and closes by UUID, only on `--ack`.
 - Default to the PR diff. With no PR, fall back to a local diff and name the substitution. On a `MAIN_BRANCHES` branch use `--unstaged`, not `--branch`, which against `origin/HEAD` shows only unpushed commits. Key it on the branch, not a dirty tree.
 - Use bare `gh pr diff`, so no daemon is needed. The cache supplies only the title's PR number (`find_pr_payload_for_cwd`). A source flag reaches no network.
@@ -74,7 +74,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 `cockpit/broadcast.py` is a one-shot gesture. **Do not** give it its own send path, idle check, cell or `pill_state`. Extend `nudge_if_idle`.
 
 - `--repo` and `--worktree` filter the one loop. **Never** make either a second scope.
-- Only `--worktree` queues a busy ref in `ask_queue` (how one agent hands a line to a sibling's session): the queue holds one marker per ref, so a wider fan-out would overwrite a pending `a` line.
+- Only `--worktree` queues a ref refused as busy (`cmux.rest_pending`) in `ask_queue` (how one agent hands a line to a sibling's session): the queue holds one marker per ref, so a wider fan-out would overwrite a pending `a` line.
 - `--repo` matches workspace cwds against the repo's own `worktrees()` via `_repo_paths`. Name the repo by `_repo_label`, casefolded. An unknown name exits 2 and lists the repos. **Do not** accept the path basename, which is `.bare` for every bare clone.
 - `--worktree` is an exact cwd match, not a prefix and not a single ref, since a `use_worktree: false` repo hosts several sessions at one cwd. A non-directory exits 2, and it excludes `--repo`. Neither scope, nor the unscoped path, reads config, because broadcast reaches unmanaged workspaces.
 
@@ -82,7 +82,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 `NudgePref` persists one JSON file per PR at `$COCKPIT_HOME/cache/nudges/<owner>_<name>__<number>.json`, keyed by the git `owner/name` as the PR cache files are (`cache.repo_slug`, `RepoCycle.key`). Every entry point threads it, including `_resolve_row_pref` (via `_cache_repo_name`, not the config `name`) and `cockpit nudge`'s `_resolve_pr`, which exits 2 rather than fall back to a bare number.
 
-- Keyed by number alone, two repos' PR #10 share a file. **Do not** add a call site that invents a key without a repo. **Do not** default `repo_name` to `""`.
+- Keyed by number alone, two repos' PR #10 share a file: a mute silences both, and each cycle wakes the other's snooze. **Do not** add a call site that invents a key without a repo. **Do not** default `repo_name` to `""`.
 - A bare name collides for a fork and its upstream, or one name in two orgs. **Do not** key by `repo_nwo(...)[1]` alone.
 - `load_pref` falls back to a bare-name `<name>__<number>.json`, then a legacy `<number>.json`, and never unlinks either, since several repos may read it. The slow tick drops bare-name PR snapshots (`drop_bare_name_pr_caches`) and rewrites them under the owner key.
 - A worktree with no PR gets no pref and no nudge. `_refresh_orphan` applies pills only. **Do not** answer "an abandoned worktree should nag" with a send. Use a derived cell.

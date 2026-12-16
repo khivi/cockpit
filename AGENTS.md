@@ -8,7 +8,7 @@ This is a public repository. **Never** include any of these in commits, PRs, cod
 - Internal Slack channels, wiki URLs, tool links, hostnames, service names, infra identifiers
 - Customer names or company-specific identifiers
 
-In commits and PRs, say what changed and why, not which ticket tracks it; reference public GitHub issues only. Before you commit, scan for what gitleaks cannot catch: your team's ticket prefixes, and `@firstname` references that are not GitHub handles.
+In commits and PRs, say what changed and why, not which ticket tracks it; reference public GitHub issues only. If the context needs an internal ticket, summarize the requirement. Before you commit, scan for what gitleaks cannot catch: your team's ticket prefixes, and `@firstname` references that are not GitHub handles.
 
 ## Worktree discipline
 
@@ -63,10 +63,10 @@ Each cycle re-reads `git worktree list` and cmux's workspace list. Only PR paylo
 - **Claude footprint:** `setup` idempotently writes the statusLine command, idle-pill hooks, command templates under `~/.claude/commands/` and cmux's `sidebar.showPullRequests`, each inverted by `teardown_claude_integration`.
 - **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no plugin, marketplace or self-update path. The version is static in `pyproject.toml`, and `preflight._warn_cockpit_not_on_path` only warns.
 - **`_COCKPIT_HOOKS` is exactly six hooks**, listed in `.claude/rules/config.md`, each with a reader in `idle-pill`. **Do not** add one without a reader. `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names.
-- **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python` so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `config.repin_interpreter_if_stale` re-pins at `watch` startup.
+- **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python`, which maps a brew `Cellar/<formula>/<version>` interpreter to its unversioned `opt/<formula>` symlink so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `config.repin_interpreter_if_stale` re-pins at `watch` startup, rewriting only the interpreter prefix and its `-P`.
 - **`-P` stays**, because both commands run in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it (`_repin_text` adds it to older pins). `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit. Its `python3` helpers run with `-I` for the same reason.
 - **Slash commands are user commands, not a plugin.** A `cockpit/claude_commands/*.md` template documents the CLI and **never** reimplements it. `parse_args` **errors** on a bare `--context`, because an unexpanded flag means the substitution failed: **do not** teach the CLI to synthesize its own context. Templates install as flat hyphenated files, since colon-namespacing is plugin-only. hatchling ships only VCS-tracked files, so `git add` a new template.
-- **Cockpit ships no agent skill.** **Do not** add one for a gesture the daemon already sends a command for (`DIFF_COMMENTS_NUDGE`).
+- **Cockpit ships no agent skill.** **Do not** add one for a gesture the daemon already sends a command for: it delivers review notes by sending the literal `DIFF_COMMENTS_NUDGE`, which a typed command serves.
 
 ### Only the daemon writes the cache; renderers read
 
@@ -83,7 +83,7 @@ Key every flat cell by worktree path (`cache.py::cwd_cache`) or session id. **Ne
 - Use the worktree, not repo+branch: only the path is held by all three renderers (TUI, starship, `restamp_pref`).
 - The path travels in the PR payload (`write_pr_cache`'s `cwd`), because `republish_pr_caches_from_disk` has only the JSON. Dedup per worktree.
 - A PR with no local worktree writes no cells, but its JSON snapshot is still written.
-- `find_pr_payload_for_cwd` prefers the snapshot stamped with this worktree and falls back to a branch match only among unstamped payloads. Callers pass the worktree root, never the shell cwd.
+- `find_pr_payload_for_cwd` prefers the snapshot stamped with this worktree and falls back to a branch match only among unstamped payloads. A snapshot stamped with another worktree is that worktree's. Callers pass the worktree root, never the shell cwd.
 - A stamp is live only while the worktree holds the snapshot's branch, because a checkout away leaves it behind. Both readers match the branch too, and the fast tick hands `republish_pr_caches_from_disk` the branch each worktree holds. **Never** trust a `cwd` stamp alone.
 
 ### `$COCKPIT_HOME` may be inside a file-sync folder — write pid-scoped, warn on conflicts
@@ -93,15 +93,15 @@ Key every flat cell by worktree path (`cache.py::cwd_cache`) or session id. **Ne
 
 ### Machine-local runtime state lives in `$COCKPIT_RUNTIME_DIR`, never `$COCKPIT_HOME`
 
-`config.COCKPIT_RUNTIME_DIR` owns `PID_FILE`, `daemon_signal.STATE_DIR` and `seed_queue.STATE_DIR`. These files key on local cmux refs, so under a synced home machines would fight over one pidfile, drain each other's close queue and type each other's prompts.
+`config.COCKPIT_RUNTIME_DIR` owns `PID_FILE`, `daemon_signal.STATE_DIR` and `seed_queue.STATE_DIR`. It does not follow `COCKPIT_HOME`. These files key on local cmux refs, so under a synced home machines would fight over one pidfile, drain each other's close queue and type each other's prompts.
 
 - **Not** `$TMPDIR` (the pidfile is an IPC rendezvous and `TMPDIR` resolves per launch context) or a hostname stamp (`gethostname()` drifts on macOS).
 - Name the legacy files, never read or delete them: reading honours a close from an unknown machine, and another machine may still use them.
-- Tests set the env var, not only module attributes, because fixtures reload `lib.config`. The two `COCKPIT_HOME`-inspecting `preflight` warnings need a hermetic home.
+- Tests set the env var, not only module attributes, because fixtures reload `lib.config`, and fixtures isolating only `COCKPIT_HOME` do not cover the runtime dir. The two `COCKPIT_HOME`-inspecting `preflight` warnings need a hermetic home.
 
 ### Config surface has three faces — keep them in sync
 
-`cockpit/lib/config.py` is the authoritative reader. Its mirrors are `cockpit/config.example.json` (documentation only, never installed) and `docs/config.md`. Provider ticket fields also flow through the provider's `CONFIG_FIELDS`. Update all three in the same PR. `tests/test_config_faces.py` fails on a key `config.py` reads, or a `CONFIG_FIELDS` entry, with no `docs/config.md` row.
+`cockpit/lib/config.py` is the authoritative reader. Its mirrors are `cockpit/config.example.json` (documentation only, never installed) and `docs/config.md`. Provider ticket fields also flow through the provider's `CONFIG_FIELDS`. Update all three in the same PR. `tests/test_config_faces.py` fails on a key `config.py` reads, or a `CONFIG_FIELDS` entry, with no `docs/config.md` row. Prose and the example's coverage stay unchecked.
 
 ## Dev setup and common commands
 
@@ -126,13 +126,13 @@ pre-commit run zizmor --all-files   # after touching .github/
 - **`COCKPIT_RUNTIME_DIR`** → `cockpit.pid` and `close-requests/`. It does not follow `COCKPIT_HOME`. If shared, every `cockpit close` routes into the dev build and runs the real `teardown`.
 - **`TMPDIR`** → flat cells live under `tempfile.gettempdir()`, so isolating only the home leaves the fast tick repainting the live footer.
 - **`tool: none`** → every cmux write becomes a no-op through the existing gates. **Not** a dev-only code branch.
-- **`--dry`** → also suppresses cache writes, so snapshot mode copies the real PR JSONs in. It covers what `tool: none` misses: `_maybe_autoclose` (removes worktrees, `git branch -D`) and tracker writes. It gates the reconcile cycle (`ctx.dry`), the fast tick (`state["dry"]`) and the TUI row keys that reach outside (`n`/`f`/`h`/`a`, via `_blocked_by_dry`), not `c`/`C` (they only enqueue) or `m`/`z`. **Do not** narrow it back to the cycle.
+- **`--dry`** → also suppresses cache writes, so snapshot mode copies the real PR JSONs in. It covers what `tool: none` misses: `_maybe_autoclose` (removes worktrees, `git branch -D`) and tracker writes. It gates the reconcile cycle (`ctx.dry`), the fast tick (`state["dry"]`) and the TUI row keys that reach outside (`n`/`f`/`h`/`a`, via `_blocked_by_dry`), not `c`/`C` (they only enqueue) or `m`/`z` (they touch only `COCKPIT_HOME`). **Do not** narrow it back to the cycle.
 
 `dev.sh` forces `--dry` onto every `watch`. **Do not** re-hardcode `dry=False` in `cockpit.py` or add a second dev-only suppression path. It refuses `setup` (bakes a dying `.venv/bin/python`), `new` and `close` (`tool: none` and `--dry` do not gate git, and its config points at real repos). **Do not** add a subcommand that mutates through git without a refusal beside it.
 
 ### `.claude/skills/` is repo-local dev tooling — never an install target
 
-Nothing in `.claude/skills/` ships in the wheel (`packages = ["cockpit"]`) or owes a teardown inverse, so do not confuse it with cockpit's `~/.claude` footprint. A skill wraps a command instead of reimplementing it. Keep its `description` under 250 bytes (it loads into every session) and set `allowed-tools` to least privilege. A skill fits only a judgment nothing else can enforce (`coverage-audit` guards `COVERAGE_FLOOR`, which no hook can). **Do not** put a rule here that a hook, a test, or this file would hold better.
+Nothing in `.claude/skills/` ships in the wheel (`packages = ["cockpit"]`) or owes a teardown inverse, so do not confuse it with cockpit's `~/.claude` footprint. A skill wraps a command instead of reimplementing it. Keep its `description` under 250 bytes (it loads into every session, so put the procedure in the body) and set `allowed-tools` to least privilege. A skill fits only a judgment nothing else can enforce (`coverage-audit` guards `COVERAGE_FLOOR`, which no hook can). **Do not** put a rule here that a hook, a test, or this file would hold better.
 
 ### `.github/workflows/tag.yml`'s checkout must keep its credentials
 
@@ -159,7 +159,7 @@ Branch protection plus a repository ruleset guard `main`, so a plain `gh pr merg
 - A plan for a behaviour change lists the bullets it adds or bumps (`<id>~<rev>`), what is out of scope, and the open questions, before any code, so the design review judges the promises, not the diff.
 - Bump `~<rev>` only when a bullet's claim changes: every test still claiming the old revision fails until re-checked.
 - `(untested: <reason>)` waives a bullet nothing runnable can assert. Adding one is a deliberate edit to `WAIVED_COUNT`. A test claiming a waived bullet fails.
-- A claim proves a guard exists, not that it is strong. `spec-audit` is the advisory check and never gates a merge.
+- A claim proves a guard exists, not that it is strong. `spec-audit` is the advisory check: it proposes, never edits, and never gates a merge.
 - **Do not** generate the spec from the markers, because that reviews nothing.
 
 `docs/specs.md` covers the procedure.

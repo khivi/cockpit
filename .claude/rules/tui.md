@@ -22,7 +22,7 @@ paths:
 - An ellipsized cell **must** keep its full text on its tooltip (`row_tooltips`).
 - `pr-nudge` gives 🔔 and is `PR.nudge_issue`, so bell and nudge cannot disagree. Mute (🔇) wins. `pr-snoozed` gives fold membership and no glyph.
 - Every cell naming something on the web is an OSC 8 hyperlink (`worktree_table.py::_cell_links` / `_apply_links`). **Never** link a blank cell. **No underline and no click handler**: a `DataTable` handler would collide with row select or Focus, so `p` and `t` stay the keyboard route. `CI` links to `<pr-url>/checks`.
-- The ticket URL **must** be cached: the daemon writes it every cycle, `None` included and on carried blocks, into the `ticket` block's `url` (`cycle._stamp_ticket_urls`), because three providers expose it only in the PR body's footer. **Do not** resolve a missing link in `worktree_table.py`. `t` reads the cached string first (`app._open_ticket_url`), so key and click agree.
+- The ticket URL **must** be cached: the daemon writes it every cycle, `None` included and on carried blocks (the ticket id decides carry-versus-rebuild), into the `ticket` block's `url` (`cycle._stamp_ticket_urls`), because three providers expose it only in the PR body's footer. **Do not** resolve a missing link in `worktree_table.py`. `t` reads the cached string first (`app._open_ticket_url`), so key and click agree. The tooltip names the destination; `test_links_survive_all_the_way_into_terminal_output` pins that Textual still emits the escape.
 
 ### Row actions
 
@@ -48,7 +48,7 @@ paths:
 
 ### `a` ask and `A` ask-snoozed
 
-- `a` is the one manual send. `AskScreen` routes through `cmux.nudge_if_idle` with no `pref_key`, so it overrides mute and snooze but honours every idle guard. **Do not** add a manual nudge key with a canned message. **Do not** re-attach diff comments.
+- `a` is the one manual send. `AskScreen` routes through `cmux.nudge_if_idle` with no `pref_key`, so it overrides mute and snooze but honours every idle guard. **Do not** add a manual nudge key with a canned message. **Do not** re-attach diff comments. It writes no cell or pill.
 - The modal is an `Input`, **never** a `TextArea`, or a multi-line box submits several truncated prompts.
 - On a repo header `a` addresses the whole repo, matching by cwd (see Shared rules) and excluding the daemon's own.
 - A partial send keeps the draft and retries only the refs that missed. A refusal keeps the text and names its cause from `skips`. A merely busy session queues the line (see `.claude/rules/cmux.md`).

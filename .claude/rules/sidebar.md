@@ -18,6 +18,7 @@ cmux resolves a branch to a PR by name alone, so it shows the first of several P
 
 - The `pr` pill is the one pill that names the PR. `draft`, `state` and the four `ci_*` kinds are still emitted, but their `_CMUX_RENDERERS` entries are `None`. **Do not** re-enable any without turning the `pr` pill off.
 - Keep `"ci"` in `ACTIONABLE_KEYS` although nothing writes it: it sweeps stale pills. `PR_KEY` is in `_PR_PILL_CLEAR_KEYS` but not `ACTIONABLE_KEYS`, so `clear_pr_pills` clears what `apply_pills` wrote.
+- CI rides the pill as a trailing glyph, and a non-passing build takes the colour.
 - Put the emoji in the value, not `set-status --icon`. The renderer contract is a `(key, value, color)` 3-tuple.
 - Emit it for every state including OPEN, so no pill means no tracked PR. **Do not** spawn pills for untracked workspaces.
 - `lib/cmux_config.py` edits `~/.config/cmux/cmux.json` as text, because the file is JSONC and a `json` round-trip strips comments. A trailing `MARKER` comment owns the line, so `teardown` undoes only its own edit. A file already reading `false` is the user's: no marker. Skip any layout the edit cannot prove by re-parsing, and print a by-hand instruction.

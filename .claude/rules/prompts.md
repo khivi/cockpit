@@ -15,7 +15,7 @@ A Slack permalink classifies as `slack` mode, user-initiated only. The codename 
 
 Prompts render via `templates.render(name, **slots)`. Templates hold static prose and `{slots}` only; the Python builder owns control flow and builds conditional blocks as slots. A missing slot raises `KeyError`. **Do not** re-inline prose into Python lists or add conditionals to a `.txt`. hatchling ships only VCS-tracked files, so `git add` new templates.
 
-`plan_tail.txt` and the `plan_only.txt` fallback tell the session to write `plan.md`, so the gate's no-code rule must carve that file out. **Do not** teach it to commit the file. `spawn.py::resolve_worktree` writes a root-anchored `plan.md` line into the repo's local `info/exclude` (`git.py::exclude_plan_file`), since spawned repos lack our `.gitignore`. **Do not** exempt it inside `count_dirty`, and **do not** write it into a repo's `.gitignore`. **Do not** promote it to a cache cell, config field, or anything the daemon reads, because a session might not have written it.
+`plan_tail.txt` and the `plan_only.txt` fallback tell the session to write `plan.md`, so the gate's no-code rule must carve that file out. **Do not** teach it to commit the file. `spawn.py::resolve_worktree` writes a root-anchored `plan.md` line into the repo's local `info/exclude` (`git.py::exclude_plan_file`), since spawned repos lack our `.gitignore`. That keeps it out of `git add -A` and the close guard's dirty count. **Do not** exempt it inside `count_dirty`, and **do not** write it into a repo's `.gitignore`. **Do not** promote it to a cache cell, config field, or anything the daemon reads, because a session might not have written it.
 
 ## The one cache exception: session-scoped cells (written outside the daemon)
 

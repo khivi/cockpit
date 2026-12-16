@@ -7,9 +7,9 @@ paths:
 
 ## Trunk-headed PRs get a synthesized branch
 
-`gh.py::pr_worktree_branch(number, head, base)` is the single normalizer. Apply it at the four join points, which must agree: `_pr_from_node`, `resolve_pr_branch` (fetches `refs/pull/N/head`, never touching local `main`), `list_open_pr_heads`, and `_relevant_pr_query`/`_collect_nodes`. `branch_label` strips the token. **Do not** thread `headRefName` straight into a worktree branch.
+`gh.py::pr_worktree_branch(number, head, base)` is the single normalizer: a head in `MAIN_BRANCHES` becomes `pr-<N>-<base-slug>`, else the head verbatim, so a `main`/`master` head never becomes the worktree branch. Apply it at the four join points, which must agree: `_pr_from_node`, `resolve_pr_branch` (fetches `refs/pull/N/head`, never touching local `main`), `list_open_pr_heads`, and `_relevant_pr_query`/`_collect_nodes`. `branch_label` strips the token. **Do not** thread `headRefName` straight into a worktree branch.
 
-A cross-repo head the user did not author (`foreign_fork=True`) is renamed the same way, because verbatim it could name a local branch the user owns and the fetch would fast-forward it onto the fork. `_pr_from_node` drops such PRs before naming; `resolve_pr_branch` and `list_open_pr_heads` pass the flag.
+A cross-repo head the user did not author (`foreign_fork=True`) is renamed `pr-<N>-<head-slug>`, because verbatim it could name a local branch the user owns and the fetch would fast-forward it onto the fork. `_pr_from_node` drops such PRs before naming; `resolve_pr_branch` and `list_open_pr_heads` pass the flag. The user's own fork PR keeps its head name.
 
 ## A null `reviewDecision` is not "no approval" — `gh.py::_review_decision` falls back to the reviews
 

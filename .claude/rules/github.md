@@ -20,7 +20,7 @@ The alias returns the newest PR in any state, so `gh._pr_rank` prefers OPEN befo
 
 - `""` means "state no host" (github.com, unparsable remote), and `gh_env("")` returns None, identical to the host-unaware call. A wrong host is worse than the default.
 - `_graphql`'s `host` is required, so each new call site must choose. Only the two internal phase helpers default it.
-- The login is per host (`gh_self_user(host)`; `self_user_for_host` is the tolerant wrapper), because `PR.mine` gates the nudge, the review-vs-author prompt and the force-push grant. `_prepare_cycle` resolves the host before `self_user`; the reaper resolves it per owning repo (`_my_prefix`).
+- The login is per host (`gh_self_user(host)`; `self_user_for_host` is the tolerant wrapper), because `PR.mine` gates the nudge, the review-vs-author prompt and the force-push grant. `_prepare_cycle` resolves the host before `self_user`; the reaper resolves it per owning repo (`_my_prefix`). Both fall back to the process-wide login, which acts less.
 - `github_issues.py` derives the host at `_gh_json`, its one I/O seam. **Do not** thread it through the fetchers or `TicketProvider` signatures.
 - `preflight._warn_unauthenticated_hosts` is the only detector, since the failure looks like success. It uses `gh auth token --hostname`, never reads the token, and only warns.
 - There is no `host` config field. Add one only for an origin the remote can't name. Known gap: `fetch_run_info`'s `-R <nwo>` is host-blind.
