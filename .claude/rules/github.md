@@ -12,12 +12,6 @@ Cockpit joins PR to worktree, workspace, row and cache by head branch. With two 
 
 The alias returns the newest PR in any state, so `gh._pr_rank` prefers OPEN before `updated_at` and number, matching `cache._pr_payload_rank`. **Do not** rank by number alone.
 
-## Trunk-headed PRs get a synthesized branch
-
-`gh.py::pr_worktree_branch(number, head, base)` is the single normalizer. Apply it at the four join points, which must agree: `_pr_from_node`, `resolve_pr_branch` (fetches `refs/pull/N/head`, never touching local `main`), `list_open_pr_heads`, and `_relevant_pr_query`/`_collect_nodes`. `branch_label` strips the token. **Do not** thread `headRefName` straight into a worktree branch.
-
-A cross-repo head the user did not author (`foreign_fork=True`) is renamed the same way, because verbatim it could name a local branch the user owns and the fetch would fast-forward it onto the fork. `_pr_from_node` drops such PRs before naming; `resolve_pr_branch` and `list_open_pr_heads` pass the flag.
-
 ## `gh api` ignores the cwd — the host is stated per call, never process-wide
 
 `gh api` and `--repo` do not infer the host from the cwd's remote. They answer on the default host with HTTP 200 and an empty result, so `list_relevant_prs` reports success with zero rows.
@@ -30,15 +24,6 @@ A cross-repo head the user did not author (`foreign_fork=True`) is renamed the s
 - `github_issues.py` derives the host at `_gh_json`, its one I/O seam. **Do not** thread it through the fetchers or `TicketProvider` signatures.
 - `preflight._warn_unauthenticated_hosts` is the only detector, since the failure looks like success. It uses `gh auth token --hostname`, never reads the token, and only warns.
 - There is no `host` config field. Add one only for an origin the remote can't name. Known gap: `fetch_run_info`'s `-R <nwo>` is host-blind.
-
-## A null `reviewDecision` is not "no approval" — `gh.py::_review_decision` falls back to the reviews
-
-GitHub returns null on an approved PR when a ruleset declares the required reviewers. Defaulting it to `REVIEW_REQUIRED` hides the `approved` pill.
-
-- A reported decision always wins. The fallback runs only on null.
-- Per reviewer, latest of APPROVED, CHANGES_REQUESTED, DISMISSED wins; COMMENTED and PENDING keep the prior verdict. CHANGES_REQUESTED beats APPROVED across reviewers.
-- Exclude the PR author's reviews and every Bot review, matching `_unaddressed`.
-- Derive it at the one construction site, so `primary_issue`, the `approved` pill, `update_branch_skip_reason` and `wake_signature` agree. **Do not** re-derive approval at a renderer or gate.
 
 ## A superseded workflow run is not a failure — `gh.py::_current_check_suites` drops it
 

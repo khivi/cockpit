@@ -2,7 +2,7 @@
 paths:
   - "cockpit/orchestrators/cycle.py"
   - "cockpit/spawn.py"
-  - "cockpit/lib/{stacks,pills,cmux,cmux_config,colors,git,config,nudges}.py"
+  - "cockpit/lib/{stacks,pills,cmux,cmux_config,colors,git,nudges}.py"
   - "cockpit/tui/widgets/worktree_table.py"
 ---
 
@@ -24,15 +24,6 @@ cmux resolves a branch to a PR by name alone, so it shows the first of several P
 - The write is setup-only and gated on `is_cmux()`. **Do not** move it to `watch` startup, which would override a user who turned the row back on.
 
 cmux shows three card rows before "Show more". Cockpit drops `wip` while `rebase` or `merge` is in flight, because it restates that pill. **Do not** fix a buried pill by reordering `KIND_ORDER`.
-
-## `orgs` is a load-time defaults layer; nothing below `load_config` knows orgs exist
-
-`config.py::apply_org_defaults` merges an org block into each member inside `load_config()`. **Do not** add an org-aware reader, an `org_*` field, or a `repo_org(...)` helper.
-
-- One level deep, repo wins; a block unions per field. **Do not** make it recursive or a whole-block override. Rebuild each block into a fresh dict, never alias it.
-- **Do not** persist it or add a writer that serializes `load_config()`'s dict.
-- Validate effective values: `_validate_orgs` first (an undefined org hard-fails), then the merge.
-- Orgs affect TUI ordering only: no org header row, no cross-repo workspace-group, no park-the-whole-org key.
 
 ## Stacked PRs: one cmux group + one indented TUI row, derived from `PR.base`, never stored
 

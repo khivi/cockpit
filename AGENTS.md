@@ -23,12 +23,15 @@ Each `###` is one invariant: the rule and its enforcing `file::symbol`. Obey the
 Subsystem rules live in `.claude/rules/`. Claude Code loads each file when a session touches a file its `paths` frontmatter matches. Other agents: open the file for the area you change.
 
 - `.claude/rules/tui.md`: the `cockpit watch` TUI, row keys, header, brief.
-- `.claude/rules/sidebar.md`: the `pr` pill, stacked-PR groups, review and snoozed folds, workspace names, `orgs`.
+- `.claude/rules/sidebar.md`: the `pr` pill, stacked-PR groups, review and snoozed folds, workspace names.
 - `.claude/rules/cmux.md`: nudge idle-gate, the three automatic sends, events, diff, broadcast, nudge prefs, capabilities.
 - `.claude/rules/tickets.md`: `tickets` config and routing, devdone, done-on-merge, failed spawns, ticket inbox.
 - `.claude/rules/tickets-ui.md`: the ticket inbox screen, its repo picker and the `c` check.
-- `.claude/rules/github.md`: `gh api` host, PR-per-branch, trunk heads, review decision, check suites, stale-branch updates.
-- `.claude/rules/spawn.md`: background worktree creation, prompts, Slack source, session cells, `wt-cost`.
+- `.claude/rules/github.md`: `gh api` host, PR-per-branch, check suites, stale-branch updates.
+- `.claude/rules/gh-pr.md`: trunk-headed PR branches, the `reviewDecision` fallback.
+- `.claude/rules/spawn.md`: background worktree creation.
+- `.claude/rules/prompts.md`: prompt templates, the Slack source, session-scoped cells, `wt-cost`.
+- `.claude/rules/config.md`: the six `idle-pill` hooks, the `orgs` defaults layer.
 - `.claude/rules/teardown.md`: the two destructive primitives.
 - `.claude/rules/testing.md`: test layout, suite isolation, test style by layer.
 
@@ -59,7 +62,7 @@ Each cycle re-reads `git worktree list` and cmux's workspace list. Only PR paylo
 - **`teardown`** (`config.teardown_claude_integration`) inverts `setup`'s `~/.claude` writes. Run it *before* `brew uninstall`.
 - **Claude footprint:** `setup` idempotently writes the statusLine command, idle-pill hooks, command templates under `~/.claude/commands/` and cmux's `sidebar.showPullRequests`, each inverted by `teardown_claude_integration`.
 - **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no plugin, marketplace or self-update path. The version is static in `pyproject.toml`, and `preflight._warn_cockpit_not_on_path` only warns.
-- **`_COCKPIT_HOOKS` is exactly six hooks**, listed in `.claude/rules/cmux.md`, each with a reader in `idle-pill`. **Do not** add one without a reader. `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names.
+- **`_COCKPIT_HOOKS` is exactly six hooks**, listed in `.claude/rules/config.md`, each with a reader in `idle-pill`. **Do not** add one without a reader. `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names.
 - **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python` so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `config.repin_interpreter_if_stale` re-pins at `watch` startup.
 - **`-P` stays**, because both commands run in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it (`_repin_text` adds it to older pins). `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit. Its `python3` helpers run with `-I` for the same reason.
 - **Slash commands are user commands, not a plugin.** A `cockpit/claude_commands/*.md` template documents the CLI and **never** reimplements it. `parse_args` **errors** on a bare `--context`, because an unexpanded flag means the substitution failed: **do not** teach the CLI to synthesize its own context. Templates install as flat hyphenated files, since colon-namespacing is plugin-only. hatchling ships only VCS-tracked files, so `git add` a new template.

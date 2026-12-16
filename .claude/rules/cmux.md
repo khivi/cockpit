@@ -2,16 +2,11 @@
 paths:
   - "cockpit/lib/{cmux,events,capabilities,diff_comments,action_log,nudges,nudge_cli,seed_bodies,seed_queue,ask_queue,transcript}.py"
   - "cockpit/{cockpit,diff,broadcast}.py"
-  - "cockpit/lib/config.py"
   - "cockpit/hooks/**"
   - "cockpit/claude_commands/**"
 ---
 
 # cmux, nudge and send rules
-
-## `idle-pill` hooks
-
-`_COCKPIT_HOOKS` (`config.py`) is exactly six: `Stop` and `StopFailure` (a turn ended by an API error) → `idle-pill stop`; `PostToolUse` and `PostToolUseFailure` → `idle-pill resume` (clears `blocked=` only); `UserPromptSubmit` → `idle-pill prompt`; `PermissionRequest` → `idle-pill blocked`. The drop pass deletes an event left with no groups. `_COCKPIT_HOOK_CMD_RE` still matches `statusline` to clean older installs.
 
 ## `cmux events` is a doorbell — it wakes a tick, it is never state
 
