@@ -152,5 +152,5 @@ def test_every_bullet_follows_the_ste_subset():
     }
     assert not offenders, (
         "spec bullets outside the STE subset (docs/specs.md, 'Writing a "
-        f"bullet'): one fact per sentence, reasons in AGENTS.md: {offenders}"
+        f"bullet'): one fact per sentence, reasons in AGENTS.md or .claude/rules: {offenders}"
     )

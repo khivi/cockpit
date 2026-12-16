@@ -22,7 +22,14 @@ sys.path.insert(0, str(ROOT))
 
 from cockpit.cli import parsers  # noqa: E402
 
-DOC_GLOBS = ("README.md", "FEATURES.md", "docs/**/*.md", "specs/**/*.md")
+DOC_GLOBS = (
+    "README.md",
+    "FEATURES.md",
+    "AGENTS.md",
+    ".claude/rules/**/*.md",
+    "docs/**/*.md",
+    "specs/**/*.md",
+)
 TOP_LEVEL_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
 # Every argparse parser and `teardown` answer these; the other shims never see them.
 HELP_FLAGS = frozenset({"-h", "--help"})

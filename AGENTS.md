@@ -37,7 +37,7 @@ Subsystem rules live in `.claude/rules/`. Claude Code loads each file when a ses
 - An extracted helper takes its input and does not fetch it. A helper that fetches its own input silently un-mocks every caller's test stubs.
 - `None` means "couldn't ask". `[]` means "answered with nothing". **Never** collapse them, or a network blip reads as an empty result.
 - Fold and snooze membership comes from the render's own record. **Never** re-derive it, because it partitions per chain, not per row.
-- Updates are brew's job. **Do not** add a version check, a `u` key, a re-exec, or `cockpit update`.
+- Updates are brew's job. **Do not** add a version check, a `u` key, a re-exec, or an `update` subcommand.
 - A new `~/.claude` install target needs an inverse in `teardown_claude_integration`, or `cockpit teardown` leaves it behind.
 
 ### Keep `docs/state-machine.md` in sync — a stale diagram is worse than none
