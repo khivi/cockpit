@@ -45,7 +45,8 @@ def _expand(glob: str) -> list[str]:
 
 
 def _regex(glob: str) -> re.Pattern[str]:
-    out = ""
+    # A pattern with no `/` matches at any depth, like a .gitignore entry.
+    out = "" if "/" in glob else "(?:.*/)?"
     for part in re.split(r"(\*\*/?|\*|\?)", glob):
         if part == "**/":
             out += "(?:.*/)?"
@@ -92,3 +93,14 @@ def test_expand_and_regex_agree_with_the_documented_semantics() -> None:
     deep = _regex("a/**/b")
     assert deep.match("a/b") and deep.match("a/x/y/b")
     assert not deep.match("a/xb")
+    assert _regex("conftest.py").match("tests/lib/conftest.py")
+
+
+def test_agents_md_indexes_every_rule_file() -> None:
+    index = (REPO_ROOT / "AGENTS.md").read_text()
+    missing = [
+        str(r.relative_to(REPO_ROOT))
+        for r in RULES
+        if f"`{r.relative_to(REPO_ROOT)}`" not in index
+    ]
+    assert not missing, f"AGENTS.md does not list these rule files: {missing}"
