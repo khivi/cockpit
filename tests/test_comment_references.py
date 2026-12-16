@@ -93,10 +93,10 @@ _EXTERNAL_PATHS = {
     "Formula/cockpit.rb",
 }
 
-# The agent instruction set, scanned for backticked references: AGENTS.md plus
-# the behavior spec, whose bullets name the same symbols the rules do.
+# The agent instruction set, scanned for backticked references: AGENTS.md, the
+# path-scoped rules, and the behavior spec, whose bullets name the same symbols.
 _DOC_SOURCES = ("AGENTS.md",)
-_DOC_PREFIXES = ("specs/",)
+_DOC_PREFIXES = ("specs/", ".claude/rules/")
 
 # What the instruction set must not vouch for itself through — the sources plus
 # every alias of them. `.github/copilot-instructions.md` is a symlink to
