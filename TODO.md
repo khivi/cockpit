@@ -160,6 +160,20 @@
     it and `teardown` reverts it, but never reverts a value the user set.
   - Start with a `docs/cmux-surface-audit.md` column, then plan per AGENTS.md.
 
+- **Day: "main went red after your merge"** (built, then dropped unmerged) — a
+  "Start here" entry when the default branch's newest commit fails CI and came from
+  my merged PR. Deferred: the event is rare (the PR passed CI before the
+  squash-merge), GitHub already emails the committer, and the next branch's CI
+  catches it through the nudge. Worth it only if main breaks often and unnoticed.
+  - Shape that worked, with no stored state: one GraphQL call per repo per slow tick
+    for the tip's CI and its `associatedPullRequests`, author compared to
+    `ctx.self_user`, written to a `main-red` cell the Day screen only reads. Ranked
+    as a `"main"` kind between sessions and 🔔 PRs in `brief.START_KINDS`.
+  - Share the PR CI rules by lifting them out of `gh._pr_from_node` into a
+    `_commit_ci(commit, required_names)` helper.
+  - Gaps to close if revived: tip-only, so a later merge on top hides a still-red
+    main; no click target, since the repo path may be a bare-layout directory.
+
 ## Closed unbuilt
 
 - **A generated `SPEC.md`** — rejected. The `covers()` markers now claim hand-owned
