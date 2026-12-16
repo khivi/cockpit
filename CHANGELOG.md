@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.18.0](https://github.com/khivi/cockpit/compare/v4.17.2...v4.18.0) (2026-12-16)
+
+
+### Features
+
+* **tui:** show 👓 on snoozed coworker PR rows ([#718](https://github.com/khivi/cockpit/issues/718)) ([81e59a0](https://github.com/khivi/cockpit/commit/81e59a0622dfe3c06fe9cc389396015150c34b9f))
+
 ## [4.17.2](https://github.com/khivi/cockpit/compare/v4.17.1...v4.17.2) (2026-12-16)
 
 
