@@ -1551,8 +1551,8 @@ def test_a_snoozed_row_still_shows_its_mute(cache_dir):
     assert cell.plain == _ws("both", glyph=ICON_PR_MUTED)
 
 
-@pytest.mark.covers("table.review-glyph~1")
-def test_coworker_pr_shows_review_glyph_below_mute_and_snooze(cache_dir):
+@pytest.mark.covers("table.review-glyph~2")
+def test_coworker_pr_shows_review_glyph_below_mute_even_when_snoozed(cache_dir):
     def row(name, **cells):
         wt = _wt(path=name, branch=f"khivi/{name}", branch_prefix="khivi/")
         for stem, value in cells.items():
@@ -1567,7 +1567,12 @@ def test_coworker_pr_shows_review_glyph_below_mute_and_snooze(cache_dir):
     assert row("hushed", pr_author="alice", pr_muted="muted")[1] == _ws(
         "hushed", glyph=ICON_PR_MUTED
     )
-    assert row("napping", pr_author="alice", pr_snoozed="snoozed")[1] == _ws("napping")
+    assert row("napping", pr_author="alice", pr_snoozed="snoozed")[1] == _ws(
+        "napping", glyph=ICON_PR_REVIEW
+    )
+    assert row("ringing", pr_author="alice", pr_snoozed="snoozed", pr_nudge="ci")[
+        1
+    ] == _ws("ringing", glyph=ICON_PR_REVIEW)
 
 
 @pytest.mark.covers("table.status-slot~1")
