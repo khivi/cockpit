@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.17.1](https://github.com/khivi/cockpit/compare/v4.17.0...v4.17.1) (2026-12-16)
+
+
+### Documentation
+
+* **agents:** move subsystem rules into path-scoped .claude/rules and compress ([#712](https://github.com/khivi/cockpit/issues/712)) ([58d5ca2](https://github.com/khivi/cockpit/commit/58d5ca2a691033e031b385a58fb9e37635dc75b1))
+
 ## [4.17.0](https://github.com/khivi/cockpit/compare/v4.16.0...v4.17.0) (2026-12-16)
 
 
