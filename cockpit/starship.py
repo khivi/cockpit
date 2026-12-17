@@ -56,12 +56,42 @@ def main(argv: list[str]) -> int:
         return 0
     cmd = argv[1]
     try:
+        if cmd != "warm" and cmd in statusline_hidden():
+            return 0
+        if cmd == "context":
+            return _emit(print_context())
+        if cmd == "session-time":
+            return _emit(print_session_time())
+        if cmd == "rate-limit":
+            return _emit(print_rate_limit())
+        if cmd == "model":
+            return _emit(print_model())
+        if cmd == "cost":
+            return _emit(print_cost())
+        if cmd == "permission-mode":
+            return _emit(print_permission_mode())
+        if cmd == "repo":
+            return _emit(print_repo())
+        if cmd == "branch-identity":
+            return _emit(print_branch_identity())
+        if cmd == "worktree-status":
+            return _emit(print_worktree_status())
+        if cmd == "ticket":
+            return _emit(print_ticket())
+        if cmd == "pr-state":
+            return _emit(print_pr_state())
+        if cmd == "pr-num":
+            return _emit(print_pr_num())
+        if cmd == "pr-comments":
+            return _emit(print_pr_comments())
+        if cmd == "pr-checks":
+            return _emit(print_pr_checks())
+        if cmd == "pr-title":
+            return _emit(print_pr_title())
+        if cmd == "pr-muted":
+            return _emit(print_pr_muted())
         if cmd == "warm":
             warm_all()
-        elif cmd not in statusline_hidden():
-            printer = globals().get("print_" + cmd.replace("-", "_"))
-            if printer:
-                _emit(printer())
     except Exception:
         pass
     return 0
