@@ -51,7 +51,9 @@ def claude_command(
     if rules:
         settings["permissions"] = {"deny": rules}
     if settings:
-        flag += f" --settings {shell_quote(json.dumps(settings, separators=(',', ':')))}"
+        flag += (
+            f" --settings {shell_quote(json.dumps(settings, separators=(',', ':')))}"
+        )
     names = sorted(set(strip_env))
     env = f"env {' '.join(f'-u {shell_quote(n)}' for n in names)} " if names else ""
     cmd = f"{env}claude{flag}"
@@ -83,7 +85,9 @@ def build_pr_prompt(pr: PR) -> str:
                 f"\nbranch: {pr.branch}\n{pr.url}"
             ),
         )
-    template, with_authority = _ISSUE_ACTIONS.get(pr.display_issue, _ISSUE_ACTIONS[None])
+    template, with_authority = _ISSUE_ACTIONS.get(
+        pr.display_issue, _ISSUE_ACTIONS[None]
+    )
     return render(
         "pr",
         number=pr.number,

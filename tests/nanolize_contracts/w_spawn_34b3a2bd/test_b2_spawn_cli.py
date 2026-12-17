@@ -41,7 +41,10 @@ def test_parse_args_bare_context_before_separator_rejected(capsys):
         ("ABC-12", ("linear", "ABC-12", None)),
         ("https://github.com/o/r/actions/runs/99", ("actions", "99", "o/r")),
         ("https://github.com/o/r/actions/runs/99/job/5", ("actions", "99:5", "o/r")),
-        ("https://github.com/o/r/actions/runs/99/attempts/2/job/5", ("actions", "99:5", "o/r")),
+        (
+            "https://github.com/o/r/actions/runs/99/attempts/2/job/5",
+            ("actions", "99:5", "o/r"),
+        ),
         ("", ("branch", "", None)),
     ],
 )

@@ -17,7 +17,35 @@ import pytest
 
 import cockpit.lib.git as gitlib
 from cockpit.lib.constants import MAIN_BRANCHES
-from cockpit.lib.git import SIDEBAR_TAG_SEP, Worktree, ahead_of_base, behind_of_base, branch_commits_ahead, branch_exists, branch_label, checkout_branch, collision_free, count_dirty, create_worktree, current_branch, delete_local_branch, exclude_plan_file, has_remote_branch, is_ancestor, list_local_branches, main_worktree_path, origin_base_resolves, prune_worktrees, remove_worktree, slugify, tag_workspace_name, worktree_age_seconds, worktree_root, worktrees, worktrees_basic
+from cockpit.lib.git import (
+    SIDEBAR_TAG_SEP,
+    Worktree,
+    ahead_of_base,
+    behind_of_base,
+    branch_commits_ahead,
+    branch_exists,
+    branch_label,
+    checkout_branch,
+    collision_free,
+    count_dirty,
+    create_worktree,
+    current_branch,
+    delete_local_branch,
+    exclude_plan_file,
+    has_remote_branch,
+    is_ancestor,
+    list_local_branches,
+    main_worktree_path,
+    origin_base_resolves,
+    prune_worktrees,
+    remove_worktree,
+    slugify,
+    tag_workspace_name,
+    worktree_age_seconds,
+    worktree_root,
+    worktrees,
+    worktrees_basic,
+)
 
 
 def _committer_env():

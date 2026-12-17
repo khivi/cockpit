@@ -1,24 +1,22 @@
 """turn_in_flight through real JSONL files under a temporary home."""
+
 from __future__ import annotations
 
 import json
 import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 
-TMP_HOME = tempfile.mkdtemp(prefix="b10_home_")
-os.environ["HOME"] = TMP_HOME
+import pytest
 
-import pytest  # noqa: E402
-
-from cockpit.lib import transcript  # noqa: E402
+from cockpit.lib import transcript
 
 
 @pytest.fixture
-def project(tmp_path):
-    projects = transcript.CLAUDE_PROJECTS_DIR
+def project(tmp_path, monkeypatch):
+    projects = tmp_path / "claude-projects"
+    monkeypatch.setattr(transcript, "CLAUDE_PROJECTS_DIR", projects)
     cwd = tmp_path / "worktree"
     cwd.mkdir()
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(cwd.resolve()))

@@ -4,8 +4,8 @@ from cockpit.lib.preflight import validate_config
 
 
 def test_empty_and_minimal_config_pass():
-    assert validate_config({}) is None
-    assert validate_config({"repos": [{"name": "a", "path": "/x"}]}) is None
+    validate_config({})
+    validate_config({"repos": [{"name": "a", "path": "/x"}]})
 
 
 def dies(cfg, capsys):
@@ -17,7 +17,9 @@ def dies(cfg, capsys):
 
 def test_bad_sidebar_color(capsys):
     err = dies({"repos": [{"name": "a", "sidebar_color": "nope"}]}, capsys)
-    assert err.startswith("cockpit: repo 'a': sidebar_color 'nope' is not a cmux color.")
+    assert err.startswith(
+        "cockpit: repo 'a': sidebar_color 'nope' is not a cmux color."
+    )
 
 
 def test_non_bool_repo_flag(capsys):
@@ -47,14 +49,19 @@ def test_unknown_org(capsys):
 
 
 def test_use_slack_and_base_remote(capsys):
-    assert dies({"use_slack": 1}, capsys) == "cockpit: use_slack must be true or false, got 1.\n"
+    assert (
+        dies({"use_slack": 1}, capsys)
+        == "cockpit: use_slack must be true or false, got 1.\n"
+    )
     err = dies({"base_remote": " "}, capsys)
     assert "base_remote must be a non-empty string" in err
 
 
 def test_skills(capsys):
     validate_config({"skills": {"review": "/review"}})
-    assert "must be a slash command string" in dies({"skills": {"review": "review"}}, capsys)
+    assert "must be a slash command string" in dies(
+        {"skills": {"review": "review"}}, capsys
+    )
     assert "unknown skills field 'x'" in dies({"skills": {"x": "/a"}}, capsys)
 
 

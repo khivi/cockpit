@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 from . import run
@@ -36,7 +37,10 @@ def require_gh() -> None:
     try:
         subprocess.run(["gh", "--version"], capture_output=True, check=False)
     except FileNotFoundError:
-        print("cockpit: `gh` CLI not found on PATH — install from https://cli.github.com", file=sys.stderr)
+        print(
+            "cockpit: `gh` CLI not found on PATH — install from https://cli.github.com",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
 
@@ -46,11 +50,19 @@ def gh_env(host: str) -> dict[str, str] | None:
 
 
 def gh_json(args: list[str], *, host: str = "") -> dict | list:
-    return json.loads(run(["gh", *args], env=gh_env(host)))
+    return cast("dict | list", json.loads(run(["gh", *args], env=gh_env(host))))
 
 
-def _gh(args: list[str], cwd: str | Path | None = None, env: dict | None = None):
-    return subprocess.run(["gh", *args], capture_output=True, text=True, cwd=str(cwd) if cwd else None, env=env)
+def _gh(
+    args: list[str], cwd: str | Path | None = None, env: dict | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["gh", *args],
+        capture_output=True,
+        text=True,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+    )
 
 
 def _rows(args: list[str], repo_dir: Path) -> list | None:
@@ -58,17 +70,28 @@ def _rows(args: list[str], repo_dir: Path) -> list | None:
     if res.returncode != 0:
         return None
     try:
-        return json.loads(res.stdout)
+        return cast("list", json.loads(res.stdout))
     except json.JSONDecodeError:
         return None
 
 
 def default_branch(repo: Path) -> str:
-    res = _gh(["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], repo)
+    res = _gh(
+        [
+            "repo",
+            "view",
+            "--json",
+            "defaultBranchRef",
+            "--jq",
+            ".defaultBranchRef.name",
+        ],
+        repo,
+    )
     if res.returncode == 0 and res.stdout.strip():
         return res.stdout.strip()
     out = run(
-        ["git", "-C", str(repo), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], check=False
+        ["git", "-C", str(repo), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        check=False,
     ).strip()
     return out.removeprefix("origin/") if out else "main"
 
@@ -103,7 +126,9 @@ def fetch_merged_branches(
     owner: str, name: str, *, cutoff_days: int = 14, max_pages: int = 10, host: str = ""
 ) -> dict[str, str]:
     """branch -> head SHA at merge; the highest PR number wins for a reused branch. {} on failure."""
-    cutoff = max(datetime.now(UTC) - timedelta(days=cutoff_days), _SEARCH_EPOCH).strftime("%Y-%m-%d")
+    cutoff = max(
+        datetime.now(UTC) - timedelta(days=cutoff_days), _SEARCH_EPOCH
+    ).strftime("%Y-%m-%d")
     search = f"repo:{owner}/{name} is:pr is:merged merged:>={cutoff}"
     latest: dict[str, tuple[int, str]] = {}
     cursor: str | None = None
@@ -184,7 +209,14 @@ def list_open_pr_heads(
                     node.get("baseRefName") or "",
                     foreign_fork=_foreign_fork(node, author, self_user),
                 )
-                out.append(OpenPRHead(node["number"], branch, author, node.get("authorAssociation") or ""))
+                out.append(
+                    OpenPRHead(
+                        node["number"],
+                        branch,
+                        author,
+                        node.get("authorAssociation") or "",
+                    )
+                )
             info = page["pageInfo"]
             if not info["hasNextPage"]:
                 break
@@ -196,14 +228,30 @@ def list_open_pr_heads(
 
 def pr_for_branch(branch: str, repo_dir: Path, self_user: str) -> dict | None:
     rows = _rows(
-        ["pr", "list", "--head", branch, "--state", "open", "--limit", "20",
-         "--json", "number,title,author,url,isCrossRepository"],
+        [
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "open",
+            "--limit",
+            "20",
+            "--json",
+            "number,title,author,url,isCrossRepository",
+        ],
         repo_dir,
     )
     if rows is None:
         return None
     return next(
-        (r for r in rows if not _foreign_fork(r, (r.get("author") or {}).get("login") or "", self_user)),
+        (
+            r
+            for r in rows
+            if not _foreign_fork(
+                r, (r.get("author") or {}).get("login") or "", self_user
+            )
+        ),
         None,
     )
 
@@ -215,18 +263,42 @@ def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
     if not self_user or not branch:
         return True
     rows = _rows(
-        ["pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json", "author"], repo_dir
+        [
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            "author",
+        ],
+        repo_dir,
     )
     if rows is None:
         return True
     me = self_user.casefold()
-    return any(((r.get("author") or {}).get("login") or "").casefold() != me for r in rows)
+    return any(
+        ((r.get("author") or {}).get("login") or "").casefold() != me for r in rows
+    )
 
 
 def fetch_pr_state_for_branch(branch: str, repo_dir: Path) -> dict | None:
     rows = _rows(
-        ["pr", "list", "--head", branch, "--state", "all", "--limit", "1",
-         "--json", "state,number,headRefOid"],
+        [
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "1",
+            "--json",
+            "state,number,headRefOid",
+        ],
         repo_dir,
     )
     return rows[0] if rows else None
@@ -238,7 +310,7 @@ def fetch_pr_info(pr_num: str, repo_dir: Path | None = None) -> dict:
         result = _gh(["pr", "view", pr_num, "--json", fields], repo_dir)
         if result.returncode != 0:
             raise RuntimeError(f"gh pr view failed: {result.stderr.strip()}")
-        return json.loads(result.stdout)
+        return cast("dict", json.loads(result.stdout))
     return gh_json(["pr", "view", pr_num, "--json", fields])  # type: ignore[return-value]
 
 
@@ -252,10 +324,10 @@ def fetch_run_info(
     args = ["run", "view", run_id, "--json", fields]
     if nwo:
         args = ["-R", nwo, *args]
-    result = _gh(args, repo_dir)
+    result = _gh(args, repo_dir, gh_env(host))
     if result.returncode != 0:
         raise RuntimeError(f"gh run view failed: {result.stderr.strip()}")
-    return json.loads(result.stdout)
+    return cast("dict", json.loads(result.stdout))
 
 
 def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
@@ -268,8 +340,17 @@ def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:
     nwo = g(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
     if not nwo:
         raise RuntimeError(f"could not resolve repo for PR #{pr_num}")
-    out = g(["-R", nwo, "pr", "view", pr_num, "--json",
-             "headRefName,baseRefName,number,isCrossRepository,author"])
+    out = g(
+        [
+            "-R",
+            nwo,
+            "pr",
+            "view",
+            pr_num,
+            "--json",
+            "headRefName,baseRefName,number,isCrossRepository,author",
+        ]
+    )
     if not out:
         raise RuntimeError(f"could not resolve PR #{pr_num} to a branch via gh")
     data = json.loads(out)
@@ -289,13 +370,21 @@ def pr_body(repo_dir: Path, number: int) -> str:
 
 
 def branch_dismisses_stale_reviews(
-    repo_nwo_str: str, branch: str, *, repo_dir: str | Path | None = None, host: str = ""
+    repo_nwo_str: str,
+    branch: str,
+    *,
+    repo_dir: str | Path | None = None,
+    host: str = "",
 ) -> bool | None:
     """Rulesets, which the classic GraphQL protection field cannot see. None when undeterminable."""
     if not repo_nwo_str or not branch:
         return None
     try:
-        res = _gh(["api", f"repos/{repo_nwo_str}/rules/branches/{branch}"], repo_dir, gh_env(host))
+        res = _gh(
+            ["api", f"repos/{repo_nwo_str}/rules/branches/{branch}"],
+            repo_dir,
+            gh_env(host),
+        )
     except (FileNotFoundError, OSError):
         return None
     if res.returncode != 0:
@@ -335,8 +424,18 @@ def update_pull_request_branch(
         return False, "missing node id or head oid"
     try:
         res = _gh(
-            ["api", "graphql", "-f", f"query={_UPDATE_BRANCH_MUTATION}", "-f", f"id={node_id}",
-             "-f", f"oid={expected_head_oid}", "-f", f"method={method}"],
+            [
+                "api",
+                "graphql",
+                "-f",
+                f"query={_UPDATE_BRANCH_MUTATION}",
+                "-f",
+                f"id={node_id}",
+                "-f",
+                f"oid={expected_head_oid}",
+                "-f",
+                f"method={method}",
+            ],
             repo_dir,
             gh_env(host),
         )
@@ -352,7 +451,9 @@ def update_pull_request_branch(
         return False, "unparsable response"
     if data.get("errors"):
         return False, str(data["errors"][0].get("message") or "graphql error")
-    pull = ((data.get("data") or {}).get("updatePullRequestBranch") or {}).get("pullRequest") or {}
+    pull = ((data.get("data") or {}).get("updatePullRequestBranch") or {}).get(
+        "pullRequest"
+    ) or {}
     return True, pull.get("headRefOid") or ""
 
 
@@ -397,7 +498,9 @@ class PR:
     body: str = ""
     head_oid: str | None = None
     base: str = ""  # PR's target branch; "" when unfetched
-    mine: bool = True  # author is the gh login; a hand-built PR keeps author-mode behaviour
+    mine: bool = (
+        True  # author is the gh login; a hand-built PR keeps author-mode behaviour
+    )
     node_id: str = ""
     merge_state: str = ""
     can_update_branch: bool = False
@@ -408,7 +511,7 @@ class PR:
         return self.merge_state == "BEHIND"
 
     def update_branch_skip_reason(self, *, dismisses: bool | None = None) -> str:
-        """"" when safe. `dismisses` overrides the classic-protection field with a ruleset-aware verdict."""
+        """ "" when safe. `dismisses` overrides the classic-protection field with a ruleset-aware verdict."""
         if self.state != "OPEN":
             return "not open"
         if not self.mine:
@@ -419,7 +522,9 @@ class PR:
             return "github says the branch can't be updated"
         if not self.node_id or not self.head_oid:
             return "no node id / head oid"
-        stale_dismissal = self.dismisses_stale_reviews if dismisses is None else dismisses
+        stale_dismissal = (
+            self.dismisses_stale_reviews if dismisses is None else dismisses
+        )
         if self.review_decision == "APPROVED" and stale_dismissal:
             return "approved, and the base dismisses stale reviews"
         return ""
@@ -448,7 +553,11 @@ class PR:
 
     @property
     def nudge_issue(self) -> str:
-        if self.mine and self.state == "OPEN" and self.display_issue in ACTIONABLE_ISSUES:
+        if (
+            self.mine
+            and self.state == "OPEN"
+            and self.display_issue in ACTIONABLE_ISSUES
+        ):
             return self.display_issue
         return ""
 
@@ -518,12 +627,16 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
     total = unresolved = 0
     for t in pr_node["reviewThreads"]["nodes"]:
         authors = [
-            c.get("author") for c in t["comments"]["nodes"] if not _untrusted_other(c, pr_author)
+            c.get("author")
+            for c in t["comments"]["nodes"]
+            if not _untrusted_other(c, pr_author)
         ]
         if not any(_is_other(a, pr_author) for a in authors):
             continue
         total += 1
-        if not t["isResolved"] and _is_other(authors[-1] if authors else None, pr_author):
+        if not t["isResolved"] and _is_other(
+            authors[-1] if authors else None, pr_author
+        ):
             unresolved += 1
     for r in _latest_by_reviewer(pr_node, pr_author).values():
         if not (r.get("body") or "").strip():
@@ -597,7 +710,9 @@ def _ci_state(commit: dict, required_names: set[str]) -> str:
         contexts = [c for c in contexts if c.get("context") in required_names]
     if not all_runs and not contexts:
         return "none"
-    pending = sum(r.get("status") in ("IN_PROGRESS", "QUEUED", "PENDING") for r in all_runs)
+    pending = sum(
+        r.get("status") in ("IN_PROGRESS", "QUEUED", "PENDING") for r in all_runs
+    )
     pending += sum(c.get("state") == "PENDING" for c in contexts)
     failed = sum(r.get("conclusion") == "FAILURE" for r in all_runs)
     failed += sum(c.get("state") in ("FAILURE", "ERROR") for c in contexts)
@@ -616,12 +731,18 @@ def _pr_from_node(n: dict, self_user: str = "") -> PR | None:
     commit = (n["commits"]["nodes"] or [{}])[0].get("commit") or {}
     # branchProtectionRule is null without admin/write; then every check counts.
     bpr = (n.get("baseRef") or {}).get("branchProtectionRule") or {}
-    required = {c["context"] for c in (bpr.get("requiredStatusChecks") or []) if c.get("context")}
+    required = {
+        c["context"]
+        for c in (bpr.get("requiredStatusChecks") or [])
+        if c.get("context")
+    }
     unresolved, total = _unaddressed(n, author)
     return PR(
         number=n["number"],
         title=n["title"],
-        branch=pr_worktree_branch(n["number"], n["headRefName"], n.get("baseRefName") or ""),
+        branch=pr_worktree_branch(
+            n["number"], n["headRefName"], n.get("baseRefName") or ""
+        ),
         url=n["url"],
         author=author,
         is_draft=n["isDraft"],
@@ -648,14 +769,18 @@ def _relevant_pr_query(
 ) -> tuple[str, dict[str, str]]:
     """Every user-influenced string goes through GraphQL variables, never the query text."""
     var_decls = ["$search: String!"]
-    variables: dict[str, str] = {"search": f"repo:{owner}/{name} is:pr is:open author:{self_user}"}
+    variables: dict[str, str] = {
+        "search": f"repo:{owner}/{name} is:pr is:open author:{self_user}"
+    }
     aliases: list[str] = []
     for i, branch in enumerate(branches):
         key = f"b{i}"
         synth = _SYNTH_PR_BRANCH_RE.match(branch)
         if synth:
             # Trunk-headed PR: rejoin by number (our own \d+ capture) instead of head ref.
-            aliases.append(f"{key}: pullRequest(number: {int(synth.group(1))}) {{ {fields} }}")
+            aliases.append(
+                f"{key}: pullRequest(number: {int(synth.group(1))}) {{ {fields} }}"
+            )
             continue
         var_decls.append(f"${key}: String!")
         variables[key] = branch
@@ -669,7 +794,9 @@ def _relevant_pr_query(
         var_decls = ["$owner: String!", "$name: String!", *var_decls]
         variables["owner"] = owner
         variables["name"] = name
-        repo_block = f"repo: repository(owner: $owner, name: $name) {{ {' '.join(aliases)} }}"
+        repo_block = (
+            f"repo: repository(owner: $owner, name: $name) {{ {' '.join(aliases)} }}"
+        )
     query = (
         f"query ({', '.join(var_decls)}) {{\n"
         f"  mine: search(query: $search, first: 30, type: ISSUE) {{\n"
@@ -706,7 +833,9 @@ def _collect_nodes(data: dict, n_branches: int) -> list[dict]:
 def _fetch_light_phase(
     owner: str, name: str, self_user: str, branches: list[str], host: str = ""
 ) -> dict[int, str]:
-    query, variables = _relevant_pr_query(owner, name, self_user, branches, _PR_LIGHT_FIELDS)
+    query, variables = _relevant_pr_query(
+        owner, name, self_user, branches, _PR_LIGHT_FIELDS
+    )
     out: dict[int, str] = {}
     for ln in _collect_nodes(_graphql(query, variables, host), len(branches)):
         if ln.get("number") is not None:
@@ -714,12 +843,16 @@ def _fetch_light_phase(
     return out
 
 
-def _identify_stale(light_by_number: dict[int, str], cache: dict[int, tuple[PR, str]]) -> list[int]:
+def _identify_stale(
+    light_by_number: dict[int, str], cache: dict[int, tuple[PR, str]]
+) -> list[int]:
     # pending/unknown CI never bumps updatedAt, so those are always refetched.
     return [
         num
         for num, updated in light_by_number.items()
-        if (prev := cache.get(num)) is None or prev[1] != updated or prev[0].ci in ("pending", "unknown")
+        if (prev := cache.get(num)) is None
+        or prev[1] != updated
+        or prev[0].ci in ("pending", "unknown")
     ]
 
 
@@ -732,7 +865,10 @@ def _hydrate_stale(
     cache: dict[int, tuple[PR, str]],
     host: str = "",
 ) -> None:
-    aliases = " ".join(f"pr{i}: pullRequest(number: {n}) {{ {_PR_FIELDS} }}" for i, n in enumerate(stale))
+    aliases = " ".join(
+        f"pr{i}: pullRequest(number: {n}) {{ {_PR_FIELDS} }}"
+        for i, n in enumerate(stale)
+    )
     heavy_q = (
         "query ($owner: String!, $name: String!) "
         f"{{ repository(owner: $owner, name: $name) {{ {aliases} }} }}"
@@ -754,7 +890,9 @@ def _one_pr_per_branch(prs: list[PR]) -> list[PR]:
     """Downstream joins by head branch, so two PRs on one branch would spawn/close in a loop."""
     winners: dict[str, PR] = {}
     for pr in prs:
-        if pr.branch and (pr.branch not in winners or _pr_rank(pr) > _pr_rank(winners[pr.branch])):
+        if pr.branch and (
+            pr.branch not in winners or _pr_rank(pr) > _pr_rank(winners[pr.branch])
+        ):
             winners[pr.branch] = pr
     keep = {pr.number for pr in winners.values()}
     return [pr for pr in prs if not pr.branch or pr.number in keep]
@@ -778,4 +916,6 @@ def list_relevant_prs(
     for num in list(cache):
         if num not in light_by_number:
             del cache[num]
-    return _one_pr_per_branch([cache[num][0] for num in light_by_number if num in cache])
+    return _one_pr_per_branch(
+        [cache[num][0] for num in light_by_number if num in cache]
+    )

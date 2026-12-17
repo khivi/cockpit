@@ -52,19 +52,27 @@ def test_cship_toml_uses_lines_wrapper_schema(installed):
 def test_starship_toml_declares_expected_pills(installed):
     body = starship(installed)
     for name in (
-        "[custom.context]", "[custom.session_time]", "[custom.ratelimit]",
-        "[custom.model]", "[custom.permission_mode]", "[custom.branch_identity]",
-        "[custom.worktree_status]", "[custom.ticket]", "[custom.pr_state]",
-        "[custom.pr_num]", "[custom.pr_comments]", "[custom.pr_checks]",
+        "[custom.context]",
+        "[custom.session_time]",
+        "[custom.ratelimit]",
+        "[custom.model]",
+        "[custom.permission_mode]",
+        "[custom.branch_identity]",
+        "[custom.worktree_status]",
+        "[custom.ticket]",
+        "[custom.pr_state]",
+        "[custom.pr_num]",
+        "[custom.pr_comments]",
+        "[custom.pr_checks]",
         "[custom.pr_title]",
     ):
         assert name in body
     assert "[custom.commit_age]" not in body
     assert body.index("[custom.model]") < body.index("[custom.context]")
     ms = body.index("[custom.model]")
-    assert "🤖" in body[ms:body.index("\n[custom.", ms + 1)]
+    assert "🤖" in body[ms : body.index("\n[custom.", ms + 1)]
     ts = body.index("[custom.ticket]")
-    assert "◫" in body[ts:body.index("\n[custom.", ts + 1)]
+    assert "◫" in body[ts : body.index("\n[custom.", ts + 1)]
 
 
 def test_starship_toml_drops_time_pill(installed):
@@ -81,8 +89,12 @@ def test_starship_toml_pr_identity_on_line_two(installed):
     lines = [ln for ln in fmt.replace("\\\n", "").split("\n") if "${custom" in ln]
     assert len(lines) >= 2
     for token in (
-        "${custom.ticket}", "${custom.pr_state}", "${custom.pr_num}",
-        "${custom.pr_comments}", "${custom.pr_checks}", "${custom.pr_title}",
+        "${custom.ticket}",
+        "${custom.pr_state}",
+        "${custom.pr_num}",
+        "${custom.pr_comments}",
+        "${custom.pr_checks}",
+        "${custom.pr_title}",
     ):
         assert token in lines[1]
 
@@ -106,7 +118,7 @@ def test_starship_toml_declares_theme_palettes(installed):
     body = starship(installed)
     for pal in ("[palettes.dark]", "[palettes.light]"):
         assert pal in body
-        block = body[body.index(pal):]
+        block = body[body.index(pal) :]
         block = block[: block.index("\n[", 1)]
         assert "text_primary" in block
         assert "text_muted" in block

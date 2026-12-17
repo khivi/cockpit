@@ -23,7 +23,11 @@ def cockpit_main(tmp_path, monkeypatch):
     monkeypatch.setenv("COCKPIT_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    saved = {k: v for k, v in sys.modules.items() if k == "cockpit" or k.startswith("cockpit.")}
+    saved = {
+        k: v
+        for k, v in sys.modules.items()
+        if k == "cockpit" or k.startswith("cockpit.")
+    }
     for k in saved:
         sys.modules.pop(k)
 
@@ -40,7 +44,9 @@ def cockpit_main(tmp_path, monkeypatch):
 
 
 def test_slow_poll_below_minimum_is_rejected(cockpit_main, capsys):
-    cockpit, rc = cockpit_main({"repos": [], "slow_poll_interval_seconds": 4}, ["--watch"])
+    cockpit, rc = cockpit_main(
+        {"repos": [], "slow_poll_interval_seconds": 4}, ["--watch"]
+    )
     assert rc == 2
     err = capsys.readouterr().err
     assert "slow_poll_interval_seconds must be >= 5" in err
@@ -50,7 +56,9 @@ def test_slow_poll_below_minimum_is_rejected(cockpit_main, capsys):
 
 @pytest.mark.parametrize("fast", [-1, 1, 4])
 def test_bad_fast_poll_is_rejected(cockpit_main, capsys, fast):
-    cockpit, rc = cockpit_main({"repos": [], "fast_poll_interval_seconds": fast}, ["--watch"])
+    cockpit, rc = cockpit_main(
+        {"repos": [], "fast_poll_interval_seconds": fast}, ["--watch"]
+    )
     assert rc == 2
     err = capsys.readouterr().err
     assert "fast_poll_interval_seconds must be 0 (disable) or >= 5" in err
@@ -64,7 +72,11 @@ def test_bad_fast_poll_is_rejected(cockpit_main, capsys, fast):
         {"repos": [], "fast_poll_interval_seconds": 0},
         {"repos": [], "fast_poll_interval_seconds": 5},
         {"repos": [], "slow_poll_interval_seconds": 5},
-        {"repos": [], "slow_poll_interval_seconds": 600, "fast_poll_interval_seconds": 45},
+        {
+            "repos": [],
+            "slow_poll_interval_seconds": 600,
+            "fast_poll_interval_seconds": 45,
+        },
     ],
 )
 def test_valid_intervals_reach_the_watch_loop(cockpit_main, capsys, cfg):

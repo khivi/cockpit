@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import ANY, patch
-
 import pytest
 
 from cockpit.lib import tickets

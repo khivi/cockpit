@@ -200,8 +200,12 @@ from cockpit.orchestrators.ticket_inbox import TicketInbox
 from cockpit.orchestrators.ticket_inbox import active_ids as active_ticket_ids
 from cockpit.orchestrators.ticket_inbox import publish as publish_ticket_inbox
 
-_DEEP_MERGED_CUTOFF_DAYS = 36500  # effectively unbounded; the PR page cap still bounds the query
-_DEVDONE_TITLE_MAX = 15  # max chars of the single-ticket devdone= pill label, "…" included
+_DEEP_MERGED_CUTOFF_DAYS = (
+    36500  # effectively unbounded; the PR page cap still bounds the query
+)
+_DEVDONE_TITLE_MAX = (
+    15  # max chars of the single-ticket devdone= pill label, "…" included
+)
 
 # keys must cover gh.ACTIONABLE_ISSUES
 _NUDGE_DESC = {
@@ -221,43 +225,52 @@ def _cache_only(cfg: dict) -> bool:
     return not is_cmux()
 
 
-def maybe_nudge(ref: str, message: str, dry: bool, tag: str, *, pref_key: str | None = None) -> bool:
+def maybe_nudge(
+    ref: str, message: str, dry: bool, tag: str, *, pref_key: str | None = None
+) -> bool:
     if nudge_if_idle(ref, message, dry=dry, tag=tag, pref_key=pref_key):
         snippet = message if len(message) <= 60 else message[:57] + "..."
-        print(f"  {verb('nudged', color=yellow)} {tag} → {ref}  {dim(snippet)}", flush=True)
+        print(
+            f"  {verb('nudged', color=yellow)} {tag} → {ref}  {dim(snippet)}",
+            flush=True,
+        )
         return True
     return False
 
 
-def _ttl_seconds(cfg: dict, key: str, cycles: int) -> float:
-    explicit = cfg.get(key)
+def _ttl_seconds(explicit: float | None, cycles: int, cfg: dict) -> float:
     if explicit is not None:
         return float(explicit)
     return cycles * float(cfg.get("slow_poll_interval_seconds", 300))
 
 
 def _linear_state_ttl_seconds(cfg: dict) -> float:
-    return _ttl_seconds(cfg, "linear_state_ttl_seconds", 3)
+    return _ttl_seconds(cfg.get("linear_state_ttl_seconds"), 3, cfg)
 
 
 def _linear_identity_ttl_seconds(cfg: dict) -> float:
-    return _ttl_seconds(cfg, "linear_identity_ttl_seconds", 12)
+    return _ttl_seconds(cfg.get("linear_identity_ttl_seconds"), 12, cfg)
 
 
 def _provider(ctx: RepoCycle) -> TicketProvider | None:
     return provider_for(ctx.cfg, ctx.repo_entry)
 
 
-def _provider_call(ctx: RepoCycle, method: str, ids: list[str]) -> dict[str, str | None]:
+def _provider_call(
+    ctx: RepoCycle, method: str, ids: list[str]
+) -> dict[str, str | None]:
     provider = _provider(ctx)
     if provider is None:
         return {}
-    return getattr(provider, method)(
-        ids,
-        repo_nwo=f"{ctx.owner}/{ctx.name}",
-        repo_dir=str(ctx.repo_path),
-        cfg=ctx.cfg,
-        repo_entry=ctx.repo_entry,
+    return cast(
+        "dict[str, str | None]",
+        getattr(provider, method)(
+            ids,
+            repo_nwo=f"{ctx.owner}/{ctx.name}",
+            repo_dir=str(ctx.repo_path),
+            cfg=ctx.cfg,
+            repo_entry=ctx.repo_entry,
+        ),
     )
 
 
@@ -284,7 +297,9 @@ def _decide_linear_refetch(ctx: RepoCycle, pr: PR, now: float) -> tuple[str, obj
     prior_block = (ctx.pr_payloads.get(pr.branch) or {}).get("ticket")
     if prior_block:
         prior_ids = [t.get("id") for t in prior_block.get("tickets", [])]
-        fresh = now - float(prior_block.get("fetched_at", 0)) < _linear_state_ttl_seconds(ctx.cfg)
+        fresh = now - float(
+            prior_block.get("fetched_at", 0)
+        ) < _linear_state_ttl_seconds(ctx.cfg)
         # a block without a `provider` key predates the rename and must be rebuilt
         if prior_ids == ids and fresh and "provider" in prior_block:
             return "carry", prior_block
@@ -312,7 +327,8 @@ def _prefetch_linear_blocks(ctx: RepoCycle) -> None:
         for branch, ids in builds:
             ctx.linear_blocks[branch] = {
                 "tickets": [
-                    {"id": tid, "state": states.get(tid), "title": titles.get(tid)} for tid in ids
+                    {"id": tid, "state": states.get(tid), "title": titles.get(tid)}
+                    for tid in ids
                 ],
                 "fetched_at": now,
                 "provider": provider.name if provider else "",
@@ -420,7 +436,9 @@ def _resolve_wt(
     return wt_by_name.get(ws_name)
 
 
-def _orphan_snapshot(wt: Worktree, behind_base: int) -> tuple[frozenset[tuple[str, str]], str]:
+def _orphan_snapshot(
+    wt: Worktree, behind_base: int
+) -> tuple[frozenset[tuple[str, str]], str]:
     stale_tag = f" stale ↻{behind_base}" if behind_base > 0 else ""
     tag = f"orphan{' wip' if wt.dirty else ''}{stale_tag}"
     snap = frozenset(
@@ -492,11 +510,15 @@ def _teardown_worktree(
     )
 
 
-def _cached_linear_identity[T](ctx: RepoCycle, key: str, fetch: Callable[[], T | None]) -> T | None:
+def _cached_linear_identity[T](
+    ctx: RepoCycle, key: str, fetch: Callable[[], T | None]
+) -> T | None:
     # Only truthy results are cached, so a transient failure retries next tick.
     now = time.time()
     entry = ctx.pill_state.get(key)
-    if isinstance(entry, dict) and (now - float(entry.get("ts", 0))) < _linear_identity_ttl_seconds(ctx.cfg):
+    if isinstance(entry, dict) and (
+        now - float(entry.get("ts", 0))
+    ) < _linear_identity_ttl_seconds(ctx.cfg):
         return cast("T | None", entry.get("value"))
     value = fetch()
     if value:
@@ -511,19 +533,41 @@ def _secret_fingerprint(*parts: str) -> str:
 
 def _cached_viewer_id(ctx: RepoCycle, api_key: str) -> str | None:
     return _cached_linear_identity(
-        ctx, f"linear-viewer:{_secret_fingerprint(api_key)}", lambda: fetch_viewer_id(api_key=api_key)
+        ctx,
+        f"linear-viewer:{_secret_fingerprint(api_key)}",
+        lambda: fetch_viewer_id(api_key=api_key),
     )
 
 
 def _cached_team_states(ctx: RepoCycle, team_id: str, api_key: str) -> dict | None:
     return _cached_linear_identity(
-        ctx, f"linear-team-states:{team_id}", lambda: fetch_team_states(team_id, api_key=api_key)
+        ctx,
+        f"linear-team-states:{team_id}",
+        lambda: fetch_team_states(team_id, api_key=api_key),
     )
 
 
 def _cached_github_viewer(ctx: RepoCycle) -> str | None:
     return _cached_linear_identity(
         ctx, "github-viewer", lambda: github_viewer_login(repo_dir=str(ctx.repo_path))
+    )
+
+
+def _cached_jira_viewer(
+    ctx: RepoCycle, site: str, email: str, token: str
+) -> str | None:
+    return _cached_linear_identity(
+        ctx,
+        f"jira-viewer:{_secret_fingerprint(token, site, email)}",
+        lambda: jira_fetch_myself(site_url=site, email=email, token=token),
+    )
+
+
+def _cached_trello_viewer(ctx: RepoCycle, key: str, token: str) -> str | None:
+    return _cached_linear_identity(
+        ctx,
+        f"trello-viewer:{_secret_fingerprint(key, token)}",
+        lambda: trello_fetch_myself(key=key, token=token),
     )
 
 
@@ -590,7 +634,9 @@ def _update_stale_branches(ctx: RepoCycle) -> None:
         _sync_updated_worktree(wt, pr, prior_head, method)
 
 
-def _sync_updated_worktree(wt: Worktree | None, pr: PR, prior_head: str, method: str) -> None:
+def _sync_updated_worktree(
+    wt: Worktree | None, pr: PR, prior_head: str, method: str
+) -> None:
     # only REBASE rewrites the head; MERGE fast-forwards on its own
     if method != "REBASE" or wt is None:
         return
@@ -674,7 +720,9 @@ def _transition_merged_linear(ctx: RepoCycle) -> None:
         ctx.pill_state[marker] = True
         if meta.get("assignee_id") != viewer_id:
             return None
-        if (meta.get("state") or "").casefold() == target_cf or meta.get("type") == "canceled":
+        if (meta.get("state") or "").casefold() == target_cf or meta.get(
+            "type"
+        ) == "canceled":
             return None
         team_id = meta.get("team_id")
         if not team_id:
@@ -707,7 +755,10 @@ def _transition_merged_github(ctx: RepoCycle) -> None:
         if not issue:
             return None
         ctx.pill_state[marker] = True
-        if viewer not in (issue.get("assignees") or []) or issue.get("state") == "closed":
+        if (
+            viewer not in (issue.get("assignees") or [])
+            or issue.get("state") == "closed"
+        ):
             return None
         return (
             close_issue(ref, repo_nwo=nwo, repo_dir=repo_dir),
@@ -733,7 +784,10 @@ def _transition_merged_jira(ctx: RepoCycle) -> None:
         if not meta:
             return None
         ctx.pill_state[marker] = True
-        if meta.get("assignee_id") != viewer or (meta.get("status") or "").casefold() == target.casefold():
+        if (
+            meta.get("assignee_id") != viewer
+            or (meta.get("status") or "").casefold() == target.casefold()
+        ):
             return None
         return (
             jira_transition_issue(key, target, site_url=site, email=email, token=token),
@@ -741,14 +795,9 @@ def _transition_merged_jira(ctx: RepoCycle) -> None:
             f"  {verb('jira', color=yellow)} {dim(key)}: transition to {target!r} failed — will retry",
         )
 
-    def viewer_of():
-        return _cached_linear_identity(
-            ctx,
-            f"jira-viewer:{_secret_fingerprint(token, site, email)}",
-            lambda: jira_fetch_myself(site_url=site, email=email, token=token),
-        )
-
-    _merge_writer(ctx, "jira", viewer_of, evaluate)
+    _merge_writer(
+        ctx, "jira", lambda: _cached_jira_viewer(ctx, site, email, token), evaluate
+    )
 
 
 def _transition_merged_trello(ctx: RepoCycle) -> None:
@@ -765,7 +814,10 @@ def _transition_merged_trello(ctx: RepoCycle) -> None:
         if not meta:
             return None
         ctx.pill_state[marker] = True
-        if viewer not in (meta.get("members") or []) or (meta.get("list") or "").casefold() == target.casefold():
+        if (
+            viewer not in (meta.get("members") or [])
+            or (meta.get("list") or "").casefold() == target.casefold()
+        ):
             return None
         return (
             trello_move_card(ref, target, key=api_key, token=api_token),
@@ -773,14 +825,9 @@ def _transition_merged_trello(ctx: RepoCycle) -> None:
             f"  {verb('trello', color=yellow)} {dim(ref)}: move to {target!r} failed — will retry",
         )
 
-    def viewer_of():
-        return _cached_linear_identity(
-            ctx,
-            f"trello-viewer:{_secret_fingerprint(api_key, api_token)}",
-            lambda: trello_fetch_myself(key=api_key, token=api_token),
-        )
-
-    _merge_writer(ctx, "trello", viewer_of, evaluate)
+    _merge_writer(
+        ctx, "trello", lambda: _cached_trello_viewer(ctx, api_key, api_token), evaluate
+    )
 
 
 def _maybe_autoclose(
@@ -856,8 +903,12 @@ def _maybe_autoclose(
             continue
         # keep the branch ref when new unpushed work sits on top of the merge head
         merged_head = merged_branches.get(wt.branch)
-        delete_branch = merged_head is not None and not has_unique_commits(wt.path, merged_head)
-        _teardown_worktree(wt, cwds, repo_path, repo_name, dry=dry, delete_branch=delete_branch)
+        delete_branch = merged_head is not None and not has_unique_commits(
+            wt.path, merged_head
+        )
+        _teardown_worktree(
+            wt, cwds, repo_path, repo_name, dry=dry, delete_branch=delete_branch
+        )
 
 
 def _branch_reap_reason(ctx: RepoCycle, branch: str, default: str | None) -> str | None:
@@ -865,7 +916,11 @@ def _branch_reap_reason(ctx: RepoCycle, branch: str, default: str | None) -> str
     # None on any git failure (branch_commits_ahead yields -1): unverifiable means keep
     merged_head = ctx.merged_branches_deep.get(branch)
     if merged_head is not None:
-        return "merged PR" if branch_commits_ahead(ctx.repo_path, merged_head, branch) == 0 else None
+        return (
+            "merged PR"
+            if branch_commits_ahead(ctx.repo_path, merged_head, branch) == 0
+            else None
+        )
     if (
         not has_remote_branch(ctx.repo_path, branch)
         and default is not None
@@ -894,7 +949,11 @@ def _reap_branch_refs(ctx: RepoCycle) -> None:
             continue
         ok, err = delete_local_branch(ctx.repo_path, branch)
         if not ok:
-            print(f"  warn: git branch -D {branch} failed: {err}", file=sys.stderr, flush=True)
+            print(
+                f"  warn: git branch -D {branch} failed: {err}",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 def _refresh_base_distance(
@@ -1007,7 +1066,12 @@ def _resolve_prefs(repo_name: str, prs: list[PR]) -> dict[int, NudgePref]:
                 reason = "review activity"
             elif pr.nudge_issue and pr.nudge_issue != pref.wake_nudge:
                 reason = pr.nudge_issue
-            elif not pr.mine and pref.wake_head and pr.head_oid and pr.head_oid != pref.wake_head:
+            elif (
+                not pr.mine
+                and pref.wake_head
+                and pr.head_oid
+                and pr.head_oid != pref.wake_head
+            ):
                 reason = "new commits"
         if reason:
             _wake(repo_name, pr.number, pref, reason)
@@ -1026,7 +1090,9 @@ def _wake(repo_name: str, number: int, pref: NudgePref, reason: str) -> None:
     print(f"  {verb('woke')} #{number} {dim(f'({reason})')}", flush=True)
 
 
-def _wake_chains(repo_name: str, prs: list[PR], prefs: dict[int, NudgePref], woke: set[int]) -> None:
+def _wake_chains(
+    repo_name: str, prs: list[PR], prefs: dict[int, NudgePref], woke: set[int]
+) -> None:
     # a stack is one unit of attention: waking any member wakes the rest
     if not woke:
         return
@@ -1087,14 +1153,21 @@ def _prepare_cycle(
             host=host,
         )
         merged_deep_fut = ex.submit(
-            fetch_merged_branches, owner, name, cutoff_days=_DEEP_MERGED_CUTOFF_DAYS, host=host
+            fetch_merged_branches,
+            owner,
+            name,
+            cutoff_days=_DEEP_MERGED_CUTOFF_DAYS,
+            host=host,
         )
         wts = wts_fut.result()
         try:
             names, cwds = ({}, {}) if state_fut is None else state_fut.result()
         except CmuxUnavailable as e:
             if not headless:
-                print(f"  {yellow('skip')} {owner}/{name}: cmux unavailable: {e}", flush=True)
+                print(
+                    f"  {yellow('skip')} {owner}/{name}: cmux unavailable: {e}",
+                    flush=True,
+                )
                 return None
             # limux: degrade to empty cwds rather than skipping the repo
             print(
@@ -1111,15 +1184,22 @@ def _prepare_cycle(
 
     branches = sorted({w.branch for w in wts if w.branch not in MAIN_BRANCHES})
     try:
-        prs = list_relevant_prs(owner, name, self_user, branches, cache=pr_cache, host=host)
+        prs = list_relevant_prs(
+            owner, name, self_user, branches, cache=pr_cache, host=host
+        )
     except RuntimeError as e:
-        print(f"  {yellow('skip')} {owner}/{name}: list_relevant_prs failed: {e}", flush=True)
+        print(
+            f"  {yellow('skip')} {owner}/{name}: list_relevant_prs failed: {e}",
+            flush=True,
+        )
         return None
 
     review_candidates: list[OpenPRHead] = []
     if repo_entry.get("review_prs") and has_workspace_backend():
         try:
-            review_candidates = list_open_pr_heads(owner, name, host=host, self_user=self_user)
+            review_candidates = list_open_pr_heads(
+                owner, name, host=host, self_user=self_user
+            )
         except RuntimeError as e:
             print(
                 f"  {yellow('warn')} {owner}/{name}: review_prs open-PR fetch failed: {e}",
@@ -1237,7 +1317,10 @@ def _dedupe_workspaces(ctx: RepoCycle) -> set[str]:
         keep_name = ctx.names.get(refs_sorted[0], refs_sorted[0])
         for extra in refs_sorted[1:]:
             extra_name = ctx.names.get(extra, extra)
-            print(f"  {verb('duplicate')} {extra_name} → {extra}  (keeping {keep_name})", flush=True)
+            print(
+                f"  {verb('duplicate')} {extra_name} → {extra}  (keeping {keep_name})",
+                flush=True,
+            )
             if not ctx.dry:
                 cmux_close_workspace_best_effort(extra)
 
@@ -1268,16 +1351,26 @@ def _dedupe_workspaces(ctx: RepoCycle) -> set[str]:
     return keep_refs
 
 
-def _refresh_tracked_pills(ctx: RepoCycle, keep_refs: set[str]) -> tuple[bool, list, list]:
-    tracked_kept = [(ref, pr, wt) for ref, (pr, wt) in ctx.tracked.items() if ref in keep_refs]
-    mine_items = sorted((t for t in tracked_kept if t[1].author == ctx.self_user), key=lambda t: -t[1].number)
-    others_items = sorted((t for t in tracked_kept if t[1].author != ctx.self_user), key=lambda t: -t[1].number)
+def _refresh_tracked_pills(
+    ctx: RepoCycle, keep_refs: set[str]
+) -> tuple[bool, list, list]:
+    tracked_kept = [
+        (ref, pr, wt) for ref, (pr, wt) in ctx.tracked.items() if ref in keep_refs
+    ]
+    mine_items = sorted(
+        (t for t in tracked_kept if t[1].author == ctx.self_user),
+        key=lambda t: -t[1].number,
+    )
+    others_items = sorted(
+        (t for t in tracked_kept if t[1].author != ctx.self_user),
+        key=lambda t: -t[1].number,
+    )
 
     printed_refresh = False
     for group_label, group in (("mine", mine_items), ("coworkers", others_items)):
         header_printed = False
 
-        def say(text: str) -> None:
+        def say(text: str, group_label: str = group_label) -> None:
             nonlocal header_printed
             if not header_printed:
                 print(f"  {dim(group_label)}", flush=True)
@@ -1325,12 +1418,20 @@ def _refresh_tracked_pills(ctx: RepoCycle, keep_refs: set[str]) -> tuple[bool, l
             if pr.nudge_issue and (
                 auto_prompt(ctx.cfg, ctx.repo_entry) or transcript.has_reply(wt.path)
             ):
-                maybe_nudge(ref, _nudge_text(pr), ctx.dry, label, pref_key=pref_key(ctx.key, pr.number))
+                maybe_nudge(
+                    ref,
+                    _nudge_text(pr),
+                    ctx.dry,
+                    label,
+                    pref_key=pref_key(ctx.key, pr.number),
+                )
             _track_dev_done(ctx, ref, ctx.linear_blocks.get(pr.branch))
     return printed_refresh, mine_items, others_items
 
 
-def _print_tracked_summary(ctx: RepoCycle, mine_items: list, others_items: list) -> None:
+def _print_tracked_summary(
+    ctx: RepoCycle, mine_items: list, others_items: list
+) -> None:
     for group_label, group in (("mine", mine_items), ("coworkers", others_items)):
         labels = sorted(ctx.names.get(ref, ref) for ref, _, _ in group)
         if labels:
@@ -1361,28 +1462,48 @@ def _refresh_orphan(ctx: RepoCycle, ref: str, wt: Worktree, ws_name: str) -> Non
         )
         return
     if rename_workspace_if_needed(ref, wt.workspace_name, ws_name, dry=ctx.dry):
-        print(f"  {verb('renamed')} {cyan(ws_name)} → {cyan(wt.workspace_name)}", flush=True)
+        print(
+            f"  {verb('renamed')} {cyan(ws_name)} → {cyan(wt.workspace_name)}",
+            flush=True,
+        )
         ws_name = wt.workspace_name
     behind_base = ctx.base_distance.get(wt.branch, 0)
     if not ctx.dry:
-        cmux("set-status", ORPHAN_KEY, ORPHAN_ICON, "--workspace", ref, "--color", ORANGE, check=False)
+        cmux(
+            "set-status",
+            ORPHAN_KEY,
+            ORPHAN_ICON,
+            "--workspace",
+            ref,
+            "--color",
+            ORANGE,
+            check=False,
+        )
         apply_wip_pill(ref, wt.dirty_count)
         apply_stale_pill(ref, behind_base)
         apply_lock_pill(ref, wt.locked)
     orphan_snap, tag = _orphan_snapshot(wt, behind_base)
     if ctx.pill_state.get(ref) != orphan_snap:
-        print(f"  {verb('refreshed')} {cyan(ws_name)} → {ref}  [{yellow(tag)}]", flush=True)
+        print(
+            f"  {verb('refreshed')} {cyan(ws_name)} → {ref}  [{yellow(tag)}]",
+            flush=True,
+        )
         if not ctx.dry:
             ctx.pill_state[ref] = orphan_snap
 
 
 _SPAWN_LOG = COCKPIT_HOME / "spawn.log"
-_SPAWN_INFLIGHT_TTL_SECONDS = 600  # two slow ticks: a kick must not double-launch an in-flight spawn
+_SPAWN_INFLIGHT_TTL_SECONDS = (
+    600  # two slow ticks: a kick must not double-launch an in-flight spawn
+)
 _SPAWN_BACKOFF_CAP_SECONDS = 6 * 3600
 
 
 def _spawn_wait_seconds(launches: int) -> float:
-    return min(_SPAWN_INFLIGHT_TTL_SECONDS * (1 << max(0, launches - 1)), _SPAWN_BACKOFF_CAP_SECONDS)
+    return min(
+        _SPAWN_INFLIGHT_TTL_SECONDS * (1 << max(0, launches - 1)),
+        _SPAWN_BACKOFF_CAP_SECONDS,
+    )
 
 
 def _bg_spawn_pr(
@@ -1449,7 +1570,8 @@ def _bg_spawn_pr(
         detail={"pr": number, "repo": repo_name, "branch": branch, "review": review},
     )
     print(
-        f"  {verb(label)} {bold(branch)}  #{number}" + (f"  {dim('(review)')}" if review else ""),
+        f"  {verb(label)} {bold(branch)}  #{number}"
+        + (f"  {dim('(review)')}" if review else ""),
         flush=True,
     )
 
@@ -1532,7 +1654,10 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 continue
             if not allow_dependabot and is_dependabot(cand.author):
                 continue
-            if not allow_external and cand.author_association not in COLLABORATOR_ASSOCIATIONS:
+            if (
+                not allow_external
+                and cand.author_association not in COLLABORATOR_ASSOCIATIONS
+            ):
                 continue
             if cand.branch in existing_branches:
                 continue
@@ -1599,9 +1724,14 @@ def _run_repo_skills(
     for skill in repo_entry.get("fast_skills") or []:
         prompt = _resolve_skill_prompt(skill, repo_path)
         if prompt is None:
-            print(f"  {yellow('skip')} fast_skill {skill!r}: skill.md not found", flush=True)
+            print(
+                f"  {yellow('skip')} fast_skill {skill!r}: skill.md not found",
+                flush=True,
+            )
             continue
-        command = claude_command(prompt, print_mode=True, strip_env=strip_env, deny=deny)
+        command = claude_command(
+            prompt, print_mode=True, strip_env=strip_env, deny=deny
+        )
         if dry:
             print(f"  dry: {command} in {repo_path}", flush=True)
             continue
@@ -1617,7 +1747,10 @@ def _run_repo_skills(
     for skill in slow_skills:
         prompt = _resolve_skill_prompt(skill, repo_path)
         if prompt is None:
-            print(f"  {yellow('skip')} slow_skill {skill!r}: skill.md not found", flush=True)
+            print(
+                f"  {yellow('skip')} slow_skill {skill!r}: skill.md not found",
+                flush=True,
+            )
             continue
         ws_name = f"skill-{skill}"
         if ws_name in existing:
@@ -1631,7 +1764,9 @@ def _run_repo_skills(
                 flush=True,
             )
             continue
-        ref = spawn_workspace(ws_name, repo_path, claude_command(initial, strip_env=strip_env, deny=deny))
+        ref = spawn_workspace(
+            ws_name, repo_path, claude_command(initial, strip_env=strip_env, deny=deny)
+        )
         if ref is not None:
             set_session_color(ref, repo_entry.get("sidebar_color"))
         if ref is not None and followup:
@@ -1706,12 +1841,20 @@ def _snoozed_group_name(key: str, size: int, tag: str = "") -> str:
 class ReviewFolds:
     """Cross-repo accumulator for the trailing sidebar folds; filled per repo, drained once by cycle_all."""
 
-    buckets: dict[str, list[str]] = field(default_factory=dict)  # unread coworker PRs, by org/repo
-    snoozed: dict[str, list[str]] = field(default_factory=dict)  # handed-back PRs (mine or not), by repo
-    tags: dict[str, str] = field(default_factory=dict)  # bucket -> sidebar_tag naming its folds
+    buckets: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # unread coworker PRs, by org/repo
+    snoozed: dict[str, list[str]] = field(
+        default_factory=dict
+    )  # handed-back PRs (mine or not), by repo
+    tags: dict[str, str] = field(
+        default_factory=dict
+    )  # bucket -> sidebar_tag naming its folds
     snoozed_tags: dict[str, str] = field(default_factory=dict)
     snoozed_buckets: dict[str, str] = field(default_factory=dict)
-    owned: set[str] = field(default_factory=set)  # live refs of every repo: spares hand-added workspaces
+    owned: set[str] = field(
+        default_factory=set
+    )  # live refs of every repo: spares hand-added workspaces
     # a repo dropped out before contributing: an absent bucket then means "not asked", not "empty"
     partial: bool = False
 
@@ -1735,7 +1878,9 @@ def _reconcile_sidebar_groups(
     if not owned:
         return
     tracked = {
-        pr.branch: (ref, wt) for ref, (pr, wt) in ctx.tracked.items() if ref in owned and pr.branch
+        pr.branch: (ref, wt)
+        for ref, (pr, wt) in ctx.tracked.items()
+        if ref in owned and pr.branch
     }
 
     desired: list[tuple[str, list[str]]] = []
@@ -1761,7 +1906,9 @@ def _reconcile_sidebar_groups(
         def _pile(pick: Callable[[PR], bool], taken: set[str]) -> list[str]:
             return [
                 ref
-                for ref, (pr, _wt) in sorted(ctx.tracked.items(), key=lambda kv: kv[1][0].number)
+                for ref, (pr, _wt) in sorted(
+                    ctx.tracked.items(), key=lambda kv: kv[1][0].number
+                )
                 if ref in owned and ref not in taken and pick(pr)
             ]
 
@@ -1776,10 +1923,14 @@ def _reconcile_sidebar_groups(
         folds.snoozed_tags[repo_key] = tag
         folds.snoozed_buckets[repo_key] = bucket
         folds.snoozed.setdefault(repo_key, []).extend(snoozed)
-        folds.buckets.setdefault(bucket, []).extend(_pile(lambda pr: not pr.mine, stacked | set(snoozed)))
+        folds.buckets.setdefault(bucket, []).extend(
+            _pile(lambda pr: not pr.mine, stacked | set(snoozed))
+        )
 
     all_groups = [
-        g for g in list_workspace_groups() if g.icon not in (REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON)
+        g
+        for g in list_workspace_groups()
+        if g.icon not in (REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON)
     ]
     mine = [g for g in all_groups if owned & set(g.members)]
     # a group headed by one of this repo's workspaces swallows that row: dissolve and rebuild it
@@ -1797,7 +1948,10 @@ def _reconcile_sidebar_groups(
         if group is None:
             created = create_workspace_group(name, refs, icon=STACK_GROUP_ICON)
             if created is not None:
-                print(f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}", flush=True)
+                print(
+                    f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}",
+                    flush=True,
+                )
             continue
         matched.add(group.ref)
         if group.name != name:
@@ -1807,7 +1961,9 @@ def _reconcile_sidebar_groups(
             if ref not in group.members:
                 add_to_workspace_group(group.ref, ref)
         for ref in group.members:
-            if ref in owned and ref not in refs:  # a hand-added foreign member is the user's business
+            if (
+                ref in owned and ref not in refs
+            ):  # a hand-added foreign member is the user's business
                 remove_from_workspace_group(ref)
     for group in mine + strays:
         if group.ref not in matched:
@@ -1865,7 +2021,9 @@ def restore_trailing_folds(pill_state: dict, *, dry: bool = False) -> None:
     lift_loose_workspaces(_TRAILING_ICONS)
 
 
-def _reconcile_review_groups(folds: ReviewFolds, *, dry: bool, pill_state: dict | None = None) -> None:
+def _reconcile_review_groups(
+    folds: ReviewFolds, *, dry: bool, pill_state: dict | None = None
+) -> None:
     """Cross-repo pass run once at the end of cycle_all: fold each org's coworker PRs and each
     repo's snoozed PRs into trailing groups (single members fold too), born collapsed, re-parked
     at the bottom. Every review/snooze-iconed group is cockpit's, so unmatched ones dissolve.
@@ -1891,13 +2049,18 @@ def _reconcile_review_groups(folds: ReviewFolds, *, dry: bool, pill_state: dict 
                 recorded.add(record_key)
                 pill_state[record_key] = {"name": name, "refs": list(refs)}
             # an anchor that is one of the pile's own workspaces swallows that row: rebuild instead
-            group = _match_stack_group([g for g in groups if g.anchor not in folds.owned], refs, matched)
+            group = _match_stack_group(
+                [g for g in groups if g.anchor not in folds.owned], refs, matched
+            )
             order = _fold_order(folds, attr, family, key)
             if group is None:
                 created = create_workspace_group(name, refs, icon=icon, collapsed=True)
                 if created is not None:
                     standing.append((order, created.ref))
-                    print(f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}", flush=True)
+                    print(
+                        f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}",
+                        flush=True,
+                    )
                 continue
             matched.add(group.ref)
             if group.name != name:
@@ -1914,7 +2077,9 @@ def _reconcile_review_groups(folds: ReviewFolds, *, dry: bool, pill_state: dict 
             continue
         if pill_state is not None:
             for stale in [
-                k for k in pill_state if k.startswith(f"{_FOLD_RECORD_PREFIX}{icon}:") and k not in recorded
+                k
+                for k in pill_state
+                if k.startswith(f"{_FOLD_RECORD_PREFIX}{icon}:") and k not in recorded
             ]:
                 del pill_state[stale]
         for group in groups:
@@ -1930,7 +2095,9 @@ def _reconcile_review_groups(folds: ReviewFolds, *, dry: bool, pill_state: dict 
         lift_loose_workspaces(_TRAILING_ICONS)
 
 
-def _fold_order(folds: ReviewFolds, attr: str, family: int, key: str) -> tuple[str, int, str]:
+def _fold_order(
+    folds: ReviewFolds, attr: str, family: int, key: str
+) -> tuple[str, int, str]:
     bucket = folds.snoozed_buckets.get(key, key) if attr == "snoozed" else key
     return (bucket, family, key)
 
@@ -1983,7 +2150,9 @@ def _collect_ticket_inbox(ctx: RepoCycle, repo_entry: dict, inbox: TicketInbox) 
         nwo=f"{ctx.owner}/{ctx.name}",
         repo_entry=repo_entry,
     )
-    inbox.active |= active_ticket_ids((wt.branch for wt in ctx.wts), _delivered_ticket_ids(ctx))
+    inbox.active |= active_ticket_ids(
+        (wt.branch for wt in ctx.wts), _delivered_ticket_ids(ctx)
+    )
 
 
 def cycle_repo(
@@ -1999,7 +2168,14 @@ def cycle_repo(
     spawn_failures: SpawnFailures | None = None,
     full_cycle: bool = False,
 ) -> None:
-    ctx = _prepare_cycle(repo_entry, self_user, cfg=cfg, pr_cache=pr_cache, pill_state=pill_state, dry=dry)
+    ctx = _prepare_cycle(
+        repo_entry,
+        self_user,
+        cfg=cfg,
+        pr_cache=pr_cache,
+        pill_state=pill_state,
+        dry=dry,
+    )
     if ctx is None:
         # skipped before contributing: its absent buckets must not read as "empty"
         _mark_partial(folds, inbox, spawn_failures)
@@ -2007,7 +2183,9 @@ def cycle_repo(
     _write_pr_caches(ctx)
     # a failed fetch returned None above, so an absent PR here means closed
     if full_cycle and not ctx.dry:
-        prune_closed_pr_caches(ctx.key, {p.number for p in ctx.prs}, {wt.branch for wt in ctx.wts})
+        prune_closed_pr_caches(
+            ctx.key, {p.number for p in ctx.prs}, {wt.branch for wt in ctx.wts}
+        )
     if spawn_failures is not None:
         spawn_failures.add(
             [f"{ctx.owner}/{ctx.name}", str(repo_entry.get("name") or "")],
@@ -2021,7 +2199,9 @@ def cycle_repo(
     workspaces_ready = has_workspace_backend() and ctx.workspace_state_ok
     if not ctx.headless:
         keep_refs = _dedupe_workspaces(ctx)
-        printed_refresh, mine_items, others_items = _refresh_tracked_pills(ctx, keep_refs)
+        printed_refresh, mine_items, others_items = _refresh_tracked_pills(
+            ctx, keep_refs
+        )
         if ctx.tracked and not printed_refresh:
             _print_tracked_summary(ctx, mine_items, others_items)
         _handle_orphans_and_close_stale(ctx, keep_refs)
@@ -2033,7 +2213,9 @@ def cycle_repo(
     _transition_merged_tickets(ctx)
     _reconcile_worktree_lifecycle(ctx, dry=dry)
     log_ff_advances(
-        ff_default_branch_worktrees(ctx.repo_path, ctx.wts, default=ctx.default_branch, dry=dry),
+        ff_default_branch_worktrees(
+            ctx.repo_path, ctx.wts, default=ctx.default_branch, dry=dry
+        ),
         dry=dry,
     )
     if workspaces_ready:
@@ -2063,7 +2245,8 @@ def _drain_close_requests(dry: bool) -> None:
                 daemon_signal.pop(path)
             continue
         print(
-            f"  {verb('refused', color=yellow)} {req.name or req.ref}: " + "; ".join(blockers),
+            f"  {verb('refused', color=yellow)} {req.name or req.ref}: "
+            + "; ".join(blockers),
             file=sys.stderr,
             flush=True,
         )
@@ -2206,13 +2389,19 @@ def cycle_all(
         return
     if only_repo is not None:
         want = Path(os.path.expanduser(only_repo)).resolve()
-        repos = [e for e in repos if Path(os.path.expanduser(e["path"])).resolve() == want]
+        repos = [
+            e for e in repos if Path(os.path.expanduser(e["path"])).resolve() == want
+        ]
         if not repos:
             return
     else:
         # a parked repo is dormant; an explicit only_repo is a deliberate gesture and ignores it
         hidden = load_hidden()
-        repos = [e for e in repos if str(Path(os.path.expanduser(e["path"])).resolve()) not in hidden]
+        repos = [
+            e
+            for e in repos
+            if str(Path(os.path.expanduser(e["path"])).resolve()) not in hidden
+        ]
     _drain_close_requests(dry=dry)
     if only_repo is None and has_workspace_backend():
         try:

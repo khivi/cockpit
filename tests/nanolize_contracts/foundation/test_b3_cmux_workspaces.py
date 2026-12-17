@@ -42,7 +42,9 @@ class Backend:
             exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
 
     def out(self, verb: str, text: str) -> None:
-        (self.dir / f"out_{verb}").write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+        (self.dir / f"out_{verb}").write_text(
+            text if text.endswith("\n") else text + "\n", encoding="utf-8"
+        )
 
     def fail(self, verb: str) -> None:
         (self.dir / f"rc_{verb}").write_text("1", encoding="utf-8")
@@ -148,7 +150,10 @@ def test_workspace_cwds_limux_uses_json_flag_and_cwd_key(make_backend):
     b.out(
         "--json",
         json.dumps(
-            {"workspace_id": "123", "workspaces": [{"ref": "workspace:abc-def", "cwd": "/tmp/wt"}]}
+            {
+                "workspace_id": "123",
+                "workspaces": [{"ref": "workspace:abc-def", "cwd": "/tmp/wt"}],
+            }
         ),
     )
     assert workspace_cwds() == {"workspace:abc-def": Path("/tmp/wt")}
@@ -159,7 +164,10 @@ def test_workspace_state_returns_names_and_cwds(make_backend):
     b = make_backend()
     b.out("list-workspaces", "workspace:1  feat\n")
     b.out("rpc", rpc({"ref": "workspace:1", "current_directory": "/tmp/wt"}))
-    assert workspace_state() == ({"workspace:1": "feat"}, {"workspace:1": Path("/tmp/wt")})
+    assert workspace_state() == (
+        {"workspace:1": "feat"},
+        {"workspace:1": Path("/tmp/wt")},
+    )
 
 
 def test_workspace_state_propagates_unavailable(make_backend):
@@ -203,7 +211,11 @@ def test_reconcile_renames_only_cwd_matched_diverged(make_backend, tmp_path):
     wt_b = tmp_path / "feat-b"
     wt_b.mkdir()
     wts = [
-        Worktree(path=wt_a, branch="khivi/pe-4608-understand-dag-builder", branch_prefix="khivi/"),
+        Worktree(
+            path=wt_a,
+            branch="khivi/pe-4608-understand-dag-builder",
+            branch_prefix="khivi/",
+        ),
         Worktree(path=wt_b, branch="khivi/b", branch_prefix="khivi/"),
     ]
     names = {"workspace:1": "pe-4516", "workspace:2": "b"}
@@ -214,7 +226,9 @@ def test_reconcile_renames_only_cwd_matched_diverged(make_backend, tmp_path):
     }
     renamed = reconcile_workspace_names(names, cwds, wts)
     assert renamed == [("workspace:1", "pe-4516", "understand-dag-builder")]
-    assert b.calls() == ["rename-workspace --workspace workspace:1 understand-dag-builder"]
+    assert b.calls() == [
+        "rename-workspace --workspace workspace:1 understand-dag-builder"
+    ]
 
 
 def test_reconcile_skips_primary_and_main_branch(make_backend, tmp_path):
@@ -238,7 +252,9 @@ def test_reconcile_dry_reports_without_calling(make_backend, tmp_path):
     wt_a = tmp_path / "feat-a"
     wt_a.mkdir()
     wts = [Worktree(path=wt_a, branch="khivi/a", branch_prefix="khivi/")]
-    renamed = reconcile_workspace_names({"workspace:1": "old"}, {"workspace:1": wt_a}, wts, dry=True)
+    renamed = reconcile_workspace_names(
+        {"workspace:1": "old"}, {"workspace:1": wt_a}, wts, dry=True
+    )
     assert renamed == [("workspace:1", "old", "a")]
     assert b.calls() == []
 

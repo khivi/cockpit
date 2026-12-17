@@ -16,8 +16,18 @@ from rich.cells import cell_len
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
-from cockpit.tui.widgets.header_bar import FAST_GLYPH, OFF, RUNNING, SLOW_GLYPH, WAITING, HeaderBar, brand_text, build_tooltip, repo_text, status_text
-
+from cockpit.tui.widgets.header_bar import (
+    FAST_GLYPH,
+    OFF,
+    RUNNING,
+    SLOW_GLYPH,
+    WAITING,
+    HeaderBar,
+    brand_text,
+    build_tooltip,
+    repo_text,
+    status_text,
+)
 
 # --- build_tooltip: pure function --------------------------------------------
 

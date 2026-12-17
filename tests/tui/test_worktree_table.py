@@ -354,7 +354,7 @@ def test_ticket_cell_non_trello_keeps_id_despite_title(cache_dir, monkeypatch):
 # Every cell naming something on the web carries a terminal hyperlink, so the
 # terminal (not cockpit) owns the click. The link is a Rich `link <url>` span,
 # which Textual passes straight through to the terminal — see
-# `_apply_links`. These assert the *mapping*: which column points where, and
+# `worktree_cells`. These assert the *mapping*: which column points where, and
 # which deliberately point nowhere.
 
 _PR_URL = "https://github.com/khivi/cockpit/pull/435"

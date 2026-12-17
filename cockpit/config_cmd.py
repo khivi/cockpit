@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import cast
 
 from cockpit.lib.config import discover_repo, load_config, ticket_mcp_server
 from cockpit.lib.tickets import provider_for
@@ -20,7 +21,11 @@ def _known(cfg: dict) -> str:
 
 def _print_credentials(cfg: dict, repo: dict) -> None:
     provider = provider_for(cfg, repo)
-    creds = {n: bool(os.environ.get(n)) for n in provider.credential_envs(cfg, repo)} if provider else {}
+    creds = (
+        {n: bool(os.environ.get(n)) for n in provider.credential_envs(cfg, repo)}
+        if provider
+        else {}
+    )
     if creds:
         print("credentials:")
         for name, is_set in sorted(creds.items()):
@@ -30,7 +35,7 @@ def _print_credentials(cfg: dict, repo: dict) -> None:
 def _by_name(cfg: dict, name: str, verb: str) -> dict | None:
     for repo in cfg.get("repos", []):
         if _label(repo).casefold() == name.casefold():
-            return repo
+            return cast("dict", repo)
     print(
         f"cockpit config {verb}: unknown repo {name!r}; configured: {_known(cfg)}",
         file=sys.stderr,

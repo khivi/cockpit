@@ -75,7 +75,9 @@ def _repo_paths(name: str) -> set[Path]:
     for repo in repos:
         if _repo_label(repo).casefold() == name.casefold():
             path = Path(os.path.expanduser(repo["path"]))
-            return repo_worktree_paths(path, worktrees(path, repo.get("branch_prefix", "")))
+            return repo_worktree_paths(
+                path, worktrees(path, repo.get("branch_prefix", ""))
+            )
     known = ", ".join(sorted(_repo_label(r) for r in repos))
     raise LookupError(f"unknown repo {name!r}; configured: {known or '(none)'}")
 
@@ -87,7 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument(
-        "message", help="Text to send + enter to every idle workspace (e.g. '/compact')."
+        "message",
+        help="Text to send + enter to every idle workspace (e.g. '/compact').",
     )
     p.add_argument(
         "--dry",
@@ -138,7 +141,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.worktree:
         target = Path(os.path.expanduser(args.worktree)).resolve()
         if not target.is_dir():
-            print(f"cockpit broadcast: no such worktree: {args.worktree}", file=sys.stderr)
+            print(
+                f"cockpit broadcast: no such worktree: {args.worktree}", file=sys.stderr
+            )
             return 2
         refs = refs_at(cwds, [target])
         scope = f" in {target}"
@@ -160,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         queued = [
             ref
             for ref, reason in sorted(skips.items())
-            if rest_pending(reason) and ask_queue.enqueue(ref, text, str(target)) is not None
+            if rest_pending(reason)
+            and ask_queue.enqueue(ref, text, str(target)) is not None
         ]
         for ref in queued:
             del skips[ref]

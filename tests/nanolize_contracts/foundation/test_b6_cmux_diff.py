@@ -215,7 +215,12 @@ def test_close_diff_viewers_closes_by_uuid_not_ref(fake):
     fake.treefile.write_text(
         tree_json(
             surfaces=[
-                {"id": "term-uuid", "ref": "surface:1", "type": "terminal", "url": None},
+                {
+                    "id": "term-uuid",
+                    "ref": "surface:1",
+                    "type": "terminal",
+                    "url": None,
+                },
                 {
                     "id": "diff-uuid",
                     "ref": "surface:2",

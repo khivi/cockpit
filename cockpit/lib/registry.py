@@ -23,7 +23,9 @@ def _prompt_branch_prefix(default: str) -> str:
         return default
     hint = f"[{default}]" if default else "[]"
     try:
-        resp = input(f"branch prefix {hint} (enter to accept, '-' for no prefix): ").strip()
+        resp = input(
+            f"branch prefix {hint} (enter to accept, '-' for no prefix): "
+        ).strip()
     except EOFError:
         return default
     return default if resp == "" else "" if resp == "-" else resp
@@ -43,7 +45,11 @@ def register_cwd(use_worktree: bool = True) -> dict:
         with config.CONFIG_PATH.open() as f:
             cfg = json.load(f)
     else:
-        cfg = {"repos": [], "slow_poll_interval_seconds": 300, "fast_poll_interval_seconds": 30}
+        cfg = {
+            "repos": [],
+            "slow_poll_interval_seconds": 300,
+            "fast_poll_interval_seconds": 30,
+        }
 
     repos = cfg.setdefault("repos", [])
     for r in repos:
@@ -53,7 +59,12 @@ def register_cwd(use_worktree: bool = True) -> dict:
 
     default_prefix = f"{gh_user}/" if gh_user else ""
     prefix = _prompt_branch_prefix(default_prefix) if use_worktree else default_prefix
-    entry: dict = {"name": name, "path": str(repo), "branch_prefix": prefix, "default_base": base}
+    entry: dict = {
+        "name": name,
+        "path": str(repo),
+        "branch_prefix": prefix,
+        "default_base": base,
+    }
     if not use_worktree:
         entry["use_worktree"] = False
     repos.append(entry)

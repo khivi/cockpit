@@ -10,8 +10,24 @@ from . import cache as _cache
 from .cache import cwd_cache, read_text, session_cache
 from .claude import iso_to_epoch
 from .colors import (
-    Colorizer, amber, azure, bold_azure, bold_crimson, bold_leaf, bold_orange, bold_ruby,
-    bold_shadow, bold_violet, crimson, green, leaf, orange, red, shadow, slate, yellow,
+    Colorizer,
+    amber,
+    azure,
+    bold_azure,
+    bold_crimson,
+    bold_leaf,
+    bold_orange,
+    bold_ruby,
+    bold_shadow,
+    bold_violet,
+    crimson,
+    green,
+    leaf,
+    orange,
+    red,
+    shadow,
+    slate,
+    yellow,
 )
 from .git import GitStatusCounts
 from .linear import extract_ticket
@@ -39,15 +55,27 @@ ICON_PR_REVIEW = "\U0001f453"
 ICON_PR_COMMENTS = "\U0001f4ac"
 ICON_COST = "\U0001f4b0"
 
-_PERMISSION_MODE_LABELS = {"plan": "plan", "acceptEdits": "accept-edits", "bypassPermissions": "bypass"}
+_PERMISSION_MODE_LABELS = {
+    "plan": "plan",
+    "acceptEdits": "accept-edits",
+    "bypassPermissions": "bypass",
+}
 _PR_STATE_COLOR: dict[str, Colorizer] = {
-    "DRAFT": bold_shadow, "OPEN": bold_azure, "REVIEW_REQUIRED": bold_orange,
-    "APPROVED": bold_leaf, "CHANGES_REQUESTED": bold_crimson, "MERGED": bold_violet,
+    "DRAFT": bold_shadow,
+    "OPEN": bold_azure,
+    "REVIEW_REQUIRED": bold_orange,
+    "APPROVED": bold_leaf,
+    "CHANGES_REQUESTED": bold_crimson,
+    "MERGED": bold_violet,
     "CLOSED": bold_ruby,
 }
 _PR_STATE_ICON: dict[str, str] = {
-    "DRAFT": "\U0001f4dd", "OPEN": "\U0001f535", "REVIEW_REQUIRED": "\U0001f440",
-    "APPROVED": "✅", "CHANGES_REQUESTED": "\U0001f534", "MERGED": "\U0001f7e3",
+    "DRAFT": "\U0001f4dd",
+    "OPEN": "\U0001f535",
+    "REVIEW_REQUIRED": "\U0001f440",
+    "APPROVED": "✅",
+    "CHANGES_REQUESTED": "\U0001f534",
+    "MERGED": "\U0001f7e3",
     "CLOSED": "⛔",
 }
 _PR_CHECKS_COLOR: dict[str, Colorizer] = {"✓": green, "✗": red, "•": orange, "?": red}
@@ -75,7 +103,11 @@ def _read_session_or_fallback(stem: str, sid: str | None) -> str:
     if raw or not sid:
         return raw
     try:
-        files = [p for p in _cache.FLAT_CACHE_DIR.glob(f"{stem}-*") if p.is_file() and p.stat().st_size > 0]
+        files = [
+            p
+            for p in _cache.FLAT_CACHE_DIR.glob(f"{stem}-*")
+            if p.is_file() and p.stat().st_size > 0
+        ]
         return read_text(max(files, key=lambda p: p.stat().st_mtime)) if files else ""
     except OSError:
         return ""
@@ -95,7 +127,8 @@ def _git_state(cwd) -> tuple[str, GitStatusCounts, int, int]:
     if not branch:
         return "", GitStatusCounts(0, 0, 0), 0, 0
     counts = GitStatusCounts(*_ints(read_text(cwd_cache("git-status", cwd)), 3))
-    return (branch, counts, *_ints(read_text(cwd_cache("git-sync", cwd)), 2))
+    ahead, behind = _ints(read_text(cwd_cache("git-sync", cwd)), 2)
+    return branch, counts, ahead, behind
 
 
 def _branch() -> str:
@@ -114,7 +147,13 @@ def print_context(sid: str | None = None) -> str:
         return ""
     if limit <= 0:
         return ""
-    ceiling = "1M" if limit >= 1_000_000 else f"{limit // 1000}k" if limit >= 1000 else str(limit)
+    ceiling = (
+        "1M"
+        if limit >= 1_000_000
+        else f"{limit // 1000}k"
+        if limit >= 1000
+        else str(limit)
+    )
     return _pct_tier(pct)(f"{ICON_CONTEXT} {pct}%/{ceiling}")
 
 
@@ -211,7 +250,9 @@ def print_bg_tasks(sid: str | None = None) -> str:
 
 
 def print_permission_mode(sid: str | None = None) -> str:
-    label = _PERMISSION_MODE_LABELS.get(_read_session_or_fallback("permission-mode", _sid(sid)))
+    label = _PERMISSION_MODE_LABELS.get(
+        _read_session_or_fallback("permission-mode", _sid(sid))
+    )
     return f"{ICON_PERMISSION_MODE} {label}" if label else ""
 
 
@@ -219,7 +260,9 @@ def print_repo() -> str:
     raw = read_text(cwd_cache("git-repo", Path.cwd()))
     if not raw:
         return ""
-    return slate(f"{read_text(cwd_cache('git-repo-tag', Path.cwd())) or ICON_REPO} {raw}")
+    return slate(
+        f"{read_text(cwd_cache('git-repo-tag', Path.cwd())) or ICON_REPO} {raw}"
+    )
 
 
 def _count_segment(stem: str, icon: str, color) -> str:

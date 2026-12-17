@@ -7,11 +7,12 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import TypeGuard
 
 from .cache import atomic_write, session_cache
 
 
-def _num(v) -> bool:
+def _num(v: object) -> TypeGuard[int | float]:
     return isinstance(v, int | float)
 
 
@@ -41,7 +42,10 @@ def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
         if stripped:
             put("model", stripped)
 
-    for key, kind in (("permission_mode", "permission-mode"), ("transcript_path", "transcript-path")):
+    for key, kind in (
+        ("permission_mode", "permission-mode"),
+        ("transcript_path", "transcript-path"),
+    ):
         if isinstance(v := data.get(key), str) and v:
             put(kind, v)
 

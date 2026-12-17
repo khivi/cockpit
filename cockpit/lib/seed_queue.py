@@ -26,7 +26,12 @@ def enqueue(req: SeedRequest, *, state_dir: Path | None = None) -> Path | None:
     try:
         root.mkdir(parents=True, exist_ok=True)
         path = root / (req.ref.replace("/", "_").replace(":", "_") + ".json")
-        payload = {"ref": req.ref, "text": req.text, "cwd": req.cwd, "requested_at": time.time()}
+        payload = {
+            "ref": req.ref,
+            "text": req.text,
+            "cwd": req.cwd,
+            "requested_at": time.time(),
+        }
         tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
         tmp.write_text(json.dumps(payload, indent=2))
         tmp.replace(path)

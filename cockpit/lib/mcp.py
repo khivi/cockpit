@@ -11,7 +11,11 @@ def list_mcp_servers(*, repo_dir: str | None = None) -> dict[str, str] | None:
     """None means the probe could not run; {} means it ran and listed nothing."""
     try:
         res = subprocess.run(
-            ["claude", "mcp", "list"], capture_output=True, text=True, cwd=repo_dir, timeout=20
+            ["claude", "mcp", "list"],
+            capture_output=True,
+            text=True,
+            cwd=repo_dir,
+            timeout=20,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None

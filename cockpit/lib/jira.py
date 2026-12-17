@@ -69,24 +69,34 @@ def _request(method, url, *, email, token, payload=None) -> dict | None:
     if not text.strip():
         return {}
     try:
-        return json.loads(text)
+        result: dict | None = json.loads(text)
+        return result
     except ValueError:
         return None
 
 
-def _get(site_url, email, token, path):
-    """GET `path` under the site, or None when creds/site are unset or the call fails."""
+def _creds(email: str | None, token: str | None) -> tuple[str, str] | None:
+    """`token` defaults to the env var only when None: an empty string is a resolved "no credential"."""
     if token is None:
         token = os.environ.get(JIRA_API_TOKEN_ENV)
-    if not email or not token or not site_url:
+    return (email, token) if email and token else None
+
+
+def _get(site_url, email, token, path):
+    """GET `path` under the site, or None when creds/site are unset or the call fails."""
+    creds = _creds(email, token)
+    if not creds or not site_url:
         return None
+    email, token = creds
     return _request(
         "GET", f"{site_url.rstrip('/')}/rest/api/3/{path}", email=email, token=token
     )
 
 
-def _per_key(keys, field, pick, site_url, email, token):
-    out = dict.fromkeys(keys)
+def _per_key(
+    keys: list[str], field, pick, site_url, email, token
+) -> dict[str, str | None]:
+    out: dict[str, str | None] = dict.fromkeys(keys)
     for key in out:
         data = _get(site_url, email, token, f"issue/{key}?fields={field}")
         out[key] = pick((data or {}).get("fields") or {}) or None
@@ -97,17 +107,19 @@ def fetch_issue_statuses(
     keys: list[str], *, site_url: str, email: str, token: str | None = None
 ) -> dict[str, str | None]:
     return _per_key(
-        keys, "status", lambda f: (f.get("status") or {}).get("name"),
-        site_url, email, token,
+        keys,
+        "status",
+        lambda f: (f.get("status") or {}).get("name"),
+        site_url,
+        email,
+        token,
     )
 
 
 def fetch_issue_summaries(
     keys: list[str], *, site_url: str, email: str, token: str | None = None
 ) -> dict[str, str | None]:
-    return _per_key(
-        keys, "summary", lambda f: f.get("summary"), site_url, email, token
-    )
+    return _per_key(keys, "summary", lambda f: f.get("summary"), site_url, email, token)
 
 
 def _my_open_jql(keys: list[str] | None, *, only_states: bool = False) -> str:

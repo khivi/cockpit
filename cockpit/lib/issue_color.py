@@ -3,8 +3,14 @@ from __future__ import annotations
 from .colors import Colorizer, dim, green, red, yellow
 
 _BY_ISSUE = {
-    "clean": green, "approved": green, "comments": red, "changes-requested": red,
-    "ci": red, "conflicts": red, "draft": dim, "orphan": yellow,
+    "clean": green,
+    "approved": green,
+    "comments": red,
+    "changes-requested": red,
+    "ci": red,
+    "conflicts": red,
+    "draft": dim,
+    "orphan": yellow,
 }
 
 

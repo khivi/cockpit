@@ -10,7 +10,7 @@ import sys
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, overload
 
 from .git import main_worktree_path, url_host
 from .jira import JIRA_API_TOKEN_ENV
@@ -23,7 +23,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     tmp = path.parent / f"{path.name}.tmp.{os.getpid()}"
     try:
         tmp.write_text(text)
-        os.replace(tmp, path)
+        tmp.replace(path)
     except OSError:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -38,7 +38,8 @@ CACHE_DIR = COCKPIT_HOME / "cache"
 # must fall back, not become Path("").
 COCKPIT_RUNTIME_DIR = Path(
     os.environ.get("COCKPIT_RUNTIME_DIR")
-    or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "cockpit"
+    or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    / "cockpit"
 )
 PID_FILE = COCKPIT_RUNTIME_DIR / "cockpit.pid"
 _PKG = Path(__file__).resolve().parent.parent
@@ -105,7 +106,10 @@ def save_config_value(key: str, value: Any) -> None:
     except OSError:
         data = {}
     except json.JSONDecodeError as exc:
-        print(f"cockpit: config unreadable ({exc}); backing up and resetting", file=sys.stderr)
+        print(
+            f"cockpit: config unreadable ({exc}); backing up and resetting",
+            file=sys.stderr,
+        )
         with contextlib.suppress(OSError):
             CONFIG_PATH.rename(CONFIG_PATH.with_name(CONFIG_PATH.name + ".corrupt"))
         data = {}
@@ -129,7 +133,7 @@ def _read_config() -> dict:
             "tui_theme": TUI_THEME_DEFAULT,
         }
     with CONFIG_PATH.open() as f:
-        return json.load(f)
+        return cast("dict", json.load(f))
 
 
 def apply_org_defaults(cfg: dict) -> dict:
@@ -202,12 +206,14 @@ def discover_repo() -> dict | None:
         return None
     for repo in load_config().get("repos", []):
         if Path(repo["path"]).expanduser().resolve() == main:
-            return repo
+            return cast("dict", repo)
     return None
 
 
 def find_repo_by_name(name: str) -> dict | None:
-    return next((r for r in load_config().get("repos", []) if r.get("name") == name), None)
+    return next(
+        (r for r in load_config().get("repos", []) if r.get("name") == name), None
+    )
 
 
 def find_repos_by_ticket_key(identifier: str) -> list[dict]:
@@ -217,7 +223,8 @@ def find_repos_by_ticket_key(identifier: str) -> list[dict]:
         return []
     prefix = identifier.split("-", 1)[0].upper()
     return [
-        r for r in load_config().get("repos", [])
+        r
+        for r in load_config().get("repos", [])
         if any(str(k).upper() == prefix for k in linear_team_keys(repo_entry=r))
     ]
 
@@ -239,7 +246,7 @@ def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
         url = res.stdout.strip()
         m = pat.search(url)
         if m and m.group(1).lower() == target and url_host(url) == host:
-            return r
+            return cast("dict", r)
     return None
 
 
@@ -268,16 +275,28 @@ def _tickets_block(src: dict | None) -> dict:
     return val if isinstance(val, dict) else {}
 
 
-def _tickets_field(cfg: dict | None, repo_entry: dict | None, field: str) -> object | None:
+def _tickets_field(
+    cfg: dict | None, repo_entry: dict | None, field: str
+) -> object | None:
     # Per-field repo -> global, so a global default survives a repo block that omits it.
     for src in (repo_entry, cfg if cfg is not None else load_config()):
         block = _tickets_block(src)
         if field in block:
-            return block[field]
+            return cast("object", block[field])
     return None
 
 
-def _str(cfg: dict | None, repo_entry: dict | None, field: str, default: str | None = "") -> str | None:
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: str = ...
+) -> str: ...
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: None
+) -> str | None: ...
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: str | None = ""
+) -> str | None:
     val = _tickets_field(cfg, repo_entry, field)
     return val.strip() if isinstance(val, str) and val.strip() else default
 
@@ -305,28 +324,40 @@ def github_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> 
     return _str(cfg, repo_entry, "dev_done", GITHUB_DEV_DONE_DEFAULT)
 
 
-def linear_team_keys(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
+def linear_team_keys(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> list[str]:
     keys = _tickets_field(cfg, repo_entry, "keys")
     return [str(k) for k in keys] if isinstance(keys, list) else []
 
 
-def ticket_mcp_server(cfg: dict | None = None, repo_entry: dict | None = None) -> str | None:
+def ticket_mcp_server(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> str | None:
     return _str(cfg, repo_entry, "mcp_server", None)
 
 
-def linear_project(cfg: dict | None = None, repo_entry: dict | None = None) -> str | None:
+def linear_project(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> str | None:
     return _str(cfg, repo_entry, "project", None)
 
 
-def github_start_label(cfg: dict | None = None, repo_entry: dict | None = None) -> str | None:
+def github_start_label(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> str | None:
     return _str(cfg, repo_entry, "start_label", None)
 
 
-def ticket_close_on_merge(cfg: dict | None = None, repo_entry: dict | None = None) -> bool:
+def ticket_close_on_merge(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> bool:
     return bool(_tickets_field(cfg, repo_entry, "close_on_merge"))
 
 
-def ticket_inbox_states(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
+def ticket_inbox_states(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> list[str]:
     return _str_list(cfg, repo_entry, "inbox_states")
 
 
@@ -475,7 +506,12 @@ def trello_api_token(cfg: dict | None = None, repo_entry: dict | None = None) ->
     return os.environ.get(trello_token_env(cfg, repo_entry)) or ""
 
 
-_CREDENTIAL_ENV_READERS = (linear_token_env, jira_token_env, trello_key_env, trello_token_env)
+_CREDENTIAL_ENV_READERS = (
+    linear_token_env,
+    jira_token_env,
+    trello_key_env,
+    trello_token_env,
+)
 _DEFAULT_CREDENTIAL_ENVS = frozenset(
     {LINEAR_API_KEY_ENV, JIRA_API_TOKEN_ENV, TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV}
 )
@@ -498,7 +534,12 @@ def _read_current_statusline(settings_path: Path) -> str | None:
     if not settings_path.exists():
         return ""
     try:
-        return json.loads(settings_path.read_text()).get("statusLine", {}).get("command", "")
+        return cast(
+            "str | None",
+            json.loads(settings_path.read_text())
+            .get("statusLine", {})
+            .get("command", ""),
+        )
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -527,7 +568,14 @@ def _write_statusline(settings_path: Path, statusline_command: str) -> None:
 
 
 def _hook(arg: str) -> list[dict]:
-    return [{"matcher": "", "hooks": [{"type": "command", "command": f"cockpit idle-pill {arg} || true"}]}]
+    return [
+        {
+            "matcher": "",
+            "hooks": [
+                {"type": "command", "command": f"cockpit idle-pill {arg} || true"}
+            ],
+        }
+    ]
 
 
 _COCKPIT_HOOKS: dict[str, list[dict]] = {
@@ -545,7 +593,8 @@ _COCKPIT_HOOK_CMD_RE = re.compile(r"^cockpit (statusline|idle-pill)(\s|$)")
 
 def _is_cockpit_hook_group(group: dict) -> bool:
     return any(
-        _COCKPIT_HOOK_CMD_RE.match(str(h.get("command", "")).strip()) for h in group.get("hooks", [])
+        _COCKPIT_HOOK_CMD_RE.match(str(h.get("command", "")).strip())
+        for h in group.get("hooks", [])
     )
 
 
@@ -595,7 +644,11 @@ def install_claude_hooks(settings_path: Path | None = None) -> None:
 
 def _bundled_claude_commands() -> list[Any]:
     return sorted(
-        (p for p in files("cockpit.claude_commands").iterdir() if p.name.endswith(".md")),
+        (
+            p
+            for p in files("cockpit.claude_commands").iterdir()
+            if p.name.endswith(".md")
+        ),
         key=lambda p: p.name,
     )
 
@@ -802,7 +855,9 @@ def starship_user_config_path() -> Path:
     return _xdg_config_path("starship.toml")
 
 
-def _seed_default_toml(src: Path, dest: Path, label: str, payload: bytes | None = None) -> None:
+def _seed_default_toml(
+    src: Path, dest: Path, label: str, payload: bytes | None = None
+) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_symlink():
         # Never write through a symlink: back up its target, then replace it with a real file.
@@ -814,7 +869,9 @@ def _seed_default_toml(src: Path, dest: Path, label: str, payload: bytes | None 
             target.rename(backup)
             print(f"backed up {label} symlink target -> {backup}")
         dest.unlink()
-    _write_if_changed(dest, payload if payload is not None else src.read_bytes(), label, src)
+    _write_if_changed(
+        dest, payload if payload is not None else src.read_bytes(), label, src
+    )
 
 
 def install_cship_default_config() -> None:
@@ -831,4 +888,6 @@ def install_starship_default_config() -> None:
         .replace(STARSHIP_PLACEHOLDER, STARSHIP_CMD)
         .replace(STARSHIP_THEME_PLACEHOLDER, resolve_theme())
     ).encode()
-    _seed_default_toml(STARSHIP_DEFAULT_TOML, starship_user_config_path(), "starship", payload)
+    _seed_default_toml(
+        STARSHIP_DEFAULT_TOML, starship_user_config_path(), "starship", payload
+    )

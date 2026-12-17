@@ -52,14 +52,23 @@ def record_failure(
     path = _path(repo, pr, state_dir)
     prior = _read(path)
     failures = (prior.failures if prior else 0) + 1
-    payload = {"repo": repo, "pr": pr, "rc": rc, "ts": time.time(), "error": error, "failures": failures}
+    payload = {
+        "repo": repo,
+        "pr": pr,
+        "rc": rc,
+        "ts": time.time(),
+        "error": error,
+        "failures": failures,
+    }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
         tmp.write_text(json.dumps(payload, indent=2))
         tmp.replace(path)
     except OSError as e:
-        print(f"cockpit: cannot record spawn result for {repo}#{pr}: {e}", file=sys.stderr)
+        print(
+            f"cockpit: cannot record spawn result for {repo}#{pr}: {e}", file=sys.stderr
+        )
         return 0
     return failures
 

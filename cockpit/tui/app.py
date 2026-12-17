@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -291,7 +291,12 @@ class CockpitApp(App[None]):
             id="table",
             cursor_foreground_priority="renderable",
         )
-        yield FooterBar(self.BINDINGS, show_tickets=show_tickets, backend=resolve_tool(), id="footer")
+        yield FooterBar(
+            self.BINDINGS,
+            show_tickets=show_tickets,
+            backend=resolve_tool(),
+            id="footer",
+        )
 
     def on_mount(self) -> None:
         self._saved_stdout, self._saved_stderr = sys.stdout, sys.stderr
@@ -384,7 +389,9 @@ class CockpitApp(App[None]):
         watch_workspace_events(
             lambda: self.call_from_thread(self._on_workspace_event),
             self._events_stop,
-            lambda wsid, cwd: self.call_from_thread(self._on_workspace_closed, wsid, str(cwd)),
+            lambda wsid, cwd: self.call_from_thread(
+                self._on_workspace_closed, wsid, str(cwd)
+            ),
         )
 
     def _on_workspace_event(self) -> None:
@@ -404,7 +411,9 @@ class CockpitApp(App[None]):
         try:
             with self._tick_lock:
                 self._slow_phase = "running"
-                self._slow_tick(self._publish_inventory, only_repo, self._note_slow_step)
+                self._slow_tick(
+                    self._publish_inventory, only_repo, self._note_slow_step
+                )
         except Exception as e:  # a tick must never take the daemon down
             print(f"slow-tick error: {e}")
         finally:
@@ -465,14 +474,18 @@ class CockpitApp(App[None]):
             header = self.query_one(HeaderBar)
         except NoMatches:
             return
-        header.slow_remaining = self._phase_remaining(self._slow_phase, self._next_slow, now)
+        header.slow_remaining = self._phase_remaining(
+            self._slow_phase, self._next_slow, now
+        )
         header.slow_step = self._slow_step
         if self._fast_secs <= 0:
             header.fast_remaining = -2
         elif not self._fast_started:
             header.fast_remaining = -3
         else:
-            header.fast_remaining = self._phase_remaining(self._fast_phase, self._next_fast, now)
+            header.fast_remaining = self._phase_remaining(
+                self._fast_phase, self._next_fast, now
+            )
 
     def _drain_log(self) -> None:
         new: list[str] = []
@@ -589,7 +602,9 @@ class CockpitApp(App[None]):
             f"theme     (pills / footer): {resolve_theme(cfg)}\n"
             f"tui_theme (this TUI):        {self.theme}\n\n"
         )
-        self.push_screen(ConfigScreen("config: all", header + json.dumps(cfg, indent=2)))
+        self.push_screen(
+            ConfigScreen("config: all", header + json.dumps(cfg, indent=2))
+        )
 
     def action_edit_config(self) -> None:
         ensure_state_dirs()  # seeds config.json from the example if absent
@@ -689,7 +704,9 @@ class CockpitApp(App[None]):
                 self.notify("no repo under the cursor", severity="warning")
                 return
             key = f"repo:{Path(os.path.expanduser(repo['path'])).resolve()}"
-            screen = AskScreen(target=repo.get("name") or "", initial=self._ask_drafts.get(key, ""))
+            screen = AskScreen(
+                target=repo.get("name") or "", initial=self._ask_drafts.get(key, "")
+            )
             self.push_screen(screen, lambda text: self._on_ask_repo(repo, key, text))
             return
         path = table.current_path()
@@ -697,7 +714,9 @@ class CockpitApp(App[None]):
             return
         screen = AskScreen(initial=self._ask_drafts.get(path, ""))
         self.push_screen(screen, lambda text: self._on_ask(path, text))
-        self._ask_state_hint(path, screen)  # cmux read costs a subprocess; the modal opens first
+        self._ask_state_hint(
+            path, screen
+        )  # cmux read costs a subprocess; the modal opens first
 
     def _on_ask(self, path_str: str, result: tuple[str, str] | None) -> None:
         self._route_ask(result, lambda text: self._send_ask(path_str, text), path_str)
@@ -724,16 +743,22 @@ class CockpitApp(App[None]):
             self.notify("no snoozed rows under the cursor", severity="warning")
             return
         key = f"snoozed:{repo_name}"
-        screen = AskScreen(target=f"{repo_name} snoozed", initial=self._ask_drafts.get(key, ""))
+        screen = AskScreen(
+            target=f"{repo_name} snoozed", initial=self._ask_drafts.get(key, "")
+        )
         self.push_screen(
             screen,
             lambda result: self._route_ask(
-                result, lambda text: self._send_ask_snoozed(repo_name, paths, key, text), key
+                result,
+                lambda text: self._send_ask_snoozed(repo_name, paths, key, text),
+                key,
             ),
         )
 
     @work(thread=True, group="nudge", exit_on_error=False)
-    def _send_ask_snoozed(self, repo_name: str | None, paths: list[str], key: str, text: str) -> None:
+    def _send_ask_snoozed(
+        self, repo_name: str | None, paths: list[str], key: str, text: str
+    ) -> None:
         # Paths were captured when the modal opened; a row that woke since drops out of the live set.
         if not is_cmux():
             self._notify("ask requires cmux", severity="warning")
@@ -747,7 +772,9 @@ class CockpitApp(App[None]):
             retry_key="A",
         )
 
-    def _on_ask_repo(self, repo: dict, key: str, result: tuple[str, str] | None) -> None:
+    def _on_ask_repo(
+        self, repo: dict, key: str, result: tuple[str, str] | None
+    ) -> None:
         self._route_ask(result, lambda text: self._send_ask_repo(repo, key, text), key)
 
     @work(thread=True, group="nudge", exit_on_error=False)
@@ -757,12 +784,19 @@ class CockpitApp(App[None]):
             return
         repo_path = Path(os.path.expanduser(repo["path"]))
         try:
-            paths = repo_worktree_paths(repo_path, worktrees(repo_path, repo.get("branch_prefix", "")))
+            paths = repo_worktree_paths(
+                repo_path, worktrees(repo_path, repo.get("branch_prefix", ""))
+            )
         except (RuntimeError, OSError) as e:
             self._notify(f"ask: could not enumerate workspaces: {e}", severity="error")
             return
         self._fan_out_ask(
-            paths, key, text, target=repo.get("name") or repo_path.name, tag="ask-repo", retry_key="a"
+            paths,
+            key,
+            text,
+            target=repo.get("name") or repo_path.name,
+            tag="ask-repo",
+            retry_key="a",
         )
 
     def _fan_out_ask(
@@ -778,7 +812,9 @@ class CockpitApp(App[None]):
         """Send to every live session under `paths` and report partial delivery; runs on the caller's worker thread."""
         try:
             listing = workspace_cwds()
-            live = refs_at(listing, paths, exclude=self._self_ws)  # never ask our own TUI
+            live = refs_at(
+                listing, paths, exclude=self._self_ws
+            )  # never ask our own TUI
         except (CmuxUnavailable, RuntimeError, OSError) as e:
             self._notify(f"ask: could not enumerate workspaces: {e}", severity="error")
             return
@@ -802,10 +838,14 @@ class CockpitApp(App[None]):
         # Marked here, not in the draft, so a retry marks it once.
         sent_text = fan_out_text(text)
         skips: dict[str, str] = {}
-        sent = sum(1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips))
+        sent = sum(
+            1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips)
+        )
         # Busy misses are queued, so they leave `skips` and never become retry targets.
         queued = [
-            ref for ref, reason in skips.items() if rest_pending(reason) and self._queue_ask(ref, sent_text, listing)
+            ref
+            for ref, reason in skips.items()
+            if rest_pending(reason) and self._queue_ask(ref, sent_text, listing)
         ]
         for ref in queued:
             del skips[ref]
@@ -854,7 +894,9 @@ class CockpitApp(App[None]):
         self._show_snoozed ^= {repo_name}
         self._prime_table()
 
-    def on_worktree_table_snoozed_toggle(self, event: WorktreeTable.SnoozedToggle) -> None:
+    def on_worktree_table_snoozed_toggle(
+        self, event: WorktreeTable.SnoozedToggle
+    ) -> None:
         self._toggle_snoozed_section(event.repo_name)
 
     def action_hide_repo(self) -> None:
@@ -872,9 +914,15 @@ class CockpitApp(App[None]):
         path = Path(os.path.expanduser(repo["path"]))
         name = repo.get("name") or path.name
         parked = toggle_hidden(path)
-        self.notify(f"{name} hidden — h on the ▸ hidden row to reveal" if parked else f"{name} un-hidden")
+        self.notify(
+            f"{name} hidden — h on the ▸ hidden row to reveal"
+            if parked
+            else f"{name} un-hidden"
+        )
         if parked:
-            self._park_workspaces(path, repo.get("branch_prefix", ""))  # worker; republishes itself
+            self._park_workspaces(
+                path, repo.get("branch_prefix", "")
+            )  # worker; republishes itself
         else:
             self._prime_table()
 
@@ -895,7 +943,9 @@ class CockpitApp(App[None]):
                 closed += 1
         if busy:
             self.call_from_thread(
-                self.notify, f"{busy} workspace(s) still running — left open", severity="warning"
+                self.notify,
+                f"{busy} workspace(s) still running — left open",
+                severity="warning",
             )
         if closed or busy:
             print(f"park {repo_path.name}: closed {closed}, kept {busy} busy")
@@ -905,7 +955,9 @@ class CockpitApp(App[None]):
         self._show_hidden = not self._show_hidden
         self._prime_table()
 
-    def on_worktree_table_hidden_toggle(self, event: WorktreeTable.HiddenToggle) -> None:
+    def on_worktree_table_hidden_toggle(
+        self, event: WorktreeTable.HiddenToggle
+    ) -> None:
         self._toggle_hidden_section()
 
     def action_spawn_failures(self) -> None:
@@ -922,7 +974,11 @@ class CockpitApp(App[None]):
         if not isinstance(baseline, dict):
             baseline = None
         since = (baseline.get("at") or baseline.get("date")) if baseline else None
-        changes = brief.diff(baseline.get("prs") or {}, brief.digest(payloads)) if baseline else []
+        changes = (
+            brief.diff(baseline.get("prs") or {}, brief.digest(payloads))
+            if baseline
+            else []
+        )
         inboxes = load_ticket_inboxes()
         failures = load_spawn_failures()
 
@@ -952,7 +1008,9 @@ class CockpitApp(App[None]):
             if since:
                 cache_name = repo_slug(self._cache_repo_name(repo))
                 covered = {
-                    brief.repo_and_number(c.key)[1] for c in changes if c.key.startswith(f"{cache_name}__pr-")
+                    brief.repo_and_number(c.key)[1]
+                    for c in changes
+                    if c.key.startswith(f"{cache_name}__pr-")
                 }
                 commits += [
                     (name, sha, author, subject)
@@ -971,7 +1029,9 @@ class CockpitApp(App[None]):
                 links[subject] = f"focus:{p['cwd']}"
             start.append(("pr", subject, str(p.get("nudge"))))
         for f in failures:
-            start.append(("spawn", f"{f.get('repo') or ''}#{f.get('pr', '')}", "spawn failed"))
+            start.append(
+                ("spawn", f"{f.get('repo') or ''}#{f.get('pr', '')}", "spawn failed")
+            )
         before = brief.ticket_baseline(baseline)
         inbox = [t for ts in inboxes.values() for t in ts if not t.get("in_flight")]
         new_tickets: dict[str, str] = {}
@@ -1013,7 +1073,11 @@ class CockpitApp(App[None]):
             changes=changes,
             commits=commits,
             tickets=tickets,
-            elsewhere=[f"{n} " + label.format(s="s" if n != 1 else "") for n, label in counts if n],
+            elsewhere=[
+                f"{n} " + label.format(s="s" if n != 1 else "")
+                for n, label in counts
+                if n
+            ],
             links=links,
         )
         self.call_from_thread(self.push_screen, screen)
@@ -1039,11 +1103,15 @@ class CockpitApp(App[None]):
     def _run_ticket_check(self, bucket: str) -> None:
         title = f"tickets check: {bucket}" if bucket else "tickets check: all orgs"
         progress = CheckProgressScreen(title)
-        self.push_screen(progress)  # pushed before the worker so it is up for the first round-trip
+        self.push_screen(
+            progress
+        )  # pushed before the worker so it is up for the first round-trip
         self._ticket_check_worker(bucket, title, progress)
 
     @work(thread=True, group="ticket-check", exit_on_error=False)
-    def _ticket_check_worker(self, bucket: str, title: str, progress: CheckProgressScreen) -> None:
+    def _ticket_check_worker(
+        self, bucket: str, title: str, progress: CheckProgressScreen
+    ) -> None:
         # "" checks every configured bucket. Cancellation is cooperative (repo boundary) and pushes no report.
         from cockpit.lib.ticket_check import all_buckets, check_bucket, format_report
 
@@ -1053,7 +1121,10 @@ class CockpitApp(App[None]):
         try:
             for b in buckets:
                 reports.append(
-                    format_report(b, check_bucket(cfg, b, on_repo=self._check_progress(progress, b)))
+                    format_report(
+                        b,
+                        check_bucket(cfg, b, on_repo=self._check_progress(progress, b)),
+                    )
                 )
         except _CheckCancelled:
             return
@@ -1062,12 +1133,16 @@ class CockpitApp(App[None]):
         body = "\n\n".join(reports) or "(nothing configured)"
         self.call_from_thread(self._show_check_report, progress, title, body)
 
-    def _show_check_report(self, progress: CheckProgressScreen, title: str, body: str) -> None:
+    def _show_check_report(
+        self, progress: CheckProgressScreen, title: str, body: str
+    ) -> None:
         if progress in self.screen_stack:
             progress.dismiss()
         self.push_screen(ConfigScreen(title, body))
 
-    def _check_progress(self, progress: CheckProgressScreen, bucket: str) -> Callable[[str], None]:
+    def _check_progress(
+        self, progress: CheckProgressScreen, bucket: str
+    ) -> Callable[[str], None]:
         def report(repo: str) -> None:
             if progress.cancelled:
                 raise _CheckCancelled
@@ -1112,7 +1187,9 @@ class CockpitApp(App[None]):
             print(f"start ticket: could not route {ref}: {e}")
             repos = []
         if len(repos) == 1:
-            self.call_from_thread(self._launch_spawn, _with_repo(source, repos[0]), None)
+            self.call_from_thread(
+                self._launch_spawn, _with_repo(source, repos[0]), None
+            )
         elif repos:
             self.call_from_thread(self._pick_ticket_repo, source, ref, repos)
         else:
@@ -1144,7 +1221,10 @@ class CockpitApp(App[None]):
         if self._blocked_by_dry("new workspace"):
             return
         cfg_repos = load_config().get("repos", []) or []
-        repos = [(_display_name(r), str(Path(os.path.expanduser(r["path"])))) for r in cfg_repos]
+        repos = [
+            (_display_name(r), str(Path(os.path.expanduser(r["path"]))))
+            for r in cfg_repos
+        ]
         live = self._live_workspace_paths()
         parked = load_hidden()
         hidden_paths = {p for _name, p in repos if str(Path(p).resolve()) in parked}
@@ -1158,8 +1238,14 @@ class CockpitApp(App[None]):
             if Path(path).resolve() in live:
                 busy_paths.add(path)
         # By repo name so a header row (no path) still preselects its repo.
-        default_repo = self._repo_config_by_name(self.query_one(WorktreeTable).current_repo_name())
-        default_path = str(Path(os.path.expanduser(default_repo["path"]))) if default_repo else None
+        default_repo = self._repo_config_by_name(
+            self.query_one(WorktreeTable).current_repo_name()
+        )
+        default_path = (
+            str(Path(os.path.expanduser(default_repo["path"])))
+            if default_repo
+            else None
+        )
         self.push_screen(
             NewWorkspaceScreen(
                 repos,
@@ -1177,7 +1263,7 @@ class CockpitApp(App[None]):
         target = Path(path).resolve()
         for repo in load_config().get("repos", []) or []:
             if Path(os.path.expanduser(repo["path"])).resolve() == target:
-                return repo
+                return cast("dict", repo)
         return None
 
     def _spawn_new(self, result: tuple[str, str | None] | None) -> None:
@@ -1203,7 +1289,9 @@ class CockpitApp(App[None]):
     def on_data_table_row_highlighted(self, event: object) -> None:
         self._refresh_footer_caps()
 
-    def on_worktree_table_focus_request(self, event: WorktreeTable.FocusRequest) -> None:
+    def on_worktree_table_focus_request(
+        self, event: WorktreeTable.FocusRequest
+    ) -> None:
         self._focus_worktree(event.path)
 
     def on_worktree_table_new_request(self, event: WorktreeTable.NewRequest) -> None:
@@ -1217,7 +1305,12 @@ class CockpitApp(App[None]):
                 continue
             try:
                 # sidebar_tag is needed: spawn helpers name the workspace wt.workspace_name.
-                for wt in worktrees(rp, repo.get("branch_prefix", ""), repo.get("name") or rp.name, repo.get("sidebar_tag", "")):
+                for wt in worktrees(
+                    rp,
+                    repo.get("branch_prefix", ""),
+                    repo.get("name") or rp.name,
+                    repo.get("sidebar_tag", ""),
+                ):
                     if wt.path.resolve() == target:
                         return repo, wt
             except (RuntimeError, OSError):
@@ -1288,7 +1381,9 @@ class CockpitApp(App[None]):
                 wt,
                 strip_env=credential_env_names(),
                 deny=deny_tools(repo_entry=repo),
-                review=head_is_foreign(wt.branch, wt.path, self_user_for_host(origin_host(wt.path))),
+                review=head_is_foreign(
+                    wt.branch, wt.path, self_user_for_host(origin_host(wt.path))
+                ),
                 sidebar_color=repo.get("sidebar_color"),
                 seed=seed,
                 actor="tui",
@@ -1301,7 +1396,9 @@ class CockpitApp(App[None]):
             self._notify(f"opened + focused {who}")
         else:
             self._notify(f"opened {who} — switch via limux")
-        self.call_from_thread(self._kick_slow, str(Path(os.path.expanduser(repo["path"]))))
+        self.call_from_thread(
+            self._kick_slow, str(Path(os.path.expanduser(repo["path"])))
+        )
 
     def _pr_payload_for_path(self, path_str: str) -> dict | None:
         resolved = self._resolve_worktree(path_str)
@@ -1350,7 +1447,9 @@ class CockpitApp(App[None]):
         self._notify(f"opening ticket {ticket_id}")
 
     @work(thread=True, group="close", exit_on_error=False)
-    def _close_worktree(self, path_str: str, *, force: bool = False, quiet: bool = False) -> None:
+    def _close_worktree(
+        self, path_str: str, *, force: bool = False, quiet: bool = False
+    ) -> None:
         # `c` refuses on any blocker; `C` overrides only the soft open-PR one. `quiet` (sidebar-X path) mutes only the no-worktree toast.
         resolved = self._resolve_worktree(path_str)
         if resolved is None:
@@ -1359,7 +1458,9 @@ class CockpitApp(App[None]):
             return
         repo, wt = resolved
         who = wt.label or wt.short
-        repo_name = self._cache_repo_name(repo)  # nwo: PR cache and teardown key off it, not the label
+        repo_name = self._cache_repo_name(
+            repo
+        )  # nwo: PR cache and teardown key off it, not the label
         repo_dir = Path(os.path.expanduser(repo["path"]))
         prefix = repo.get("branch_prefix", "")
         is_mine = wt.branch.startswith(prefix) if (prefix and wt.branch) else True
@@ -1381,12 +1482,17 @@ class CockpitApp(App[None]):
         )
         if hard:
             self._notify(
-                f"close refused {who}: " + "; ".join(hard) + " — commit/push/merge first (C does not override this)",
+                f"close refused {who}: "
+                + "; ".join(hard)
+                + " — commit/push/merge first (C does not override this)",
                 severity="warning",
             )
             return
         if not force and state == "OPEN" and pr_number is not None:
-            self._notify(f"close refused {who}: PR #{pr_number} is OPEN — press C to force", severity="warning")
+            self._notify(
+                f"close refused {who}: PR #{pr_number} is OPEN — press C to force",
+                severity="warning",
+            )
             return
 
         ref = self._workspace_ref(wt)
@@ -1422,7 +1528,9 @@ class CockpitApp(App[None]):
             pr = int(raw)
         except ValueError:
             if not quiet:
-                self._notify(f"{verb}: no PR for {wt.label or wt.short}", severity="warning")
+                self._notify(
+                    f"{verb}: no PR for {wt.label or wt.short}", severity="warning"
+                )
             return None
         key = pref_key(self._cache_repo_name(repo), pr)
         return repo, wt, pr, key, load_pref(key)
@@ -1443,8 +1551,12 @@ class CockpitApp(App[None]):
         pref.reason = "muted from TUI" if pref.muted else ""
         save_pref(key, pref)
         self._repaint_pref(repo, wt, pr, pref)
-        self._notify(f"{'muted' if pref.muted else 'unmuted'} {wt.label or wt.short} (#{pr})")
-        self.call_from_thread(self._kick_slow, str(Path(os.path.expanduser(repo["path"]))))
+        self._notify(
+            f"{'muted' if pref.muted else 'unmuted'} {wt.label or wt.short} (#{pr})"
+        )
+        self.call_from_thread(
+            self._kick_slow, str(Path(os.path.expanduser(repo["path"])))
+        )
 
     def _apply_snooze(
         self, repo: dict, wt: Worktree, pr: int, key: str, pref: NudgePref, *, on: bool
@@ -1453,7 +1565,9 @@ class CockpitApp(App[None]):
             # Payload is keyed by nwo; a label miss would build an empty wake signature and the next tick would wake it.
             payload = find_pr_payload(wt.branch, self._cache_repo_name(repo)) or {}
             pref.snoozed = True
-            pref.wake_on = wake_signature(int(payload.get("total") or 0), str(payload.get("review") or ""))
+            pref.wake_on = wake_signature(
+                int(payload.get("total") or 0), str(payload.get("review") or "")
+            )
             pref.wake_nudge = str(payload.get("nudge") or "")
             pref.wake_head = str(payload.get("headRefOid") or "")
             # Snooze supersedes mute (mute wins wherever it is read and would swallow the fold and its wake).
@@ -1486,7 +1600,9 @@ class CockpitApp(App[None]):
         stacked = f" +{others} stacked" if others else ""
         row = f"{wt.label or wt.short} (#{pr}){stacked}"
         self._notify(
-            f"snoozed {row} — wakes on a new comment, review, or CI/conflict issue" if on else f"woke {row}"
+            f"snoozed {row} — wakes on a new comment, review, or CI/conflict issue"
+            if on
+            else f"woke {row}"
         )
         self._publish_inventory()
         self.call_from_thread(self._follow_snoozed_row, repo, wt)
@@ -1496,7 +1612,9 @@ class CockpitApp(App[None]):
     def _follow_snoozed_row(self, repo: dict, wt: Worktree) -> None:
         # Ask the table rather than predict: the fold takes whole chains, so snoozing a stack member below the tip folds nothing.
         table = self.query_one(WorktreeTable)
-        if table.move_cursor_to_key(str(wt.path)) or table.move_cursor_to_key(snoozed_row_key(_display_name(repo))):
+        if table.move_cursor_to_key(str(wt.path)) or table.move_cursor_to_key(
+            snoozed_row_key(_display_name(repo))
+        ):
             self._refresh_footer_caps()
 
     @work(thread=True, group="nudge", exit_on_error=False)
@@ -1513,7 +1631,9 @@ class CockpitApp(App[None]):
         ref = self._workspace_ref(wt)
         who = wt.label or wt.short
         if ref is None:
-            self._notify(f"ask: no workspace for {who} — press f first", severity="warning")
+            self._notify(
+                f"ask: no workspace for {who} — press f first", severity="warning"
+            )
             return
         skips: dict[str, str] = {}
         if nudge_if_idle(ref, text, tag="ask", skips=skips):
@@ -1521,14 +1641,22 @@ class CockpitApp(App[None]):
             self._notify(f"sent to {who}")
             return
         why = skips.get(ref, "not idle")
-        if rest_pending(why) and self._queue_ask(ref, text):  # busy: queued for the fast tick
+        if rest_pending(why) and self._queue_ask(
+            ref, text
+        ):  # busy: queued for the fast tick
             self._ask_drafts.pop(path_str, None)
             self._notify(f"queued for {who}: {why} — will send when idle")
         else:
-            self._ask_drafts[path_str] = text  # transient refusal: keep the text for `a`
-            self._notify(f"ask skipped {who}: {why} — press a to retry", severity="warning")
+            self._ask_drafts[path_str] = (
+                text  # transient refusal: keep the text for `a`
+            )
+            self._notify(
+                f"ask skipped {who}: {why} — press a to retry", severity="warning"
+            )
 
-    def _queue_ask(self, ref: str, text: str, cwds: Mapping[str, Path] | None = None) -> bool:
+    def _queue_ask(
+        self, ref: str, text: str, cwds: Mapping[str, Path] | None = None
+    ) -> bool:
         """Queue a refused line pinned to the cwd cmux reports now; False if that cwd or the marker can't be had."""
         try:
             listing = cwds if cwds is not None else workspace_cwds()
@@ -1598,8 +1726,19 @@ class CockpitApp(App[None]):
             return
         try:
             if on:
-                cmux("set-status", LOOP_KEY, LOOP_ICON, "--workspace", self._self_ws, "--color", BLUE, check=False)
+                cmux(
+                    "set-status",
+                    LOOP_KEY,
+                    LOOP_ICON,
+                    "--workspace",
+                    self._self_ws,
+                    "--color",
+                    BLUE,
+                    check=False,
+                )
             else:
-                cmux("clear-status", LOOP_KEY, "--workspace", self._self_ws, check=False)
+                cmux(
+                    "clear-status", LOOP_KEY, "--workspace", self._self_ws, check=False
+                )
         except Exception:  # noqa: S110 - cosmetic pill write, fails open
             pass

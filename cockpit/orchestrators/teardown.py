@@ -30,7 +30,13 @@ from cockpit.lib.git import (
 from cockpit.lib.log_format import verb
 from cockpit.lib.teardown_types import TeardownRequest
 
-__all__ = ["TeardownRequest", "probe_blockers", "resolve_pr_state", "teardown", "worktree_state_blockers"]
+__all__ = [
+    "TeardownRequest",
+    "probe_blockers",
+    "resolve_pr_state",
+    "teardown",
+    "worktree_state_blockers",
+]
 
 _UNVERIFIED = "could not verify commit state"
 
@@ -89,10 +95,19 @@ def resolve_pr_state(
     state = str(payload.get("state", "")).upper()
     number = payload.get("number")
     head = str(payload.get("headRefOid") or "")
-    if state != "MERGED" and branch and worktree_path is not None and worktree_path.is_dir():
+    if (
+        state != "MERGED"
+        and branch
+        and worktree_path is not None
+        and worktree_path.is_dir()
+    ):
         live = fetch_pr_state_for_branch(branch, worktree_path)
         if live and (live_state := str(live.get("state", "")).upper()):
-            state, number, head = live_state, live.get("number", number), str(live.get("headRefOid") or "")
+            state, number, head = (
+                live_state,
+                live.get("number", number),
+                str(live.get("headRefOid") or ""),
+            )
     if state == "MERGED" and not _merge_landed_here(worktree_path, head):
         return "", number
     return state, number
@@ -108,7 +123,10 @@ def probe_blockers(
 ) -> list[str]:
     state, number = resolve_pr_state(worktree_path, branch, repo_name)
     blockers = worktree_state_blockers(
-        worktree_path, branch=branch, is_mine=is_mine, pr_merged=state == "MERGED",
+        worktree_path,
+        branch=branch,
+        is_mine=is_mine,
+        pr_merged=state == "MERGED",
         is_primary=is_primary,
     )
     if state == "OPEN" and number is not None:
@@ -148,7 +166,11 @@ def _teardown(req: TeardownRequest, *, dry: bool = False) -> tuple[bool, list[st
     workspace_only = is_primary and (default is None or req.branch == default)
     if not req.forced:
         blockers = probe_blockers(
-            wt, req.branch, req.repo_name, is_mine=req.is_mine, is_primary=workspace_only
+            wt,
+            req.branch,
+            req.repo_name,
+            is_mine=req.is_mine,
+            is_primary=workspace_only,
         )
         if blockers:
             return False, blockers
@@ -179,8 +201,11 @@ def _teardown(req: TeardownRequest, *, dry: bool = False) -> tuple[bool, list[st
             return False, [f"git worktree remove failed: {err}"]
 
     if (
-        req.delete_branch and req.branch is not None and repo is not None
-        and default is not None and req.branch != default
+        req.delete_branch
+        and req.branch is not None
+        and repo is not None
+        and default is not None
+        and req.branch != default
     ):
         checked_out = True
         if is_primary:

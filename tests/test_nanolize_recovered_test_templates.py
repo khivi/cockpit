@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from importlib.resources import files
-
 import pytest
 
 from cockpit.lib import templates

@@ -151,7 +151,10 @@ def load_pr_payloads_by_branch(repo_name: str) -> dict[str, dict]:
     best: dict[str, dict] = {}
     for _, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
         branch = payload.get("branch")
-        if branch and (branch not in best or _pr_payload_rank(payload) > _pr_payload_rank(best[branch])):
+        if branch and (
+            branch not in best
+            or _pr_payload_rank(payload) > _pr_payload_rank(best[branch])
+        ):
             best[branch] = payload
     return best
 
@@ -191,7 +194,9 @@ def prune_superseded_pr_caches(repo_name: str) -> list[Path]:
     return pruned
 
 
-def prune_closed_pr_caches(repo_name: str, live: set[int], wt_branches: set[str]) -> list[Path]:
+def prune_closed_pr_caches(
+    repo_name: str, live: set[int], wt_branches: set[str]
+) -> list[Path]:
     """Call only after a successful fetch."""
     pruned: list[Path] = []
     for path, payload in _iter_cache(f"{repo_slug(repo_name)}__pr-*.json"):
@@ -214,7 +219,8 @@ def write_ticket_inbox(bucket: str, tickets: list[dict]) -> None:
     """Replaces the whole list; callers must not pass an empty list from a failed fetch."""
     ensure_state_dirs()
     _atomic_write_json(
-        _inbox_path(bucket), {"bucket": bucket, "tickets": tickets, "fetched_at": time.time()}
+        _inbox_path(bucket),
+        {"bucket": bucket, "tickets": tickets, "fetched_at": time.time()},
     )
 
 
@@ -261,14 +267,17 @@ def stamp_inbox_in_flight(active_ids: set[str]) -> None:
             continue
         for ticket in tickets:
             if isinstance(ticket, dict):
-                ticket["in_flight"] = str(ticket.get("id") or "").casefold() in active_ids
+                ticket["in_flight"] = (
+                    str(ticket.get("id") or "").casefold() in active_ids
+                )
         _atomic_write_json(path, payload)
 
 
 def write_spawn_failures(failures: list[dict]) -> None:
     ensure_state_dirs()
     _atomic_write_json(
-        CACHE_DIR / "spawn-failures.json", {"failures": failures, "fetched_at": time.time()}
+        CACHE_DIR / "spawn-failures.json",
+        {"failures": failures, "fetched_at": time.time()},
     )
 
 
@@ -384,7 +393,9 @@ def write_session_wait_cache(cwd: os.PathLike[str] | str, reason: str) -> None:
     atomic_write(cwd_cache("session-wait", cwd), reason)
 
 
-def write_session_answer_cache(cwd: os.PathLike[str] | str, body: str, state: str) -> None:
+def write_session_answer_cache(
+    cwd: os.PathLike[str] | str, body: str, state: str
+) -> None:
     atomic_write(cwd_cache("session-answer", cwd), body)
     atomic_write(cwd_cache("session-answer-state", cwd), state)
 
@@ -437,7 +448,9 @@ def _resolve_state(state: str, is_draft: bool, review: str) -> str:
 _STATUSLINE_TICKET_MAX = 40
 
 
-def ticket_display(t: dict, provider: str, *, missing: str = "", max_len: int | None = None) -> str:
+def ticket_display(
+    t: dict, provider: str, *, missing: str = "", max_len: int | None = None
+) -> str:
     """Trello ids are opaque short links, so show its resolved title (card number or name),
     truncated with "…" at max_len; other providers' ids are the handle."""
     if provider == "trello":
@@ -453,7 +466,9 @@ def ticket_pill_id(block: dict | None) -> str:
     tickets = block.get("tickets") or []
     if not tickets:
         return ""
-    return ticket_display(tickets[0], str(block.get("provider") or ""), max_len=_STATUSLINE_TICKET_MAX)
+    return ticket_display(
+        tickets[0], str(block.get("provider") or ""), max_len=_STATUSLINE_TICKET_MAX
+    )
 
 
 def _write_pr_flat_cells(
@@ -493,7 +508,9 @@ def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
     _write_pr_flat_cells(
         cwd,
         state=_resolve_state(
-            str(payload.get("state") or ""), bool(payload.get("isDraft")), str(payload.get("review") or "")
+            str(payload.get("state") or ""),
+            bool(payload.get("isDraft")),
+            str(payload.get("review") or ""),
         ),
         number=payload.get("number"),
         title=str(payload.get("title") or ""),
@@ -523,7 +540,11 @@ def refresh_pr_checks(cwd: os.PathLike[str] | str, branch: str) -> None:
     if not branch:
         return
     data = find_pr_payload_for_cwd(cwd, branch)
-    glyph = "" if data is None or data.get("reusedBranch") else _ci_glyph(str(data.get("ci") or ""))
+    glyph = (
+        ""
+        if data is None or data.get("reusedBranch")
+        else _ci_glyph(str(data.get("ci") or ""))
+    )
     atomic_write(cwd_cache("pr-checks", cwd), glyph)
 
 
@@ -535,7 +556,9 @@ def write_git_state_cache(
     atomic_write(cwd_cache("git-repo", cwd), repo_name or "")
     atomic_write(cwd_cache("git-repo-tag", cwd), sidebar_tag)
     branch = current_branch(cwd)
-    if not branch:  # empty branch cell is the "not populated" authority: blank all three
+    if (
+        not branch
+    ):  # empty branch cell is the "not populated" authority: blank all three
         status = sync = ""
     else:
         counts = count_status(Path(cwd))
@@ -595,8 +618,18 @@ def write_worktree_pr_cache(
 
 
 _PR_CELLS = (
-    "pr-state", "pr-num", "pr-title", "pr-muted", "pr-comments", "pr-comments-total",
-    "pr-author", "pr-nudge", "pr-ticket", "pr-base", "pr-snoozed", "pr-checks",
+    "pr-state",
+    "pr-num",
+    "pr-title",
+    "pr-muted",
+    "pr-comments",
+    "pr-comments-total",
+    "pr-author",
+    "pr-nudge",
+    "pr-ticket",
+    "pr-base",
+    "pr-snoozed",
+    "pr-checks",
 )
 
 
@@ -627,7 +660,9 @@ def republish_pr_caches_from_disk(branch_by_cwd: Mapping[str, str]) -> None:
             clear_pr_flat_cells(cwd)
             continue
         _publish_pr_cells(cwd, payload)
-        atomic_write(cwd_cache("pr-checks", cwd), _ci_glyph(str(payload.get("ci") or "")))
+        atomic_write(
+            cwd_cache("pr-checks", cwd), _ci_glyph(str(payload.get("ci") or ""))
+        )
 
 
 def warm_all(branch: str | None = None) -> None:
@@ -647,6 +682,8 @@ def _seed_transcript_from_project_dir() -> None:
     project_dir = Path.home() / ".claude" / "projects" / mangled
     if not project_dir.is_dir():
         return
-    candidates = sorted(project_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    candidates = sorted(
+        project_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
     if candidates:
         atomic_write(session_cache("transcript-path", None), str(candidates[0]))

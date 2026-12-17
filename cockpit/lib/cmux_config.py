@@ -13,7 +13,9 @@ _WAS_TRUE = " (was true)"
 _KEY_TRUE_RE = re.compile(r'^(\s*)"showPullRequests"(\s*):(\s*)true(\s*,?)\s*$')
 _SIDEBAR_OPEN_RE = re.compile(r'^(\s*)"sidebar"\s*:\s*\{\s*$')
 _TOP_OPEN_RE = re.compile(r"^\s*\{\s*$")
-_MARKED_FALSE_RE = re.compile(r"false(\s*,?)\s*" + re.escape(MARKER) + re.escape(_WAS_TRUE))
+_MARKED_FALSE_RE = re.compile(
+    r"false(\s*,?)\s*" + re.escape(MARKER) + re.escape(_WAS_TRUE)
+)
 
 
 def cmux_config_path() -> Path:
@@ -62,20 +64,27 @@ def _with_row_off(text: str, data: dict) -> str | None:
     for i, line in enumerate(lines):
         if m := _KEY_TRUE_RE.match(line.rstrip("\n")):
             indent, sp1, sp2, comma = m.groups()
-            lines[i] = f'{indent}"showPullRequests"{sp1}:{sp2}false{comma} {MARKER}{_WAS_TRUE}\n'
+            lines[i] = (
+                f'{indent}"showPullRequests"{sp1}:{sp2}false{comma} {MARKER}{_WAS_TRUE}\n'
+            )
             return "".join(lines)
     sidebar = data.get("sidebar")
     if isinstance(sidebar, dict):
         for i, line in enumerate(lines):
             if m := _SIDEBAR_OPEN_RE.match(line.rstrip("\n")):
                 comma = "," if sidebar else ""
-                lines.insert(i + 1, f'{m.group(1)}  "showPullRequests" : false{comma} {MARKER}\n')
+                lines.insert(
+                    i + 1, f'{m.group(1)}  "showPullRequests" : false{comma} {MARKER}\n'
+                )
                 return "".join(lines)
         return None
     for i, line in enumerate(lines):
         if _TOP_OPEN_RE.match(line.rstrip("\n")):
             comma = "," if data else ""
-            lines.insert(i + 1, f'  "sidebar" : {{ "showPullRequests" : false }}{comma} {MARKER}\n')
+            lines.insert(
+                i + 1,
+                f'  "sidebar" : {{ "showPullRequests" : false }}{comma} {MARKER}\n',
+            )
             return "".join(lines)
     return None
 
@@ -128,7 +137,9 @@ def restore_native_pr_row(path: Path | None = None) -> bool:
             out.append(_MARKED_FALSE_RE.sub(r"true\1", line).rstrip() + "\n")
     new = "".join(out)
     if parse_jsonc(new) is None:
-        print(f"cmux config would not parse after restore; remove the cockpit line in {path} by hand")
+        print(
+            f"cmux config would not parse after restore; remove the cockpit line in {path} by hand"
+        )
         return False
     _write(path, new)
     _reload()

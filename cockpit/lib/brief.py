@@ -38,7 +38,9 @@ def load(path: Path | None = None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _ticket_field(inboxes: dict[str, list[dict]], payloads: dict[str, dict], field: str) -> dict[str, str]:
+def _ticket_field(
+    inboxes: dict[str, list[dict]], payloads: dict[str, dict], field: str
+) -> dict[str, str]:
     out: dict[str, str] = {}
     blocks = [(p.get("ticket") or {}).get("tickets") for p in payloads.values()]
     for tickets in [*inboxes.values(), *blocks]:
@@ -78,7 +80,12 @@ def record(
     last = state.get("last")
     if isinstance(last, dict) and last.get("date") != today:
         state["baseline"] = last
-    state["last"] = {"date": today, "at": at, "prs": digest(payloads), "tickets": tickets or {}}
+    state["last"] = {
+        "date": today,
+        "at": at,
+        "prs": digest(payloads),
+        "tickets": tickets or {},
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write_text(path, json.dumps(state))
 
@@ -93,14 +100,22 @@ def live(payloads: dict[str, dict], state: dict) -> dict[str, dict]:
 
 def open_keys(open_prs: dict[str, dict[int, str]]) -> set[str]:
     # Keys without an owner ("/") are config labels, not cache-file stems.
-    return {f"{r.replace('/', '_')}__pr-{n}" for r, prs in open_prs.items() if "/" in r for n in prs}
+    return {
+        f"{r.replace('/', '_')}__pr-{n}"
+        for r, prs in open_prs.items()
+        if "/" in r
+        for n in prs
+    }
 
 
 def needs_you(payloads: dict[str, dict]) -> list[tuple[str, dict]]:
     return sorted(
         (k, p)
         for k, p in payloads.items()
-        if p.get("state") == "OPEN" and p.get("nudge") and not p.get("muted") and not p.get("snoozed")
+        if p.get("state") == "OPEN"
+        and p.get("nudge")
+        and not p.get("muted")
+        and not p.get("snoozed")
     )
 
 
@@ -117,10 +132,18 @@ def diff(before: dict[str, dict], after: dict[str, dict]) -> list[Change]:
             continue
         for field in ("state", "ci", "review"):
             if (old.get(field) or "") != (new.get(field) or ""):
-                out.append(Change(key, title, f"{field} {old.get(field) or 'none'} → {new.get(field) or 'none'}"))
+                out.append(
+                    Change(
+                        key,
+                        title,
+                        f"{field} {old.get(field) or 'none'} → {new.get(field) or 'none'}",
+                    )
+                )
         added = int(new.get("total") or 0) - int(old.get("total") or 0)
         if added > 0:
-            out.append(Change(key, title, f"+{added} review comment{'s' * (added != 1)}"))
+            out.append(
+                Change(key, title, f"+{added} review comment{'s' * (added != 1)}")
+            )
         if old.get("snoozed") and not new.get("snoozed"):
             out.append(Change(key, title, "woke from snooze"))
     return out
@@ -132,14 +155,18 @@ def ticket_baseline(baseline: dict | None) -> dict[str, str] | None:
     return tickets if isinstance(tickets, dict) else None
 
 
-def ticket_diff(before: dict[str, str], after: dict[str, str], titles: dict[str, str]) -> list[tuple[str, str, str]]:
+def ticket_diff(
+    before: dict[str, str], after: dict[str, str], titles: dict[str, str]
+) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     for tid in sorted(after):
         title = titles.get(tid, "")
         if tid not in before:
             out.append((tid, title, f"new ({after[tid] or 'no state'})"))
         elif before[tid] != after[tid]:
-            out.append((tid, title, f"{before[tid] or 'none'} → {after[tid] or 'none'}"))
+            out.append(
+                (tid, title, f"{before[tid] or 'none'} → {after[tid] or 'none'}")
+            )
     return out
 
 
@@ -156,6 +183,8 @@ def commits(log: str, covered: set[str], me: str = "") -> list[tuple[str, str, s
     return out
 
 
-def start_here(items: list[tuple[str, str, str]], cap: int = 7) -> tuple[list[tuple[str, str, str]], int]:
+def start_here(
+    items: list[tuple[str, str, str]], cap: int = 7
+) -> tuple[list[tuple[str, str, str]], int]:
     ranked = sorted(items, key=lambda i: START_KINDS.index(i[0]))
     return ranked[:cap], max(0, len(ranked) - cap)

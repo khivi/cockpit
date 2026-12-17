@@ -49,11 +49,19 @@ def check_repo(
     scopes = list(provider.inbox_scopes(cfg, repo))
     repo_dir = str(Path(os.path.expanduser(repo["path"])))
     connected = provider.whoami(cfg, repo, repo_dir) is not None
-    known = provider.verify_scopes(scopes, cfg=cfg, repo_entry=repo) if connected else None
+    known = (
+        provider.verify_scopes(scopes, cfg=cfg, repo_entry=repo) if connected else None
+    )
     unknown = None if known is None else [s for s in scopes if s not in known]
     server = ticket_mcp_server(cfg, repo) or ""
     return RepoCheck(
-        label, provider.name, creds, scopes, server, connected, unknown,
+        label,
+        provider.name,
+        creds,
+        scopes,
+        server,
+        connected,
+        unknown,
         _mcp_health(server, repo_dir, mcp_cache),
     )
 
@@ -98,7 +106,7 @@ def _mcp_verdict(health: str | None) -> str:
 def _repo_lines(c: RepoCheck) -> list[str]:
     lines = [c.repo, f"  provider: {c.provider or 'none'}"]
     if not c.provider:
-        return lines + ["  this repo tracks no tickets — it contributes none"]
+        return [*lines, "  this repo tracks no tickets — it contributes none"]
     for name, is_set in sorted(c.credentials.items()):
         lines.append(f"  credential {name}: {'set' if is_set else 'UNSET'}")
     lines.append(f"  connection: {'ok' if c.connected else 'FAIL'}")
@@ -129,5 +137,5 @@ def format_report(bucket: str, checks: list[RepoCheck]) -> str:
         )
     out: list[str] = []
     for c in checks:
-        out += _repo_lines(c) + [""]
+        out += [*_repo_lines(c), ""]
     return "\n".join(out).rstrip()

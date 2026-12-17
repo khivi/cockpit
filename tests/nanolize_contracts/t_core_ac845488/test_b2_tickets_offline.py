@@ -43,8 +43,14 @@ def test_github_inbox_accepts_states_and_empty_scope_is_empty():
 
 
 def test_trello_adapters_pass_empty_when_credentials_unset(monkeypatch):
-    for name in ("TRELLO_API_KEY", "TRELLO_API_TOKEN", "TRELLO_KEY", "TRELLO_TOKEN",
-                 "NOPE_K", "NOPE_T"):
+    for name in (
+        "TRELLO_API_KEY",
+        "TRELLO_API_TOKEN",
+        "TRELLO_KEY",
+        "TRELLO_TOKEN",
+        "NOPE_K",
+        "NOPE_T",
+    ):
         monkeypatch.delenv(name, raising=False)
     cfg = {
         "tickets": {"provider": "trello", "key_env": "NOPE_K", "token_env": "NOPE_T"}
@@ -63,10 +69,18 @@ def test_trello_narrow_with_no_resolvable_credential_leaves_candidates(monkeypat
     monkeypatch.setenv("TK_ACME", "acme-k")
     monkeypatch.delenv("TT_ACME", raising=False)
     cands = [
-        {"name": "acme-svc",
-         "tickets": {"board": "Acme Eng", "key_env": "TK_ACME", "token_env": "TT_ACME"}},
-        {"name": "other",
-         "tickets": {"board": "Other", "key_env": "TK_ACME", "token_env": "TT_ACME"}},
+        {
+            "name": "acme-svc",
+            "tickets": {
+                "board": "Acme Eng",
+                "key_env": "TK_ACME",
+                "token_env": "TT_ACME",
+            },
+        },
+        {
+            "name": "other",
+            "tickets": {"board": "Other", "key_env": "TK_ACME", "token_env": "TT_ACME"},
+        },
     ]
     got = tickets.TRELLO.narrow_repos(
         CARD_URL, cands, {"tickets": {"provider": "trello"}}

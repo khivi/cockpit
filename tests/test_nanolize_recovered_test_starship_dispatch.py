@@ -13,10 +13,7 @@ import ast
 import inspect
 from pathlib import Path
 
-import pytest
-
 import cockpit.starship as starship_cli
-
 
 # ── field dispatch table, read out of the source ────────────────────────────
 #

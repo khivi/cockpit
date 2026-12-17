@@ -13,6 +13,7 @@ import importlib
 import sys
 
 import pytest
+
 from tests.fixtures import (
     make_bin_on_path as _make_bin_on_path,
 )

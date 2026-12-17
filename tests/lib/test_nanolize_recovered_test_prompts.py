@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
 from cockpit.lib.gh import PR
 from cockpit.lib.git import Worktree
 from cockpit.lib.prompts import build_orphan_prompt, build_pr_prompt, claude_command

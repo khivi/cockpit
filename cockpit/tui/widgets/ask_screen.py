@@ -34,7 +34,9 @@ class AskScreen(ModalScreen["tuple[str, str]"]):
 
     def compose(self) -> ComposeResult:
         with VerticalScroll():
-            yield Static(f"Ask {self._target}" if self._target else "Ask", classes="ask-title")
+            yield Static(
+                f"Ask {self._target}" if self._target else "Ask", classes="ask-title"
+            )
             yield Static(
                 "Sent to this row's Claude session as a prompt. One line — "
                 "a newline would submit early.",
@@ -49,7 +51,9 @@ class AskScreen(ModalScreen["tuple[str, str]"]):
             yield Static("enter to send · esc to cancel", classes="ask-hint")
 
     def set_state_hint(self, message: str, *, warn: bool = False) -> None:
-        self.query_one("#ask-state", Static).update(f"[b]{message}[/b]" if warn else message)
+        self.query_one("#ask-state", Static).update(
+            f"[b]{message}[/b]" if warn else message
+        )
 
     def on_mount(self) -> None:
         inp = self.query_one(Input)

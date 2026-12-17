@@ -75,9 +75,10 @@ def _bare_name_path(key: str) -> Path | None:
 def load_pref(key: str, *, now: float | None = None) -> NudgePref:
     path = _pref_path(key)
     if not path.exists():
-        path = _bare_name_path(key) or _legacy_path(key)
-        if path is None:
+        fallback = _bare_name_path(key) or _legacy_path(key)
+        if fallback is None:
             return NudgePref()
+        path = fallback
     try:
         pref = NudgePref.from_json(json.loads(path.read_text()))
     except (OSError, json.JSONDecodeError):
@@ -131,5 +132,10 @@ _DURATION_RE = re.compile(r"^\s*(\d+)\s*([smhdw])\s*$")
 def parse_duration(s: str) -> float:
     m = _DURATION_RE.match(s.lower())
     if m is None:
-        raise ValueError(f"invalid duration {s!r} — use forms like 30s, 15m, 2h, 7d, 1w")
-    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+        raise ValueError(
+            f"invalid duration {s!r} — use forms like 30s, 15m, 2h, 7d, 1w"
+        )
+    return (
+        int(m.group(1))
+        * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+    )

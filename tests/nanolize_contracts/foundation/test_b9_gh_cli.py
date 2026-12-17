@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -49,7 +47,13 @@ def fake_gh(tmp_path, monkeypatch):
     log = tmp_path / "gh.log"
     monkeypatch.setenv("PATH", str(bindir))
     monkeypatch.setenv("FAKE_GH_LOG", str(log))
-    for k in ("FAKE_GH_STDOUT", "FAKE_GH_STDERR", "FAKE_GH_RC", "FAKE_GH_BY_HOST", "GH_HOST"):
+    for k in (
+        "FAKE_GH_STDOUT",
+        "FAKE_GH_STDERR",
+        "FAKE_GH_RC",
+        "FAKE_GH_BY_HOST",
+        "GH_HOST",
+    ):
         monkeypatch.delenv(k, raising=False)
 
     class Fake:
@@ -82,7 +86,7 @@ def test_require_gh_exits_when_missing(tmp_path, monkeypatch, capsys):
 
 
 def test_require_gh_returns_when_present(fake_gh):
-    assert require_gh() is None
+    require_gh()
     assert fake_gh.calls()[0]["argv"] == ["--version"]
 
 
@@ -106,8 +110,14 @@ def test_fetch_pr_state_for_branch_degrades_to_none(fake_gh, tmp_path):
 
 
 def test_update_branch_short_circuits_without_calling_gh(fake_gh):
-    assert update_pull_request_branch("", "abc") == (False, "missing node id or head oid")
-    assert update_pull_request_branch("PR_1", "") == (False, "missing node id or head oid")
+    assert update_pull_request_branch("", "abc") == (
+        False,
+        "missing node id or head oid",
+    )
+    assert update_pull_request_branch("PR_1", "") == (
+        False,
+        "missing node id or head oid",
+    )
     assert fake_gh.calls() == []
 
 
@@ -133,9 +143,13 @@ def test_update_branch_unparsable_json(fake_gh):
 
 
 def test_update_branch_success_and_argv(fake_gh, tmp_path):
-    body = {"data": {"updatePullRequestBranch": {"pullRequest": {"headRefOid": "new123"}}}}
+    body = {
+        "data": {"updatePullRequestBranch": {"pullRequest": {"headRefOid": "new123"}}}
+    }
     fake_gh.respond(json.dumps(body))
-    assert update_pull_request_branch("PR_1", "old", method="MERGE", repo_dir=tmp_path) == (
+    assert update_pull_request_branch(
+        "PR_1", "old", method="MERGE", repo_dir=tmp_path
+    ) == (
         True,
         "new123",
     )
@@ -170,8 +184,15 @@ def test_update_branch_states_host(fake_gh):
 
 
 def test_repo_nwo_success(fake_gh, tmp_path):
-    fake_gh.respond(json.dumps({"owner": {"login": "khivi"}, "name": "cockpit",
-                                "url": "https://github.com/khivi/cockpit"}))
+    fake_gh.respond(
+        json.dumps(
+            {
+                "owner": {"login": "khivi"},
+                "name": "cockpit",
+                "url": "https://github.com/khivi/cockpit",
+            }
+        )
+    )
     assert repo_nwo(tmp_path) == ("khivi", "cockpit")
     assert fake_gh.calls()[0]["argv"][:2] == ["repo", "view"]
 
@@ -210,7 +231,13 @@ def test_self_user_for_host_degrades_to_empty(fake_gh):
     [
         ('[{"author": {"login": "khivi"}}]', 0, "khivi", "khivi/x", False),
         ('[{"author": {"login": "KHIVI"}}]', 0, "khivi", "khivi/x", False),
-        ('[{"author": {"login": "khivi"}}, {"author": {"login": "other"}}]', 0, "khivi", "khivi/x", True),
+        (
+            '[{"author": {"login": "khivi"}}, {"author": {"login": "other"}}]',
+            0,
+            "khivi",
+            "khivi/x",
+            True,
+        ),
         ("[]", 0, "khivi", "khivi/x", False),
         ('[{"author": null}]', 0, "khivi", "khivi/x", True),
         ("", 1, "khivi", "khivi/x", True),
@@ -219,7 +246,9 @@ def test_self_user_for_host_degrades_to_empty(fake_gh):
         ("[]", 0, "khivi", "", True),
     ],
 )
-def test_head_is_foreign_fails_closed(fake_gh, tmp_path, stdout, rc, me, branch, foreign):
+def test_head_is_foreign_fails_closed(
+    fake_gh, tmp_path, stdout, rc, me, branch, foreign
+):
     fake_gh.respond(stdout, rc=rc)
     assert head_is_foreign(branch, tmp_path, me) is foreign
     calls = fake_gh.calls()

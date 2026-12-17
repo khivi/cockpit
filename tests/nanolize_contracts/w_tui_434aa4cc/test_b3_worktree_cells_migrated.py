@@ -24,14 +24,33 @@ def test_cell_count_matches_columns(tmp_path):
     cells = worktree_cells(wt, "repo", None, "none", show_tickets=False)
     assert len(cells) == len(cols) == 10
     assert cols == (
-        "Workspace", "✋", "PR", "✎", "📝", "🔀", "CI", "💬", "Author", "Title",
+        "Workspace",
+        "✋",
+        "PR",
+        "✎",
+        "📝",
+        "🔀",
+        "CI",
+        "💬",
+        "Author",
+        "Title",
     )
     lin = column_labels(show_tickets=True)
     cells_t = worktree_cells(wt, "repo", None, "none", show_tickets=True)
     assert len(cells_t) == len(lin) == 12
     assert lin == (
-        "Workspace", "✋", "PR", "✎", "📝", "🔀", "CI", "💬",
-        "Ticket", "📍", "Author", "Title",
+        "Workspace",
+        "✋",
+        "PR",
+        "✎",
+        "📝",
+        "🔀",
+        "CI",
+        "💬",
+        "Ticket",
+        "📍",
+        "Author",
+        "Title",
     )
 
 

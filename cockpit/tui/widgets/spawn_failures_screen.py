@@ -37,7 +37,9 @@ class SpawnFailuresScreen(ModalScreen[None]):
 
     def __init__(self, failures: list[dict] | None = None) -> None:
         super().__init__()
-        self._failures = sorted(failures or [], key=lambda f: f.get("ts") or 0, reverse=True)
+        self._failures = sorted(
+            failures or [], key=lambda f: f.get("ts") or 0, reverse=True
+        )
         self._errors: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:

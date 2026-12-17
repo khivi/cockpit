@@ -1,8 +1,7 @@
 import pytest
 
-from cockpit.lib import run
-
 from cockpit import close
+from cockpit.lib import run
 from cockpit.orchestrators.teardown import (
     TeardownRequest,
     probe_blockers,
@@ -13,7 +12,18 @@ from cockpit.orchestrators.teardown import (
 
 
 def git(cwd, *args):
-    run(["git", "-C", str(cwd), "-c", "user.email=t@example.com", "-c", "user.name=T", *args])
+    run(
+        [
+            "git",
+            "-C",
+            str(cwd),
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=T",
+            *args,
+        ]
+    )
 
 
 @pytest.fixture
@@ -46,7 +56,9 @@ def test_dirty_is_hard_even_when_merged_or_primary(clone):
     (clone / "new.txt").write_text("x")
     (clone / "a.txt").write_text("changed")
     for kw in ({}, {"pr_merged": True}, {"is_primary": True}):
-        assert worktree_state_blockers(clone, branch="main", **kw) == ["2 uncommitted file(s)"]
+        assert worktree_state_blockers(clone, branch="main", **kw) == [
+            "2 uncommitted file(s)"
+        ]
 
 
 def test_unlanded_commit_blocks_unless_merged_or_primary(clone):
@@ -55,7 +67,9 @@ def test_unlanded_commit_blocks_unless_merged_or_primary(clone):
     git(clone, "add", ".")
     git(clone, "commit", "-q", "-m", "work")
     assert worktree_state_blockers(clone, branch="feat") == ["1 unlanded commit(s)"]
-    assert worktree_state_blockers(clone, branch="feat", is_mine=False) == ["1 unlanded commit(s)"]
+    assert worktree_state_blockers(clone, branch="feat", is_mine=False) == [
+        "1 unlanded commit(s)"
+    ]
     assert worktree_state_blockers(clone, branch="feat", pr_merged=True) == []
     assert worktree_state_blockers(clone, branch="feat", is_primary=True) == []
 
@@ -68,7 +82,9 @@ def test_pushed_foreign_branch_closes_but_own_pushed_branch_holds(clone):
     git(clone, "push", "-q", "origin", "feat")
     git(clone, "fetch", "-q", "origin")
     assert worktree_state_blockers(clone, branch="feat", is_mine=False) == []
-    assert worktree_state_blockers(clone, branch="feat", is_mine=True) == ["1 unlanded commit(s)"]
+    assert worktree_state_blockers(clone, branch="feat", is_mine=True) == [
+        "1 unlanded commit(s)"
+    ]
 
 
 def test_resolve_pr_state_without_inputs_is_empty(tmp_path):
@@ -98,10 +114,17 @@ def test_dry_teardown_forced_still_refuses_dirty(clone):
 
 
 def test_dry_teardown_ok_prints_and_changes_nothing(clone, capsys):
-    req = TeardownRequest(ref="ws:9", name="nm", worktree_path=clone, repo_path=clone, branch="main")
+    req = TeardownRequest(
+        ref="ws:9", name="nm", worktree_path=clone, repo_path=clone, branch="main"
+    )
     assert teardown(req, dry=True) == (True, [])
     out = capsys.readouterr().out
-    assert "[dry] teardown" in out and "nm" in out and "(ws:9)" in out and "branch=main" in out
+    assert (
+        "[dry] teardown" in out
+        and "nm" in out
+        and "(ws:9)" in out
+        and "branch=main" in out
+    )
     assert (clone / ".git").exists()
     assert teardown(req, dry=True) == (True, [])
 
@@ -113,7 +136,10 @@ def test_dry_teardown_with_only_ref_uses_ref_label(capsys):
 
 def test_close_unknown_query_returns_one(capsys):
     assert close.main(["no-such-branch-xyz-123"]) == 1
-    assert "cockpit close: no configured worktree at 'no-such-branch-xyz-123'" in capsys.readouterr().err
+    assert (
+        "cockpit close: no configured worktree at 'no-such-branch-xyz-123'"
+        in capsys.readouterr().err
+    )
 
 
 def test_close_rejects_unknown_option():

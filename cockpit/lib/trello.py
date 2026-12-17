@@ -82,7 +82,8 @@ def _request(method, path, *, key, token, params=None) -> object | None:
     if not text.strip():
         return {}
     try:
-        return json.loads(text)
+        result: object = json.loads(text)
+        return result
     except ValueError:
         return None
 
@@ -101,8 +102,10 @@ def _card_dict(short_link, key, token, **params):
     return data if isinstance(data, dict) else None
 
 
-def _per_card(short_links, key, token, pick, **params):
-    out = dict.fromkeys(short_links)
+def _per_card(
+    short_links: list[str], key, token, pick, **params
+) -> dict[str, str | None]:
+    out: dict[str, str | None] = dict.fromkeys(short_links)
     if not _creds(key, token):
         return out
     for sl in out:
@@ -116,8 +119,12 @@ def fetch_card_lists(
     short_links: list[str], *, key: str | None = None, token: str | None = None
 ) -> dict[str, str | None]:
     return _per_card(
-        short_links, key, token, lambda d: (d.get("list") or {}).get("name"),
-        fields="id", list="true",
+        short_links,
+        key,
+        token,
+        lambda d: (d.get("list") or {}).get("name"),
+        fields="id",
+        list="true",
     )
 
 
@@ -126,7 +133,9 @@ def fetch_card_handles(
 ) -> dict[str, str | None]:
     """`#<idShort>` (board-scoped card number), falling back to the card name."""
     return _per_card(
-        short_links, key, token,
+        short_links,
+        key,
+        token,
         lambda d: f"#{d['idShort']}" if d.get("idShort") else d.get("name"),
         fields="name,idShort",
     )
@@ -287,7 +296,8 @@ def move_card(
     target_id = next(
         (
             lst.get("id")
-            for lst in lists if isinstance(lists, list)
+            for lst in lists
+            if isinstance(lists, list)
             if (lst.get("name") or "").casefold() == want
         ),
         None,

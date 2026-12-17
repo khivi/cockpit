@@ -57,7 +57,14 @@ class FooterBar(Horizontal):
     }
 
     # Render order of the global group; unlisted actions follow in BINDINGS order.
-    GLOBAL_ORDER = ("hide_repo", "new_workspace", "ticket_inbox", "brief", "sync", "quit")
+    GLOBAL_ORDER = (
+        "hide_repo",
+        "new_workspace",
+        "ticket_inbox",
+        "brief",
+        "sync",
+        "quit",
+    )
 
     LABELS: ClassVar[dict[str, str]] = {
         "focus_row": "Focus",
@@ -238,7 +245,11 @@ class FooterBar(Horizontal):
         on_header = HEADER_CAP in known
         # The `▸ N repos hidden` row has HEADER_CAP but names no repo.
         on_repo_row = on_header and HIDDEN_CAP not in known
-        if is_row and on_header and not (on_repo_row and action in self.HEADER_ROW_ACTIONS):
+        if (
+            is_row
+            and on_header
+            and not (on_repo_row and action in self.HEADER_ROW_ACTIONS)
+        ):
             return True
         if action == "hide_repo" and caps is not None and HEADER_CAP not in caps:
             return True
@@ -248,7 +259,11 @@ class FooterBar(Horizontal):
         if allowed is not None and self._backend not in allowed:
             return True
         # A primary checkout with no workspace has nothing for c/C to close.
-        if action in ("close_row", "force_close_row") and "primary" in known and "workspace" not in known:
+        if (
+            action in ("close_row", "force_close_row")
+            and "primary" in known
+            and "workspace" not in known
+        ):
             return True
         if caps is not None:
             req = self.ACTION_REQUIRES.get(action)

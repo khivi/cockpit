@@ -3,7 +3,7 @@
 # the file, line for line as they stand there. Run nanolize contract-propose again to regenerate it.
 
 import pytest
-from cockpit.lib import ports
+
 from cockpit.lib.preflight import validate_config
 
 

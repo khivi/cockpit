@@ -12,7 +12,9 @@ from .cache import CLAUDE_PROJECTS_DIR, _claude_project_slug
 LIVE_WINDOW_SECONDS = 86_400.0
 
 
-def has_conversation(cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR) -> bool:
+def has_conversation(
+    cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR
+) -> bool:
     try:
         return any((projects_dir / _claude_project_slug(cwd)).glob("*.jsonl"))
     except OSError:
@@ -96,7 +98,9 @@ def _has_open_tool_use(path: Path) -> bool | None:
                 kind = block.get("type")
                 if kind == "tool_use" and isinstance(block.get("id"), str):
                     issued.add(block["id"])
-                elif kind == "tool_result" and isinstance(block.get("tool_use_id"), str):
+                elif kind == "tool_result" and isinstance(
+                    block.get("tool_use_id"), str
+                ):
                     answered.add(block["tool_use_id"])
     except OSError:
         return None
@@ -123,7 +127,9 @@ def _record_body(record: dict) -> str | None:
     parts = [
         b["text"]
         for b in content
-        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+        if isinstance(b, dict)
+        and b.get("type") == "text"
+        and isinstance(b.get("text"), str)
     ]
     return "".join(parts) or None
 
@@ -195,7 +201,16 @@ def turns_since(cwd: os.PathLike[str] | str, since: float) -> list[tuple[str, st
         reply = _last_reply(path)
         if reply is not None:
             api_error, line = reply
-            out.append(("error" if api_error else "running" if _has_open_tool_use(path) else "idle", line))
+            out.append(
+                (
+                    "error"
+                    if api_error
+                    else "running"
+                    if _has_open_tool_use(path)
+                    else "idle",
+                    line,
+                )
+            )
     return out
 
 

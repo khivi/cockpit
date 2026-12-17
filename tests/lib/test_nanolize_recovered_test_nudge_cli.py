@@ -14,8 +14,6 @@ plus a routing smoke test for every subcommand.
 from __future__ import annotations
 
 import subprocess
-from argparse import Namespace
-from unittest.mock import patch
 
 import pytest
 

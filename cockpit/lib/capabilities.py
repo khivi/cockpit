@@ -78,8 +78,15 @@ def probe() -> BackendProbe:
     if not is_cmux():
         return BackendProbe(frozenset(), frozenset())
     verbs = parse_verbs(cmux("--help", check=False))
-    browser = "browser-status" in verbs and cmux("browser-status", check=False).strip().lower() == "enabled"
-    caps = parse_capabilities(cmux("capabilities", check=False)) if "capabilities" in verbs else frozenset()
+    browser = (
+        "browser-status" in verbs
+        and cmux("browser-status", check=False).strip().lower() == "enabled"
+    )
+    caps = (
+        parse_capabilities(cmux("capabilities", check=False))
+        if "capabilities" in verbs
+        else frozenset()
+    )
     return BackendProbe(verbs, caps, browser_enabled=browser)
 
 

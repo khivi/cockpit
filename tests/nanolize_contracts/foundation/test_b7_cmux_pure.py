@@ -4,8 +4,13 @@ from pathlib import Path
 
 import pytest
 
-import cockpit.lib.cmux as cmux_mod
-from cockpit.lib.cmux import Answer, answers_by_cwd, find_cockpit_workspaces, parse_ports, rest_pending
+from cockpit.lib.cmux import (
+    Answer,
+    answers_by_cwd,
+    find_cockpit_workspaces,
+    parse_ports,
+    rest_pending,
+)
 from cockpit.lib.gh import PR
 from cockpit.lib.git import Worktree
 
@@ -40,7 +45,9 @@ def test_non_normalized_cwd_matches(tmp_path):
     wt = make_wt(real_dir, "khivi/feature-z")
     pr = make_pr(number=1, branch="khivi/feature-z")
     ref = "workspace:4"
-    result = find_cockpit_workspaces([pr], [wt], names={}, cwds={ref: tmp_path / "sub" / ".." / "real"})
+    result = find_cockpit_workspaces(
+        [pr], [wt], names={}, cwds={ref: tmp_path / "sub" / ".." / "real"}
+    )
     assert result == {ref: (pr, wt)}
 
 
@@ -48,14 +55,22 @@ def test_ref_matching_no_worktree_skipped(tmp_path):
     wt = make_wt(tmp_path / "dir-a", "khivi/feature-a")
     wt.path.mkdir()
     pr = make_pr(branch="khivi/feature-a")
-    assert find_cockpit_workspaces([pr], [wt], names={}, cwds={"workspace:5": tmp_path / "unrelated"}) == {}
+    assert (
+        find_cockpit_workspaces(
+            [pr], [wt], names={}, cwds={"workspace:5": tmp_path / "unrelated"}
+        )
+        == {}
+    )
 
 
 def test_worktree_without_pr_skipped(tmp_path):
     wt = make_wt(tmp_path / "dir-a", "khivi/no-pr-branch")
     wt.path.mkdir()
     other = make_pr(branch="khivi/some-other-branch")
-    assert find_cockpit_workspaces([other], [wt], names={}, cwds={"workspace:6": wt.path}) == {}
+    assert (
+        find_cockpit_workspaces([other], [wt], names={}, cwds={"workspace:6": wt.path})
+        == {}
+    )
 
 
 def test_union_of_cwd_and_name_refs(tmp_path):
@@ -66,7 +81,8 @@ def test_union_of_cwd_and_name_refs(tmp_path):
     pr_a = make_pr(number=1, branch="khivi/feature-a")
     pr_b = make_pr(number=2, branch="khivi/feature-b")
     result = find_cockpit_workspaces(
-        [pr_a, pr_b], [a, b],
+        [pr_a, pr_b],
+        [a, b],
         names={"workspace:name-only": b.workspace_name},
         cwds={"workspace:cwd-only": a.path},
     )
@@ -79,7 +95,9 @@ def test_duplicate_branch_last_pr_wins(tmp_path):
     first = make_pr(number=1, branch="khivi/feature-a")
     second = make_pr(number=2, branch="khivi/feature-a")
     ref = "workspace:1"
-    result = find_cockpit_workspaces([first, second], [wt], names={}, cwds={ref: wt.path})
+    result = find_cockpit_workspaces(
+        [first, second], [wt], names={}, cwds={ref: wt.path}
+    )
     assert result == {ref: (second, wt)}
 
 
@@ -122,7 +140,13 @@ def test_answers_by_cwd_keeps_newest_completed(monkeypatch):
     ]
 
     def n(ws, sub, body, ts, read):
-        return {"workspace_id": ws, "subtitle": sub, "body": body, "created_at": ts, "is_read": read}
+        return {
+            "workspace_id": ws,
+            "subtitle": sub,
+            "body": body,
+            "created_at": ts,
+            "is_read": read,
+        }
 
     notifications = [
         n("W1", "Completed in feat", "old", "2026-11-29T10:00:00Z", True),

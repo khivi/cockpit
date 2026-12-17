@@ -58,19 +58,30 @@ def test_status_rejects_arguments(capsys):
 
 def test_parsers_table():
     table = parsers()
-    for sub in ("watch", "setup", "new", "close", "diff", "nudge", "broadcast",
-                "ports", "config"):
+    for sub in (
+        "watch",
+        "setup",
+        "new",
+        "close",
+        "diff",
+        "nudge",
+        "broadcast",
+        "ports",
+        "config",
+    ):
         assert isinstance(table[sub], argparse.ArgumentParser)
     for sub in ("teardown", "status", "statusline", "starship", "idle-pill", "seed"):
         assert table[sub] is None
-    assert table["watch"].format_usage() == table["setup"].format_usage()
+    watch, setup = table["watch"], table["setup"]
+    assert watch is not None and setup is not None
+    assert watch.format_usage() == setup.format_usage()
 
 
 def test_status_render_shape():
     lines = render(now=1.0e9)
     assert lines[0].startswith("parked repos (")
     assert lines[0].split("):")[0].split("(")[1].isdigit()
-    heads = [l for l in lines if not l.startswith("  ")]
+    heads = [ln for ln in lines if not ln.startswith("  ")]
     assert heads[1].startswith("pending seed retries (")
     assert heads[2].startswith("queued asks (")
     assert heads[3].startswith("queued close requests (")

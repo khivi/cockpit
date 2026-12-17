@@ -115,7 +115,12 @@ _STATE = {
 }
 _STATE_LABEL = {k: k.replace("_", " ").capitalize() for k in _STATE}
 _CI_STYLE = {"✓": "green", "✗": "red", "•": "yellow", "?": "grey50"}
-_CI_LABEL = {"✓": "CI passing", "✗": "CI failing", "•": "CI running", "?": "CI status unknown"}
+_CI_LABEL = {
+    "✓": "CI passing",
+    "✗": "CI failing",
+    "•": "CI running",
+    "?": "CI status unknown",
+}
 
 _WAIT_GLYPHS: dict[str, tuple[str, str]] = {
     "permission": ("✋", "Waiting on a permission prompt"),
@@ -161,7 +166,16 @@ def _tinted(name: str, color: str | None) -> Text:
 
 
 def column_labels(*, show_tickets: bool, show_cost: bool = False) -> tuple[str, ...]:
-    cols = ["Workspace", _WAIT_ICON, "PR", _DIRTY_ICON, _DIFF_COMMENT_ICON, _APPROVAL_ICON, "CI", "💬"]
+    cols = [
+        "Workspace",
+        _WAIT_ICON,
+        "PR",
+        _DIRTY_ICON,
+        _DIFF_COMMENT_ICON,
+        _APPROVAL_ICON,
+        "CI",
+        "💬",
+    ]
     if show_tickets:
         cols += ["Ticket", _STATUS_ICON]
     cols += ["Author", "Title"]
@@ -200,7 +214,9 @@ def _chains(wts: list[Worktree]) -> list[list[tuple[int, int]]]:
     return chains
 
 
-def _split_snoozed(wts: list[Worktree]) -> tuple[list[tuple[Worktree, int]], list[tuple[Worktree, int]]]:
+def _split_snoozed(
+    wts: list[Worktree],
+) -> tuple[list[tuple[Worktree, int]], list[tuple[Worktree, int]]]:
     live: list[tuple[Worktree, int]] = []
     snoozed: list[tuple[Worktree, int]] = []
     for chain in _chains(wts):
@@ -223,7 +239,9 @@ def _stack_rows(wts: list[Worktree]) -> list[tuple[Worktree, int]]:
     return [row for half in _split_snoozed(wts) for row in half]
 
 
-def _header_cells(repo_name: str, repo_color: str | None, ncols: int, *, hidden: bool = False) -> list[Text]:
+def _header_cells(
+    repo_name: str, repo_color: str | None, ncols: int, *, hidden: bool = False
+) -> list[Text]:
     if hidden:
         head = Text.assemble((f"▸ {repo_name}", "dim"), (" (hidden)", "dim italic"))
     else:
@@ -240,24 +258,42 @@ def _disclosure_row(head: Text, tail: Text, labels: tuple[str, ...]) -> list[Tex
     return cells
 
 
-def _fold_cells(head: str, names: list[str], columns: tuple[str, ...], expanded: bool) -> list[Text]:
+def _fold_cells(
+    head: str, names: list[str], columns: tuple[str, ...], expanded: bool
+) -> list[Text]:
     return _disclosure_row(
-        Text(head, style="dim"), Text("" if expanded else " · ".join(names), style="dim"), columns
+        Text(head, style="dim"),
+        Text("" if expanded else " · ".join(names), style="dim"),
+        columns,
     )
 
 
-def _hidden_cells(names: list[str], columns: tuple[str, ...], *, expanded: bool) -> list[Text]:
+def _hidden_cells(
+    names: list[str], columns: tuple[str, ...], *, expanded: bool
+) -> list[Text]:
     noun = "repo" if len(names) == 1 else "repos"
-    return _fold_cells(f"{'▾' if expanded else '▸'} {len(names)} {noun} hidden", names, columns, expanded)
-
-
-def _snoozed_cells(labels: list[str], columns: tuple[str, ...], *, expanded: bool) -> list[Text]:
     return _fold_cells(
-        f"{ROW_INDENT}{'▾' if expanded else '▸'} {len(labels)} snoozed", labels, columns, expanded
+        f"{'▾' if expanded else '▸'} {len(names)} {noun} hidden",
+        names,
+        columns,
+        expanded,
     )
 
 
-def _status_glyph(*, muted: bool, snoozed: bool, nudge: bool, review: bool = False) -> Text:
+def _snoozed_cells(
+    labels: list[str], columns: tuple[str, ...], *, expanded: bool
+) -> list[Text]:
+    return _fold_cells(
+        f"{ROW_INDENT}{'▾' if expanded else '▸'} {len(labels)} snoozed",
+        labels,
+        columns,
+        expanded,
+    )
+
+
+def _status_glyph(
+    *, muted: bool, snoozed: bool, nudge: bool, review: bool = False
+) -> Text:
     # Snooze paints no glyph but still suppresses the bell (a snoozed PR never nudges).
     if muted:
         glyph, style = ICON_PR_MUTED, "yellow"
@@ -282,7 +318,11 @@ def _workspace_cell(
 ) -> Text:
     label = _display_label(wt)
     colorizer = CMUX_COLOR_ANSI.get(repo_color or "")
-    name = Text.from_ansi(colorizer(label)) if colorizer is not None else Text(label, style="bold")
+    name = (
+        Text.from_ansi(colorizer(label))
+        if colorizer is not None
+        else Text(label, style="bold")
+    )
     cell = Text.assemble(
         _status_glyph(muted=muted, snoozed=snoozed, nudge=nudge, review=review), name
     )
@@ -304,8 +344,16 @@ def _dirty_cell(wt: Worktree) -> Text:
     counts = _git_status(wt)
     if counts is None:
         return Text("")
-    icons = ((ICON_STAGED, "green"), (ICON_UNSTAGED, "yellow"), (ICON_UNTRACKED, "grey50"))
-    segs = [Text(f"{icon}{n}", style=style) for (icon, style), n in zip(icons, counts, strict=True) if n]
+    icons = (
+        (ICON_STAGED, "green"),
+        (ICON_UNSTAGED, "yellow"),
+        (ICON_UNTRACKED, "grey50"),
+    )
+    segs = [
+        Text(f"{icon}{n}", style=style)
+        for (icon, style), n in zip(icons, counts, strict=True)
+        if n
+    ]
     return Text(" ").join(segs)
 
 
@@ -369,7 +417,11 @@ def _tickets_of(payload: dict | None) -> list[dict]:
 
 def _ticket_ids(payload: dict | None, provider: str) -> str:
     # Payload ids reach no other filter, so sanitize here.
-    return strip_control(", ".join(ticket_display(t, provider, missing="?") for t in _tickets_of(payload)))
+    return strip_control(
+        ", ".join(
+            ticket_display(t, provider, missing="?") for t in _tickets_of(payload)
+        )
+    )
 
 
 def _linear_cells(payload: dict | None, provider: str) -> tuple[Text, Text]:
@@ -402,10 +454,16 @@ def row_capabilities(
     has_workspace: bool = False,
 ) -> frozenset[str]:
     caps: set[str] = set()
-    for stem, cap in (("pr-num", "pr"), ("pr-muted", "muted"), ("pr-snoozed", "snoozed")):
+    for stem, cap in (
+        ("pr-num", "pr"),
+        ("pr-muted", "muted"),
+        ("pr-snoozed", "snoozed"),
+    ):
         if _cell(stem, wt):
             caps.add(cap)
-    if tickets_provider != "none" and _tickets_of(find_pr_payload(wt.branch, repo_name)):
+    if tickets_provider != "none" and _tickets_of(
+        find_pr_payload(wt.branch, repo_name)
+    ):
         caps.add("ticket")
     if has_workspace:
         caps.add("workspace")
@@ -425,7 +483,9 @@ def _cell_links(payload: dict | None, author: str) -> dict[str, str]:
         links["Author"] = f"https://github.com/{author}"
     tickets = _tickets_of(payload)
     # Ticket URL is author-controlled (PR body footer): an ESC would end the OSC 8 early.
-    if ticket_url := strip_control(str((tickets[0].get("url") if tickets else "") or "")):
+    if ticket_url := strip_control(
+        str((tickets[0].get("url") if tickets else "") or "")
+    ):
         links["Ticket"] = links[_STATUS_ICON] = ticket_url
     return links
 
@@ -457,7 +517,9 @@ def worktree_cells(
     title, author = cell("pr-title"), cell("pr-author")
     state_icon, style = _STATE.get(state, (state, "white"))
     ticket, ticket_status = (
-        _linear_cells(payload, tickets_provider) if tickets_provider != "none" else (Text(""), Text(""))
+        _linear_cells(payload, tickets_provider)
+        if tickets_provider != "none"
+        else (Text(""), Text(""))
     )
     cells = [
         _workspace_cell(
@@ -532,7 +594,9 @@ def _dirty_tooltip(wt: Worktree) -> str | None:
     if counts is None:
         return None
     words = ("staged", "modified", "untracked")
-    return ", ".join(f"{n} {w}" for w, n in zip(words, counts, strict=True) if n) or None
+    return (
+        ", ".join(f"{n} {w}" for w, n in zip(words, counts, strict=True) if n) or None
+    )
 
 
 def _diff_comments_tooltip(raw: str) -> str | None:
@@ -624,7 +688,9 @@ class WorktreeTable(DataTable):
     """
 
     # Enter raises FocusRequest instead of RowSelected (which a single click also raises).
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("enter", "request_focus", "Focus", show=False)]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "request_focus", "Focus", show=False)
+    ]
 
     class FocusRequest(Message):
         def __init__(self, path: str) -> None:
@@ -642,12 +708,16 @@ class WorktreeTable(DataTable):
             self.repo_name = repo_name
             super().__init__()
 
-    def __init__(self, *, show_tickets: bool = False, show_cost: bool = False, **kwargs: object) -> None:
+    def __init__(
+        self, *, show_tickets: bool = False, show_cost: bool = False, **kwargs: object
+    ) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self._show_tickets = show_tickets
         self._show_cost = show_cost
         self._row_caps: dict[str, frozenset[str]] = {}
-        self._row_repo: dict[str, str] = {}  # row key -> repo display name (also for headers)
+        self._row_repo: dict[
+            str, str
+        ] = {}  # row key -> repo display name (also for headers)
         self._repo_color: dict[str, str | None] = {}
         self._cell_tooltips: dict[str, list[str | None]] = {}
         # Recorded off the render so `A` and `z` never re-derive fold / chain membership.
@@ -687,7 +757,11 @@ class WorktreeTable(DataTable):
         return self._repo_color.get(name) if name is not None else None
 
     def snoozed_paths(self, repo_name: str | None) -> list[str]:
-        return list(self._snoozed_paths.get(repo_name, ())) if repo_name is not None else []
+        return (
+            list(self._snoozed_paths.get(repo_name, ()))
+            if repo_name is not None
+            else []
+        )
 
     def chain_paths(self, path: str) -> list[str]:
         return list(self._chain_paths.get(path, (path,)))
@@ -699,7 +773,9 @@ class WorktreeTable(DataTable):
     def watch_hover_coordinate(self, old: Coordinate, value: Coordinate) -> None:
         super().watch_hover_coordinate(old, value)
         tip = self._tooltip_for(value)
-        self.tooltip = None if tip is None else Content(tip)  # Content: cell text must not parse as markup
+        self.tooltip = (
+            None if tip is None else Content(tip)
+        )  # Content: cell text must not parse as markup
 
     def _tooltip_for(self, coord: Coordinate) -> str | None:
         labels = self._labels()
@@ -744,7 +820,15 @@ class WorktreeTable(DataTable):
             elif self._current_row_key() is not None:
                 self.post_message(self.NewRequest())
 
-    def _add_header(self, repo_name: str, color: str | None, ncols: int, caps: set[str], *, hidden: bool) -> str:
+    def _add_header(
+        self,
+        repo_name: str,
+        color: str | None,
+        ncols: int,
+        caps: set[str],
+        *,
+        hidden: bool,
+    ) -> str:
         key = f"{HEADER_KEY_PREFIX}{repo_name}"
         self.add_row(*_header_cells(repo_name, color, ncols, hidden=hidden), key=key)
         self._row_caps[key] = frozenset(caps)
@@ -765,10 +849,16 @@ class WorktreeTable(DataTable):
         key = str(wt.path)
         kw = {"show_tickets": self._show_tickets, "show_cost": self._show_cost}
         self.add_row(
-            *worktree_cells(wt, cache_key, repo_color, tickets_provider, depth=depth, **kw), key=key
+            *worktree_cells(
+                wt, cache_key, repo_color, tickets_provider, depth=depth, **kw
+            ),
+            key=key,
         )
         self._row_caps[key] = row_capabilities(
-            wt, cache_key, tickets_provider, has_workspace=wt.path.resolve() in workspace_paths
+            wt,
+            cache_key,
+            tickets_provider,
+            has_workspace=wt.path.resolve() in workspace_paths,
         )
         self._row_repo[key] = repo_name
         self._cell_tooltips[key] = row_tooltips(wt, cache_key, tickets_provider, **kw)
@@ -795,7 +885,9 @@ class WorktreeTable(DataTable):
         ncols = len(columns)
         for repo_name, cache_key, repo_color, tickets_provider, wts in inventory:
             self._repo_color[repo_name] = repo_color
-            hkey = self._add_header(repo_name, repo_color, ncols, {HEADER_CAP}, hidden=repo_name in parked)
+            hkey = self._add_header(
+                repo_name, repo_color, ncols, {HEADER_CAP}, hidden=repo_name in parked
+            )
             add_worktree_row = partial(
                 self._add_worktree_row,
                 repo_name=repo_name,
@@ -815,32 +907,45 @@ class WorktreeTable(DataTable):
             open_here = repo_name in open_snoozed
             skey = snoozed_row_key(repo_name)
             self.add_row(
-                *_snoozed_cells([_full_label(wt) for wt, _ in snoozed], columns, expanded=open_here),
+                *_snoozed_cells(
+                    [_full_label(wt) for wt, _ in snoozed], columns, expanded=open_here
+                ),
                 key=skey,
             )
-            self._row_caps[skey] = frozenset({SNOOZED_CAP, FOLD_CAP} | ({EXPANDED_CAP} if open_here else set()))
+            self._row_caps[skey] = frozenset(
+                {SNOOZED_CAP, FOLD_CAP} | ({EXPANDED_CAP} if open_here else set())
+            )
             self._row_repo[skey] = repo_name
             self._snoozed_paths[repo_name] = [str(wt.path) for wt, _ in snoozed]
-            self._row_caps[hkey] = frozenset({HEADER_CAP, FOLD_CAP})  # header also reaches `A`
+            self._row_caps[hkey] = frozenset(
+                {HEADER_CAP, FOLD_CAP}
+            )  # header also reaches `A`
             if open_here:
                 for wt, depth in snoozed:
                     add_worktree_row(wt, depth)
         collapsed = sorted(parked - {name for name, *_ in inventory})
         hidden_start = self.row_count  # cursor skip stops here
         if collapsed:
-            self.add_row(*_hidden_cells(collapsed, columns, expanded=expanded), key=HIDDEN_ROW_KEY)
+            self.add_row(
+                *_hidden_cells(collapsed, columns, expanded=expanded),
+                key=HIDDEN_ROW_KEY,
+            )
             self._row_caps[HIDDEN_ROW_KEY] = frozenset(
                 {HEADER_CAP, HIDDEN_CAP} | ({EXPANDED_CAP} if expanded else set())
             )
             if expanded:
                 for name in collapsed:
-                    self._add_header(name, None, ncols, {HEADER_CAP, PARKED_CAP}, hidden=True)
+                    self._add_header(
+                        name, None, ncols, {HEADER_CAP, PARKED_CAP}, hidden=True
+                    )
         if self.row_count:
             target = min(saved, self.row_count - 1)
             self.move_cursor(row=target)
             # Step off consecutive group headers so the first render opens on a worktree row.
             key = self._current_row_key()
-            while key and key.startswith(HEADER_KEY_PREFIX) and target + 1 < hidden_start:
+            while (
+                key and key.startswith(HEADER_KEY_PREFIX) and target + 1 < hidden_start
+            ):
                 target += 1
                 self.move_cursor(row=target)
                 key = self._current_row_key()

@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -36,7 +35,6 @@ def test_statusline_fields_match_toml_modules():
     shipped `[custom.*]` module and vice-versa. A new pill added to starship.toml
     without a matching field can't be hidden or validated — this catches the drift.
     """
-    import re
 
     body = (DEFAULTS / "starship.toml").read_text()
     # toml module names use `_`; field names use `-`, and `ratelimit` → `rate-limit`.

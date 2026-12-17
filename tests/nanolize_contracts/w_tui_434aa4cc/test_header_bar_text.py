@@ -1,6 +1,13 @@
 from cockpit.tui.widgets.header_bar import (
-    FAST_GLYPH, OFF, RUNNING, SLOW_GLYPH, WAITING,
-    brand_text, build_tooltip, repo_text, status_text,
+    FAST_GLYPH,
+    OFF,
+    RUNNING,
+    SLOW_GLYPH,
+    WAITING,
+    brand_text,
+    build_tooltip,
+    repo_text,
+    status_text,
 )
 from cockpit.tui.widgets.worktree_table import column_labels, snoozed_row_key
 
@@ -12,7 +19,9 @@ def test_status_text_countdowns():
 
 def test_status_text_sentinels():
     assert status_text(RUNNING, OFF) == f"{SLOW_GLYPH} running…"
-    assert status_text(WAITING, RUNNING) == f"{SLOW_GLYPH} waiting   {FAST_GLYPH} running…"
+    assert (
+        status_text(WAITING, RUNNING) == f"{SLOW_GLYPH} waiting   {FAST_GLYPH} running…"
+    )
     assert status_text(OFF, WAITING) == f"{SLOW_GLYPH} off   {FAST_GLYPH} waiting"
 
 
@@ -32,7 +41,9 @@ def test_build_tooltip():
         "The fast tick is disabled.",
     ]
     t = build_tooltip(WAITING, 3).split("\n")
-    assert t[2:] == ["The slow tick is waiting on the tick lock — the other tick is currently running."]
+    assert t[2:] == [
+        "The slow tick is waiting on the tick lock — the other tick is currently running."
+    ]
 
 
 def test_repo_text():

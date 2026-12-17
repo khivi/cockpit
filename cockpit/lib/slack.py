@@ -9,9 +9,12 @@ SLACK_URL_RE = re.compile(
     re.IGNORECASE,
 )
 _ARCHIVES_RE = re.compile(
-    r"https?://[a-z0-9][a-z0-9-]*\.slack\.com/archives/([A-Z0-9]+)/p(\d+)", re.IGNORECASE
+    r"https?://[a-z0-9][a-z0-9-]*\.slack\.com/archives/([A-Z0-9]+)/p(\d+)",
+    re.IGNORECASE,
 )
-_CLIENT_RE = re.compile(r"https?://app\.slack\.com/client/([A-Z0-9]+)/([A-Z0-9]+)", re.IGNORECASE)
+_CLIENT_RE = re.compile(
+    r"https?://app\.slack\.com/client/([A-Z0-9]+)/([A-Z0-9]+)", re.IGNORECASE
+)
 
 
 def is_slack_url(value: str) -> bool:
