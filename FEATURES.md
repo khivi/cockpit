@@ -210,7 +210,11 @@ first prompt with the context the agent needs:
 | A GitHub Actions run URL | Told to read the failing step's logs and work out what broke |
 | nothing | Registers the repo you're in and opens a terminal there — no worktree, no branch |
 
-Press `n` on the dashboard to do the same from a picker.
+PR, issue and Actions run URLs work from github.com and from GitHub Enterprise hosts. A URL
+goes to the configured repo with that owner, name and host.
+
+Press `n` on the dashboard to do the same from a picker. If the spawn fails, the dashboard
+shows its error.
 
 **Add instructions.** Append `-- some extra instructions` and they go into the first
 prompt.

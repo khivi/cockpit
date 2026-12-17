@@ -469,13 +469,14 @@ def fetch_pr_info(pr_num: str, repo_dir: Path | None = None) -> dict:
 
 
 def fetch_run_info(
-    run_id: str, repo_dir: Path | None = None, *, nwo: str | None = None
+    run_id: str, repo_dir: Path | None = None, *, nwo: str | None = None, host: str = ""
 ) -> dict:
     """Fetch `{databaseId, headBranch, headSha, workflowName, displayTitle,
     conclusion, status, event, url, jobs[]}` for a GitHub Actions run.
 
     Pass `nwo` (`<owner>/<repo>`) when calling from outside the repo tree —
-    the gh call is then routed with `-R <nwo>` so it works without a cwd.
+    the gh call is then routed with `-R <nwo>` so it works without a cwd, and
+    `host` (`gh_env`) so `-R` resolves on that host rather than github.com.
     Each entry in `jobs[]` carries `{databaseId, name, conclusion, status, url}`.
     """
     fields = (
@@ -486,7 +487,9 @@ def fetch_run_info(
     if nwo:
         args = ["-R", nwo, *args]
     cwd = str(repo_dir) if repo_dir else None
-    result = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=cwd)
+    result = subprocess.run(
+        ["gh", *args], capture_output=True, text=True, cwd=cwd, env=gh_env(host)
+    )
     if result.returncode != 0:
         raise RuntimeError(f"gh run view failed: {result.stderr.strip()}")
     run_data: dict = json.loads(result.stdout)

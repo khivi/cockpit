@@ -839,6 +839,38 @@ def test_find_repo_by_nwo_skips_missing_path(tmp_path, monkeypatch):
     assert cockpit_config.find_repo_by_nwo("owner/repo") is None
 
 
+@pytest.mark.covers("spawn.ghe-url~1")
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@x.ghe.com:Owner/Repo.git",
+        "https://x.ghe.com/Owner/Repo.git",
+        "https://x.ghe.com/Owner/Repo/",
+    ],
+)
+def test_find_repo_by_nwo_matches_on_the_stated_host(tmp_path, monkeypatch, url):
+    repo = _git_repo_with_remote(tmp_path, monkeypatch, url)
+    cockpit_config = _setup_cockpit_config(
+        tmp_path, monkeypatch, {"repos": [{"name": "r", "path": str(repo)}]}
+    )
+    found = cockpit_config.find_repo_by_nwo("owner/repo", "x.ghe.com")
+    assert found is not None
+    assert found["name"] == "r"
+    assert cockpit_config.find_repo_by_nwo("owner/repo") is None
+
+
+def test_find_repo_by_nwo_github_com_repo_does_not_match_another_host(
+    tmp_path, monkeypatch
+):
+    repo = _git_repo_with_remote(tmp_path, monkeypatch, "git@github.com:o/r.git")
+    cockpit_config = _setup_cockpit_config(
+        tmp_path, monkeypatch, {"repos": [{"name": "r", "path": str(repo)}]}
+    )
+    assert cockpit_config.find_repo_by_nwo("o/r", "x.ghe.com") is None
+    assert cockpit_config.find_repo_by_nwo("o/rx") is None
+    assert cockpit_config.find_repo_by_nwo("o/r") is not None
+
+
 # ── review_command (review_prs first-turn slash command, via skills.review) ─
 
 

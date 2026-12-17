@@ -1087,7 +1087,12 @@ def origin_host(repo: str | os.PathLike) -> str:
     r = _git(repo, "remote", "get-url", "origin")
     if r.returncode != 0:
         return ""
-    url = r.stdout.strip()
+    return url_host(r.stdout.strip())
+
+
+def url_host(url: str) -> str:
+    """Hostname of a remote or web URL, with `origin_host`'s "" sentinel for
+    github.com and anything unparsable."""
     m = _SCP_REMOTE_RE.match(url) or _URL_REMOTE_RE.match(url)
     if not m:
         return ""

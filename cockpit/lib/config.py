@@ -36,7 +36,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from .git import main_worktree_path
+from .git import main_worktree_path, url_host
 from .jira import JIRA_API_TOKEN_ENV
 from .linear import LINEAR_API_KEY_ENV
 from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
@@ -468,15 +468,16 @@ def find_repos_by_ticket_key(identifier: str) -> list[dict]:
     return out
 
 
-def find_repo_by_nwo(nwo: str) -> dict | None:
-    """Return the config entry whose `origin` remote matches `nwo` (owner/name).
+def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
+    """Return the config entry whose `origin` remote is `nwo` (owner/name) on
+    `host` ("" is github.com, as in `git.url_host`).
 
-    Reads `remote.origin.url` for each configured repo and parses the
-    GitHub `owner/name` out of it. Accepts both SSH (`git@github.com:o/n.git`)
-    and HTTPS (`https://github.com/o/n[.git]`) forms.
+    Reads `remote.origin.url` for each configured repo. Accepts SSH
+    (`git@host:o/n.git`) and HTTPS (`https://host/o/n[.git]`) forms. An ssh-alias
+    remote (`ghe:o/n.git`) reports the alias as its host, so it never matches.
     """
     target = nwo.lower().removesuffix(".git")
-    pat = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$")
+    pat = re.compile(r"(?:^|[:/])([^/:]+/[^/]+?)(?:\.git)?/?$")
     for r in load_config().get("repos", []):
         path = Path(r["path"]).expanduser()
         if not path.exists():
@@ -488,8 +489,9 @@ def find_repo_by_nwo(nwo: str) -> dict | None:
         )
         if res.returncode != 0:
             continue
-        m = pat.search(res.stdout.strip())
-        if m and m.group(1).lower() == target:
+        url = res.stdout.strip()
+        m = pat.search(url)
+        if m and m.group(1).lower() == target and url_host(url) == host:
             found: dict = r
             return found
     return None

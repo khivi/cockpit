@@ -30,7 +30,7 @@ Optional:
                           retry loop in fetch_pr`).
 
 Positional detection:
-  1. GitHub PR URL (https://github.com/.../pull/N) → PR mode
+  1. GitHub PR URL (https://<host>/.../pull/N)      → PR mode (github.com or GHE)
   2. GitHub Actions run URL                          → actions mode
   3. Slack message/thread permalink                  → slack mode (codename branch)
   4. #-prefixed PR number (#N)                       → PR mode
@@ -103,6 +103,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import re
 import sys
 from collections.abc import Callable
@@ -157,11 +159,11 @@ from cockpit.lib.git import (
     origin_host,
     slugify,
     tag_workspace_name,
+    url_host,
     worktree_for_branch,
 )
 from cockpit.lib.github_issues import (
     GITHUB_ISSUE_SHORTHAND_RE,
-    GITHUB_ISSUE_URL_RE,
     add_label,
 )
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
@@ -368,12 +370,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+# Any host: the `/pull/N`, `/issues/N` and `/actions/runs/N` path is the GitHub
+# signature, so GHE URLs classify like github.com ones. Non-capturing.
+_GITHUB_URL_PREFIX = r"https?://[^/\s]+"
+# Spawn-only: `github_issues.GITHUB_ISSUE_URL_RE` stays github.com-only, since
+# its `issue_url` builds github.com links.
+_ISSUE_URL_RE = re.compile(
+    rf"{_GITHUB_URL_PREFIX}/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE
+)
+
+
 def detect_source(value: str) -> tuple[str, str, str | None]:
     """Classify positional into (mode, resolved_value, nwo_hint).
 
-    `nwo_hint` is `<owner>/<repo>` when a full GitHub URL was parsed,
-    else None. The caller uses it to route the spawn to the right
-    configured repo when invoked from outside its tree.
+    `nwo_hint` is `<owner>/<repo>` when a full GitHub URL was parsed, on
+    github.com or a GHE host (`git.url_host` gives the host), else None. The
+    caller uses it to route the spawn to the right configured repo when invoked
+    from outside its tree.
 
     Modes:
       - `pr`      : GitHub PR URL or `#N`. Bare integers stay `branch`.
@@ -397,14 +410,14 @@ def detect_source(value: str) -> tuple[str, str, str | None]:
                     branch in `main`).
       - `branch`  : anything else; local/remote/new resolved by create_worktree.
     """
-    m = re.match(r"https?://github\.com/([^/]+/[^/]+)/pull/(\d+)", value)
+    m = re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value)
     if m:
         return "pr", m.group(2), m.group(1)
-    m = GITHUB_ISSUE_URL_RE.fullmatch(value)
+    m = _ISSUE_URL_RE.fullmatch(value)
     if m:
         return "gh-issue", m.group(2), m.group(1)
     m = re.match(
-        r"https?://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)"
+        rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/actions/runs/(\d+)"
         r"(?:/attempts/\d+)?(?:/job/(\d+))?",
         value,
     )
@@ -997,12 +1010,19 @@ def _result_repo_key(repo_name: str | None) -> str | None:
         return repo_name
 
 
+# Set by the TUI on a spawn it launches: a path the child writes its error line
+# to on failure, since its stderr goes to `spawn.log`.
+SPAWN_RESULT_ENV = "COCKPIT_SPAWN_RESULT"
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run `cockpit new`. For `--pr` (the daemon's background spawn) also leave a
     result marker: a failure writes one (`lib/spawn_results.py`), a success
-    clears it, so a PR that never got a worktree can say why."""
+    clears it, so a PR that never got a worktree can say why. Under
+    `SPAWN_RESULT_ENV` a failure also writes its error line to that file."""
     args = parse_args(argv)
-    if not args.pr:
+    result_file = os.environ.get(SPAWN_RESULT_ENV)
+    if not args.pr and not result_file:
         return _run(args)
     tail = _StderrTail(sys.stderr)
     real_stderr, sys.stderr = sys.stderr, tail
@@ -1018,8 +1038,19 @@ def main(argv: list[str] | None = None) -> int:
         raise
     finally:
         sys.stderr = real_stderr
-        _record_result(args, rc, error or tail.error())
+        error = error or tail.error()
+        if args.pr:
+            _record_result(args, rc, error)
+        if result_file and rc != 0:
+            _write_result_file(result_file, error)
     return rc
+
+
+def _write_result_file(path: str, error: str) -> None:
+    """The failure line for the TUI that launched this spawn (`SPAWN_RESULT_ENV`).
+    Fails open: the real exit code must survive an unwritable file."""
+    with contextlib.suppress(OSError):
+        Path(path).write_text(error)
 
 
 def _record_result(args: argparse.Namespace, rc: int, error: str) -> None:
@@ -1131,7 +1162,9 @@ def _run(args: argparse.Namespace) -> int:
             run_id, _, job_id = value.partition(":")
             actions_job_id = job_id or None
             try:
-                actions_run_info = fetch_run_info(run_id, nwo=nwo_hint)
+                actions_run_info = fetch_run_info(
+                    run_id, nwo=nwo_hint, host=url_host(args.positional)
+                )
             except RuntimeError as e:
                 return _die(str(e))
             head_branch = actions_run_info.get("headBranch") or ""
@@ -1223,7 +1256,7 @@ def _run(args: argparse.Namespace) -> int:
         else:
             branch = value
         if nwo_hint and not args.repo:
-            match = find_repo_by_nwo(nwo_hint)
+            match = find_repo_by_nwo(nwo_hint, url_host(args.positional))
             if match is not None:
                 args.repo = match["name"]
             else:

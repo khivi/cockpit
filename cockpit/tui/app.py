@@ -1715,11 +1715,12 @@ class CockpitApp(App[None]):
         # Local imports: the TUI shells out to `cockpit new` rather than calling
         # into spawn, and a module-level edge here would make that look otherwise.
         from cockpit.lib.config import find_repo_by_nwo
+        from cockpit.lib.git import url_host
         from cockpit.spawn import detect_source
 
         _mode, value, nwo_hint = detect_source(source)
         if nwo_hint:
-            match = find_repo_by_nwo(nwo_hint)
+            match = find_repo_by_nwo(nwo_hint, url_host(source))
             if match is None:
                 self._refuse_ticket(nwo_hint, source)
                 return
@@ -1945,10 +1946,12 @@ class CockpitApp(App[None]):
     def _workspace_ref_by_name(name: str) -> str | None:
         return next((ref for ref, n in workspace_names().items() if n == name), None)
 
-    def _notify(self, message: str, *, severity: str = "information") -> None:
+    def _notify(
+        self, message: str, *, severity: str = "information", timeout: float = 4.0
+    ) -> None:
         """Toast feedback, safe from a worker thread. The log pane is removed,
         so a `print` is invisible — a notification is the only on-screen cue."""
-        self.call_from_thread(self.notify, message, severity=severity, timeout=4.0)
+        self.call_from_thread(self.notify, message, severity=severity, timeout=timeout)
 
     @work(thread=True, group="focus", exit_on_error=False)
     def _focus_worktree(self, path_str: str) -> None:
@@ -2443,9 +2446,13 @@ class CockpitApp(App[None]):
         # to guard against: a worktree is only reaped once its PR merges, so a
         # freshly spawned research/planning worktree is safe by construction.
         # spawn.py writes no cache cell (daemon stays sole writer); the worktree
-        # surfaces on the slow tick we kick below. Detached output → spawn.log.
+        # surfaces on the slow tick we kick below. Detached output → spawn.log,
+        # so a failure's error line comes back through a per-spawn result file.
         import shlex
+        import tempfile
         from typing import IO
+
+        from cockpit.spawn import SPAWN_RESULT_ENV
 
         try:
             args = shlex.split(source)
@@ -2463,16 +2470,21 @@ class CockpitApp(App[None]):
         except OSError:
             logfile = None
         sink: IO[bytes] | int = logfile if logfile is not None else subprocess.DEVNULL
+        fd, result_path = tempfile.mkstemp(prefix="cockpit-spawn-", suffix=".txt")
+        os.close(fd)
+        result = Path(result_path)
         try:
-            subprocess.Popen(
+            proc = subprocess.Popen(
                 cmd,
                 cwd=cwd,
                 stdout=sink,
                 stderr=sink,
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
+                env={**os.environ, SPAWN_RESULT_ENV: result_path},
             )
         except OSError as e:
+            result.unlink(missing_ok=True)
             self._notify(f"new: failed to launch spawn: {e}", severity="error")
             return
         finally:
@@ -2481,6 +2493,18 @@ class CockpitApp(App[None]):
         self._notify(f"creating: {source} — surfaces on next sync")
         # `cwd` is the chosen repo's path — scope the kick to it (None → full).
         self.call_from_thread(self._kick_slow, cwd)
+        rc = proc.wait()
+        try:
+            error = result.read_text().strip()
+        except OSError:
+            error = ""
+        result.unlink(missing_ok=True)
+        if rc != 0:
+            self._notify(
+                f"new failed: {source}: {error or f'exit {rc}, see {_SPAWN_LOG}'}",
+                severity="error",
+                timeout=10.0,
+            )
 
     # ---- cmux loop pill --------------------------------------------------
 
