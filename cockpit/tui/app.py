@@ -1,5 +1,3 @@
-
-
 from __future__ import annotations
 
 import asyncio
@@ -835,7 +833,9 @@ class CockpitApp(App[None]):
         # Marked here, not in the draft, so a retry marks it once.
         sent_text = fan_out_text(text)
         skips: dict[str, str] = {}
-        sent = sum(1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips))
+        sent = sum(
+            1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips)
+        )
         # Busy misses are queued, so they leave `skips` and never become retry targets.
         queued = [
             ref
