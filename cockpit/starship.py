@@ -45,6 +45,12 @@ from cockpit.lib.starship import (
     print_worktree_status,
 )
 
+def _emit(value: str) -> int:
+    if value:
+        sys.stdout.write(value)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         return 0
@@ -52,44 +58,10 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "warm":
             warm_all()
-            return 0
-        if cmd in statusline_hidden():
-            return 0
-        printer = None
-        if cmd == "context":
-            printer = print_context
-        if cmd == "session-time":
-            printer = print_session_time
-        if cmd == "rate-limit":
-            printer = print_rate_limit
-        if cmd == "model":
-            printer = print_model
-        if cmd == "cost":
-            printer = print_cost
-        if cmd == "permission-mode":
-            printer = print_permission_mode
-        if cmd == "repo":
-            printer = print_repo
-        if cmd == "branch-identity":
-            printer = print_branch_identity
-        if cmd == "worktree-status":
-            printer = print_worktree_status
-        if cmd == "ticket":
-            printer = print_ticket
-        if cmd == "pr-state":
-            printer = print_pr_state
-        if cmd == "pr-num":
-            printer = print_pr_num
-        if cmd == "pr-comments":
-            printer = print_pr_comments
-        if cmd == "pr-checks":
-            printer = print_pr_checks
-        if cmd == "pr-title":
-            printer = print_pr_title
-        if cmd == "pr-muted":
-            printer = print_pr_muted
-        if printer and (value := printer()):
-            sys.stdout.write(value)
+        elif cmd not in statusline_hidden():
+            printer = globals().get("print_" + cmd.replace("-", "_"))
+            if printer:
+                _emit(printer())
     except Exception:
         pass
     return 0
