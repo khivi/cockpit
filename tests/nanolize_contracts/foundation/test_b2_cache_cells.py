@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 import cockpit.lib.cache as cache_mod
@@ -19,7 +21,7 @@ def wt(tmp_path):
 
 
 def write_cells(path, **kw):
-    base = {
+    base: dict[str, Any] = {
         "state": "OPEN",
         "is_draft": False,
         "review_decision": "",

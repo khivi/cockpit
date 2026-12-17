@@ -1,3 +1,5 @@
+from typing import Any
+
 from cockpit.lib.jira import (
     CONFIG_FIELDS,
     JIRA_ISSUE_URL_RE,
@@ -57,7 +59,7 @@ def test_footers_empty_and_unanchored():
 
 
 def test_no_credentials_degrade_without_network():
-    kw = {"site_url": SITE, "email": "a@b.c", "token": ""}
+    kw: dict[str, Any] = {"site_url": SITE, "email": "a@b.c", "token": ""}
     assert fetch_issue_statuses(["A-1", "B-2"], **kw) == {"A-1": None, "B-2": None}
     assert fetch_issue_summaries(["A-1"], **kw) == {"A-1": None}
     assert fetch_issue_statuses([], **kw) == {}

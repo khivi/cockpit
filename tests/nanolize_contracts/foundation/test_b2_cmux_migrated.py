@@ -6,6 +6,7 @@ import json
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -103,7 +104,7 @@ def fake(tmp_path, monkeypatch):
 
 
 def make_pr(**overrides) -> PR:
-    base = {
+    base: dict[str, Any] = {
         "number": 1,
         "title": "t",
         "branch": "khivi/feature",

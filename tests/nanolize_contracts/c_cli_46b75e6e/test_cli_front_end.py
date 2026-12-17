@@ -72,7 +72,9 @@ def test_parsers_table():
         assert isinstance(table[sub], argparse.ArgumentParser)
     for sub in ("teardown", "status", "statusline", "starship", "idle-pill", "seed"):
         assert table[sub] is None
-    assert table["watch"].format_usage() == table["setup"].format_usage()
+    watch, setup = table["watch"], table["setup"]
+    assert watch is not None and setup is not None
+    assert watch.format_usage() == setup.format_usage()
 
 
 def test_status_render_shape():

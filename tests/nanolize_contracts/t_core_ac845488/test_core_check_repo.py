@@ -1,5 +1,6 @@
 import os
 import stat
+from typing import Any
 
 from cockpit.lib.mcp import list_mcp_servers
 from cockpit.lib.ticket_check import RepoCheck, check_bucket, check_repo, format_report
@@ -54,7 +55,7 @@ def test_check_repo_mcp_not_listed_vs_unreadable(tmp_path, monkeypatch):
 def test_check_bucket_shares_one_probe_per_cwd(tmp_path, monkeypatch):
     log = fake_claude(tmp_path, monkeypatch, "lin: x - ✔ Connected")
     cfg = jira_cfg(tmp_path, ["a", "b"])
-    seen = []
+    seen: list[str] = []
     res = check_bucket(cfg, "a", on_repo=seen.append)
     assert [c.repo for c in res] == ["a"]
     both = {"repos": [dict(r, org="o") for r in cfg["repos"]]}
@@ -64,7 +65,7 @@ def test_check_bucket_shares_one_probe_per_cwd(tmp_path, monkeypatch):
     assert seen == ["a", "b"]
     assert [c.mcp_health for c in res] == ["connected", "connected"]
     assert len(log.read_text().splitlines()) == 1
-    cache = {}
+    cache: dict[Any, Any] = {}
     log.unlink()
     check_repo(both, both["repos"][0], mcp_cache=cache)
     check_repo(both, both["repos"][1], mcp_cache=cache)

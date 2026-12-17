@@ -89,6 +89,7 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
         if tip is None:
             assert got is None
         else:
+            assert got is not None
             assert got.startswith(tip)
             assert got.endswith("Merged #31.") or wait
     finally:

@@ -1,9 +1,14 @@
 import pytest
+from textual.screen import Screen
 
 from cockpit.tui.app import CockpitApp
 from cockpit.tui.widgets.config_screen import ConfigScreen
 
 pytestmark = pytest.mark.asyncio
+
+
+def top_screen(app: CockpitApp) -> Screen:
+    return app.screen
 
 
 def make_app():
@@ -27,7 +32,7 @@ async def test_show_output_opens_config_screen_and_escape_closes_it():
         assert len(app.screen_stack) == base + 1
         await pilot.press("escape")
         await pilot.pause()
-        assert not isinstance(app.screen, ConfigScreen)
+        assert not isinstance(top_screen(app), ConfigScreen)
         assert len(app.screen_stack) == base
 
 

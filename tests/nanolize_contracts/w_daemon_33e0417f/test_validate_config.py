@@ -4,8 +4,8 @@ from cockpit.lib.preflight import validate_config
 
 
 def test_empty_and_minimal_config_pass():
-    assert validate_config({}) is None
-    assert validate_config({"repos": [{"name": "a", "path": "/x"}]}) is None
+    validate_config({})
+    validate_config({"repos": [{"name": "a", "path": "/x"}]})
 
 
 def dies(cfg, capsys):

@@ -86,7 +86,7 @@ def test_require_gh_exits_when_missing(tmp_path, monkeypatch, capsys):
 
 
 def test_require_gh_returns_when_present(fake_gh):
-    assert require_gh() is None
+    require_gh()
     assert fake_gh.calls()[0]["argv"] == ["--version"]
 
 

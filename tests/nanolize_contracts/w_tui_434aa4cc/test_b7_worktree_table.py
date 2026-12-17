@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from rich.cells import cell_len
 from textual.app import App, ComposeResult
+from textual.content import Content
 from textual.coordinate import Coordinate
 
 import cockpit.lib.cache as cache_mod
@@ -168,6 +169,7 @@ async def test_snoozed_rows_collapse_then_expand(tmp_path, seed):
         assert table.get_row_at(3)[0].plain == wslabel("khivi-dozing")
         assert table.move_cursor_to_key(snoozed_row_key("R"))
         caps = table.current_capabilities()
+        assert caps is not None
         assert SNOOZED_CAP in caps and FOLD_CAP in caps and "expanded" in caps
 
 
@@ -196,4 +198,5 @@ async def test_hover_sets_value_tooltips(tmp_path, seed):
         await pilot.pause()
         col = column_labels(show_tickets=False).index("🔀")
         table.watch_hover_coordinate(Coordinate(0, 0), Coordinate(1, col))
+        assert isinstance(table.tooltip, Content)
         assert table.tooltip.plain == "Approved"

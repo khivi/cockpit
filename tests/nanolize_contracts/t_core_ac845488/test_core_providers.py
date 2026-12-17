@@ -51,12 +51,12 @@ def test_provider_for_selection():
         ("trello", tickets.TRELLO),
     ]:
         got = tickets.provider_for({"tickets": {"provider": name}})
+        assert got is not None
         assert got.name == name == prov.name
     assert tickets.provider_for({"tickets": {"provider": "bogus"}}) is None
     repo = {"name": "r", "path": "/x", "tickets": {"provider": "jira"}}
-    assert (
-        tickets.provider_for({"tickets": {"provider": "linear"}}, repo).name == "jira"
-    )
+    resolved = tickets.provider_for({"tickets": {"provider": "linear"}}, repo)
+    assert resolved is not None and resolved.name == "jira"
 
 
 def test_field_errors():
@@ -103,7 +103,7 @@ def test_buckets():
 def test_check_repo_none_and_bucket_progress():
     cfg = {"repos": [{"name": "a", "path": "/p/a"}, {"path": "/q/base"}]}
     assert check_repo(cfg, cfg["repos"][0]) == RepoCheck(repo="a")
-    seen = []
+    seen: list[str] = []
     res = check_bucket(cfg, "a", on_repo=seen.append)
     assert seen == ["a"] and [c.repo for c in res] == ["a"]
     assert check_bucket(cfg, "nope") == []
