@@ -22,6 +22,7 @@ from cockpit.lib.cmux import (
     ACTIONABLE_KEYS,
     COCKPIT_KEY,
     DEVDONE_KEY,
+    FAN_OUT_MARKER,
     GREEN,
     GREY,
     MUTED_KEY,
@@ -38,6 +39,7 @@ from cockpit.lib.cmux import (
     cmux_close_workspace_best_effort,
     create_workspace_group,
     deliver_followup,
+    fan_out_text,
     lift_loose_workspaces,
     list_workspace_groups,
     loose_row_moves,
@@ -2054,6 +2056,34 @@ def test_group_verbs_noop_on_limux():
 
 
 # ── send-text normalization (every newline is an Enter) ──────────────────────
+
+
+@pytest.mark.covers("broadcast.marker~1")
+def test_fan_out_text_marks_plain_text():
+    assert fan_out_text("tell each to run /check-pr") == (
+        "[broadcast; do not relay] tell each to run /check-pr"
+    )
+
+
+@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.parametrize("cmd", ["/compact", " /compact keep 3 turns"])
+def test_fan_out_text_leaves_a_slash_command_verbatim(cmd):
+    assert fan_out_text(cmd) == cmd
+
+
+@pytest.mark.covers("broadcast.marker~1")
+def test_fan_out_marker_survives_one_line_and_the_dry_print(capsys):
+    """The dry print shows 70 chars; the marker must leave the message visible."""
+    text = fan_out_text("reload skills then run check-pr")
+    assert one_line(text) == text
+
+    def fake_cmux(*args, **_kwargs):
+        return "claude_code=Idle\n" if args[0] == "list-status" else ""
+
+    with patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux):
+        nudge_if_idle("workspace:1", text, tag="broadcast", dry=True)
+    out = capsys.readouterr().out
+    assert FAN_OUT_MARKER + "reload skills" in out
 
 
 @pytest.mark.covers("send.one-line~1")

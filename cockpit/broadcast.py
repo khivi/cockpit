@@ -33,6 +33,9 @@ a parallel send path:
     report an accurate breakdown without a second `list-status` or a second
     copy of the gate.
 
+A plain-text message goes out behind `cmux.FAN_OUT_MARKER`, so a receiving
+session knows not to relay it; a slash command goes out verbatim.
+
 This module writes no cache cell, pill, `pill_state` or config. Under
 `--worktree` a ref refused only as busy (`rest_pending`) is handed to
 `ask_queue`, so the daemon delivers it once the session is at rest, exactly as
@@ -51,6 +54,7 @@ from pathlib import Path
 from cockpit.lib import ask_queue
 from cockpit.lib.cmux import (
     CmuxUnavailable,
+    fan_out_text,
     nudge_if_idle,
     refs_at,
     rest_pending,
@@ -169,11 +173,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cockpit broadcast: no other workspaces{scope or ' found'}")
         return 0
 
+    text = fan_out_text(args.message)
     skips: dict[str, str] = {}
     sent = sum(
         1
         for ref in refs
-        if nudge_if_idle(ref, args.message, dry=args.dry, tag="broadcast", skips=skips)
+        if nudge_if_idle(ref, text, dry=args.dry, tag="broadcast", skips=skips)
     )
 
     queued = []
@@ -182,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             ref
             for ref, reason in sorted(skips.items())
             if rest_pending(reason)
-            and ask_queue.enqueue(ref, args.message, str(target)) is not None
+            and ask_queue.enqueue(ref, text, str(target)) is not None
         ]
         for ref in queued:
             del skips[ref]

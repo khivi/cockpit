@@ -1194,6 +1194,21 @@ def rest_pending(reason: str | None) -> bool:
     )
 
 
+FAN_OUT_MARKER = "[broadcast; do not relay] "
+
+
+def fan_out_text(message: str) -> str:
+    """`message` as a fan-out sends it: marked, unless it is a slash command.
+
+    A receiver cannot tell typed text from a fan-out, so an unmarked "tell
+    each to ..." gets relayed by every session to every other. A slash
+    command stays verbatim: a prefix stops it running, a suffix becomes its
+    arguments. Kept short so `nudge_if_idle`'s 70-char dry print still shows
+    the message.
+    """
+    return message if message.lstrip().startswith("/") else FAN_OUT_MARKER + message
+
+
 def one_line(text: str) -> str:
     r"""Collapse `text` to a single line so `cmux send` delivers it as one prompt.
 

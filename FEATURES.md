@@ -545,8 +545,12 @@ cockpit broadcast --worktree ~/src/fix /compact   # one worktree's session
 ```
 
 Sends one line to every idle Claude session cockpit can see. Sessions that are busy or at a
-permission prompt are skipped and listed. Use it to `/compact` everything, or to tell every
-session about a decision.
+permission prompt are skipped and listed. Use it to `/compact` everything, or to give every
+session the same instruction.
+
+A plain-text line arrives as `[broadcast; do not relay] <your line>`, so a session acts on it
+itself instead of passing it on to the others. A slash command arrives unchanged. `a` on a
+repo header and `A` mark their lines the same way.
 
 - `--repo` takes the repo name as the dashboard shows it, in any case. An unknown name
   lists the valid ones instead of sending anywhere.

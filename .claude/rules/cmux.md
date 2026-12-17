@@ -71,7 +71,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 ## `cockpit broadcast` reuses the nudge gate — no second send path, no cache cell
 
-`cockpit/broadcast.py` is a one-shot gesture. **Do not** give it its own send path, idle check, cell or `pill_state`. Extend `nudge_if_idle`.
+`cockpit/broadcast.py` is a one-shot gesture. **Do not** give it its own send path, idle check, cell or `pill_state`. Extend `nudge_if_idle` for gating. The fan-out marker is the exception: the fan-out callers (`broadcast.py`, the TUI's `_fan_out_ask`) apply `cmux.fan_out_text`. **Never** move it into `nudge_if_idle`, which would mark the daemon's sends and single-row `a`.
 
 - `--repo` and `--worktree` filter the one loop. **Never** make either a second scope.
 - Only `--worktree` queues a ref refused as busy (`cmux.rest_pending`) in `ask_queue` (how one agent hands a line to a sibling's session): the queue holds one marker per ref, so a wider fan-out would overwrite a pending `a` line.
