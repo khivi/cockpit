@@ -19,6 +19,11 @@ enough: the shell still expands backticks and `$(...)` inside them. If
 those outside the quotes (`cockpit broadcast --dry --repo svc-auth '<rest>'`);
 everything else is the message.
 
+A plain-text message arrives prefixed with `[broadcast: do not relay this message]` and a space. A
+slash command arrives unchanged. Word the message as an instruction to the
+session that receives it ("reload skills, then run /check-pr"), never as one
+to a relayer ("tell each to ..."): every session receives it already.
+
 Don't reimplement the fan-out loop or the idle check in bash —
 `cockpit broadcast` owns both.
 

@@ -67,6 +67,7 @@ from cockpit.lib.cmux import (
     CmuxUnavailable,
     cmux,
     cmux_close_workspace_best_effort,
+    fan_out_text,
     nudge_if_idle,
     refs_at,
     rest_pending,
@@ -1246,15 +1247,19 @@ class CockpitApp(App[None]):
                 severity="warning",
             )
             return
+        # Marked here, not in the draft, so a retry marks it once.
+        sent_text = fan_out_text(text)
         skips: dict[str, str] = {}
-        sent = sum(1 for ref in refs if nudge_if_idle(ref, text, tag=tag, skips=skips))
+        sent = sum(
+            1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips)
+        )
         # A busy session's miss is queued rather than left for a retry, and so
         # leaves `skips`: the retry filter must never reach a ref the queue will
         # also deliver to.
         queued = [
             ref
             for ref, reason in skips.items()
-            if rest_pending(reason) and self._queue_ask(ref, text, listing)
+            if rest_pending(reason) and self._queue_ask(ref, sent_text, listing)
         ]
         for ref in queued:
             del skips[ref]

@@ -53,7 +53,7 @@ paths:
 - On a repo header `a` addresses the whole repo, matching by cwd (see Shared rules) and excluding the daemon's own.
 - A partial send keeps the draft and retries only the refs that missed. A refusal keeps the text and names its cause from `skips`. A merely busy session queues the line (see `.claude/rules/cmux.md`).
 - The async hint (`rest_skip_reason`) **never** blocks the submit. `nudge_if_idle` is the sole authority.
-- `A` is `a`'s fan-out aimed at one snoozed fold, membership from `snoozed_paths`. **Do not** pass a `pref_key`: snoozing silences the automatic nudge, never a typed line.
+- `A` is `a`'s fan-out aimed at one snoozed fold, membership from `snoozed_paths`. **Do not** pass a `pref_key`: snoozing silences the automatic nudge, never a typed line. `A` and `a` on a header send `fan_out_text(text)` and keep the raw draft, so a retry marks once; single-row `a` sends the text unmarked.
 
 ### Kicks
 
