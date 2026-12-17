@@ -20,7 +20,11 @@ def _known(cfg: dict) -> str:
 
 def _print_credentials(cfg: dict, repo: dict) -> None:
     provider = provider_for(cfg, repo)
-    creds = {n: bool(os.environ.get(n)) for n in provider.credential_envs(cfg, repo)} if provider else {}
+    creds = (
+        {n: bool(os.environ.get(n)) for n in provider.credential_envs(cfg, repo)}
+        if provider
+        else {}
+    )
     if creds:
         print("credentials:")
         for name, is_set in sorted(creds.items()):

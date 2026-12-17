@@ -45,6 +45,7 @@ from cockpit.lib.starship import (
     print_worktree_status,
 )
 
+
 def _emit(value: str) -> int:
     if value:
         sys.stdout.write(value)
@@ -93,7 +94,8 @@ def main(argv: list[str]) -> int:
         if cmd == "warm":
             warm_all()
     except Exception:
-        pass
+        # statusline must never crash Claude Code
+        return 0
     return 0
 
 

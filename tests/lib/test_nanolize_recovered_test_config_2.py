@@ -13,10 +13,6 @@ update — long after the test would have flagged it if we had one.
 
 from __future__ import annotations
 
-import json
-import os
-import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -33,13 +29,6 @@ def _strip_comments(toml_body: str) -> str:
 
 # Imported here rather than at the top - scoped to the statusline-install
 # section below, not the rest of the file.
-from tests.asserts import expected_starship as _expected_starship  # noqa: E402
-from tests.fixtures import (  # noqa: E402
-    make_bin_on_path as _make_bin_on_path,
-)
-from tests.fixtures import (  # noqa: E402
-    setup_cockpit_config as _setup_cockpit_config,
-)
 
 _STATUSLINE_CMD = "/path/to/footer.py"
 

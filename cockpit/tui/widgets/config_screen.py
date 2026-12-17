@@ -93,4 +93,9 @@ class ConfigCommands(Provider):
         for label, action, help_text in self.COMMANDS:
             score = matcher.match(label)
             if score > 0:
-                yield Hit(score, matcher.highlight(label), self._runner(action), help=help_text)
+                yield Hit(
+                    score,
+                    matcher.highlight(label),
+                    self._runner(action),
+                    help=help_text,
+                )

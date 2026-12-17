@@ -20,7 +20,10 @@ def require_git() -> None:
     try:
         subprocess.run(["git", "--version"], capture_output=True, check=False)
     except FileNotFoundError:
-        print("cockpit: `git` not found on PATH — install from https://git-scm.com", file=sys.stderr)
+        print(
+            "cockpit: `git` not found on PATH — install from https://git-scm.com",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
 
@@ -159,12 +162,19 @@ def count_unlanded(wt_path: Path, branch: str | None) -> int:
     res = _git(wt_path, "cherry", f"origin/{default}", "HEAD")
     if res.returncode != 0:
         return -1
-    unmerged = {line[2:].strip() for line in res.stdout.splitlines() if line.startswith("+ ")}
+    unmerged = {
+        line[2:].strip() for line in res.stdout.splitlines() if line.startswith("+ ")
+    }
     if not unmerged or not branch:
         return len(unmerged)
     res = _git(
-        wt_path, "rev-list", "HEAD", "--not",
-        f"--exclude=origin/{branch}", "--exclude=origin/HEAD", "--remotes",
+        wt_path,
+        "rev-list",
+        "HEAD",
+        "--not",
+        f"--exclude=origin/{branch}",
+        "--exclude=origin/HEAD",
+        "--remotes",
     )
     if res.returncode != 0:
         return -1
@@ -279,7 +289,16 @@ def is_ancestor(wt_path: Path, sha: str) -> bool:
 
 
 def local_commits_past(wt_path: Path, sha: str) -> int | None:
-    res = _git(wt_path, "rev-list", "--count", "--no-merges", "HEAD", f"^{sha}", "--not", "--remotes")
+    res = _git(
+        wt_path,
+        "rev-list",
+        "--count",
+        "--no-merges",
+        "HEAD",
+        f"^{sha}",
+        "--not",
+        "--remotes",
+    )
     out = res.stdout.strip()
     return int(out) if res.returncode == 0 and out.isdigit() else None
 
@@ -361,7 +380,9 @@ def _has_local_branch(repo: Path, branch: str) -> bool:
 
 def has_remote_branch(repo: Path, branch: str) -> bool:
     # Full ref: ls-remote's suffix matching would let `cship` match `refs/heads/*/cship`.
-    return _ok(repo, "ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}")
+    return _ok(
+        repo, "ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"
+    )
 
 
 def _fetch_remote_branch(repo: Path, branch: str) -> bool:
@@ -369,7 +390,9 @@ def _fetch_remote_branch(repo: Path, branch: str) -> bool:
     if exists:
         res = fetch(repo, "origin", f"{branch}:{branch}")
         if res.returncode != 0:
-            raise RuntimeError(f"git fetch origin {branch} failed: {res.stderr.strip()}")
+            raise RuntimeError(
+                f"git fetch origin {branch} failed: {res.stderr.strip()}"
+            )
     return exists
 
 
@@ -402,7 +425,9 @@ def _fetch_pr_head(repo: Path, pr_num: str, branch: str) -> None:
     if anc(branch, head):
         run([*git, "update-ref", f"refs/heads/{branch}", head])
         return
-    raise RuntimeError(f"local branch {branch!r} has diverged from PR #{pr_num}; refusing to overwrite it")
+    raise RuntimeError(
+        f"local branch {branch!r} has diverged from PR #{pr_num}; refusing to overwrite it"
+    )
 
 
 PLAN_FILE = "plan.md"
@@ -448,7 +473,9 @@ def create_worktree(
     if _has_local_branch(repo, branch) or _fetch_remote_branch(repo, branch):
         _worktree_add(repo, str(wt_path), branch)
         return branch
-    full_branch = f"{branch_prefix}{branch}" if branch_prefix and "/" not in branch else branch
+    full_branch = (
+        f"{branch_prefix}{branch}" if branch_prefix and "/" not in branch else branch
+    )
     if full_branch != branch and _has_local_branch(repo, full_branch):
         _worktree_add(repo, str(wt_path), full_branch)
         return full_branch
@@ -460,7 +487,9 @@ def branch_exists(repo: Path, branch: str) -> bool:
     return _has_local_branch(repo, branch) or has_remote_branch(repo, branch)
 
 
-def create_new_branch_worktree(repo: Path, branch: str, wt_path: Path, *, base: str) -> str:
+def create_new_branch_worktree(
+    repo: Path, branch: str, wt_path: Path, *, base: str
+) -> str:
     _git(repo, "fetch", "origin", base)
     _worktree_add(repo, "-b", branch, str(wt_path), f"origin/{base}")
     return branch
@@ -482,7 +511,9 @@ def _log_lock_reason(repo: Path, wt_path: Path) -> None:
         return
 
 
-def remove_worktree(repo: Path, wt_path: Path, *, force: bool = False) -> tuple[bool, str]:
+def remove_worktree(
+    repo: Path, wt_path: Path, *, force: bool = False
+) -> tuple[bool, str]:
     args = ["worktree", "remove"]
     if force:
         _log_lock_reason(repo, wt_path)
@@ -538,7 +569,9 @@ def resync_to_origin(wt_path: Path, branch: str, *, expected_head: str) -> bool:
     dirty = count_dirty(wt_path, strict=True)
     if dirty is None or dirty > 0 or head_oid(wt_path) != expected_head:
         return False
-    return _ok(wt_path, "fetch", "origin", branch) and _ok(wt_path, "reset", "--hard", f"origin/{branch}")
+    return _ok(wt_path, "fetch", "origin", branch) and _ok(
+        wt_path, "reset", "--hard", f"origin/{branch}"
+    )
 
 
 class GitStatusCounts(NamedTuple):
@@ -571,7 +604,7 @@ GITHUB_HOST = "github.com"
 
 @cache
 def origin_host(repo: str | os.PathLike) -> str:
-    """"" means github.com or unparsable (see gh.gh_env)."""
+    """ "" means github.com or unparsable (see gh.gh_env)."""
     r = _git(repo, "remote", "get-url", "origin")
     if r.returncode != 0:
         return ""
@@ -597,8 +630,12 @@ def origin_head_branch(repo: Path) -> str | None:
 
 def log_since(repo: Path, since: str, limit: int = 20) -> str | None:
     r = _git(
-        repo, "log", "refs/remotes/origin/HEAD", f"--since={since}",
-        f"--max-count={limit}", "--format=%h%x09%an%x09%s",
+        repo,
+        "log",
+        "refs/remotes/origin/HEAD",
+        f"--since={since}",
+        f"--max-count={limit}",
+        "--format=%h%x09%an%x09%s",
     )
     return r.stdout if r.returncode == 0 else None
 

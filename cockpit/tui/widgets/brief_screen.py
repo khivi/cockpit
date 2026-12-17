@@ -25,7 +25,9 @@ def _no_link(_key: str) -> Style | None:
     return None
 
 
-def _row(out: Text, handle: str, detail: str, trailing: str, link: Style | None) -> None:
+def _row(
+    out: Text, handle: str, detail: str, trailing: str, link: Style | None
+) -> None:
     base = Style.parse("cyan")
     out.append(f"  {strip_control(handle)} ", style=base + link if link else base)
     out.append(strip_control(detail), style="yellow")
@@ -51,7 +53,9 @@ def _by_repo(changes: list[Change], link: Link = _no_link) -> Text:
     return out
 
 
-def _grouped(rows: list[tuple[str, str, str, str]], link: Link = _no_link, cap: int | None = None) -> Text:
+def _grouped(
+    rows: list[tuple[str, str, str, str]], link: Link = _no_link, cap: int | None = None
+) -> Text:
     groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
     for repo, handle, detail, trailing in rows:
         groups[repo].append((handle, detail, trailing))
@@ -76,13 +80,18 @@ def _tickets_text(rows: list[tuple[str, str, str]], link: Link = _no_link) -> Te
     return out
 
 
-def _start_text(start: list[tuple[str, str, str]], more: int, link: Link = _no_link) -> Text:
+def _start_text(
+    start: list[tuple[str, str, str]], more: int, link: Link = _no_link
+) -> Text:
     out = Text()
     for i, (_kind, subject, reason) in enumerate(start, 1):
         lk = link(subject)
         out.append(f"{i}. ", style="bold")
         out.append(strip_control(reason), style="yellow")
-        out.append(f"  {strip_control(subject)}\n", style=Style.parse("") + lk if lk else Style.parse(""))
+        out.append(
+            f"  {strip_control(subject)}\n",
+            style=Style.parse("") + lk if lk else Style.parse(""),
+        )
     if more:
         out.append(f"+{more} more\n", style=_GREY)
     return out
@@ -159,8 +168,16 @@ class BriefScreen(ModalScreen[None]):
                     yield Static(f"Since {self._since}", classes="br-head")
                     sections = (
                         ("PRs", self._changes, lambda: _by_repo(self._changes, link)),
-                        ("Commits", self._commits, lambda: _grouped(self._commits, cap=_COMMITS_PER_REPO)),
-                        ("Tickets", self._tickets, lambda: _tickets_text(self._tickets, link)),
+                        (
+                            "Commits",
+                            self._commits,
+                            lambda: _grouped(self._commits, cap=_COMMITS_PER_REPO),
+                        ),
+                        (
+                            "Tickets",
+                            self._tickets,
+                            lambda: _tickets_text(self._tickets, link),
+                        ),
                     )
                     shown = [s for s in sections if s[1]]
                     for name, rows, render in shown:

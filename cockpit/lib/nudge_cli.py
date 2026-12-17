@@ -50,7 +50,9 @@ def _resolve_pr(arg_pr: int | None, verb: str) -> tuple[int, str, str]:
         try:
             pr = _infer_pr_number()
         except RuntimeError as e:
-            print(f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr)
+            print(
+                f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr
+            )
             sys.exit(2)
         if pr is None:
             print(
@@ -73,7 +75,9 @@ def _resolve_pr(arg_pr: int | None, verb: str) -> tuple[int, str, str]:
 def _fmt_until(until: float | None) -> str:
     if until is None:
         return "forever"
-    return datetime.fromtimestamp(until, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    return (
+        datetime.fromtimestamp(until, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    )
 
 
 def _print_status(pr_number: int, pref: NudgePref) -> None:
@@ -129,7 +133,9 @@ def _stack_tip_pr(repo: str, branch: str) -> tuple[int, str] | None:
         for head, p in load_pr_payloads_by_branch(repo).items()
         if str(p.get("state") or "") == "OPEN"
     }
-    tip = chain_tip({head: str(p.get("base") or "") for head, p in payloads.items()}, branch)
+    tip = chain_tip(
+        {head: str(p.get("base") or "") for head, p in payloads.items()}, branch
+    )
     number = payloads[tip].get("number") if tip != branch else None
     return (int(number), tip) if number else None
 
@@ -216,7 +222,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def _cmd_forget(args: argparse.Namespace) -> int:
     pr, _repo, key = _resolve_pr(args.pr, "forget")
-    print(f"deleted nudge file for PR #{pr}" if delete_pref(key) else f"no nudge file for PR #{pr}")
+    print(
+        f"deleted nudge file for PR #{pr}"
+        if delete_pref(key)
+        else f"no nudge file for PR #{pr}"
+    )
     return 0
 
 
@@ -245,22 +255,33 @@ def build_parser() -> argparse.ArgumentParser:
         sp = sub.add_parser(name, help=help)
         if pr:
             sp.add_argument(
-                "pr", type=int, nargs="?",
-                help="PR number (default: current branch's PR)." if name == "mute" else None,
+                "pr",
+                type=int,
+                nargs="?",
+                help="PR number (default: current branch's PR)."
+                if name == "mute"
+                else None,
             )
         sp.set_defaults(func=func)
         return sp
 
     mute = verb("mute", _cmd_mute, "Mute all nudges for a PR.")
-    mute.add_argument("--until", help="Duration before auto-unmute (e.g. 30m, 2h, 7d, 1w).")
+    mute.add_argument(
+        "--until", help="Duration before auto-unmute (e.g. 30m, 2h, 7d, 1w)."
+    )
     mute.add_argument("--reason", help="Free-text note shown in `list` / `status`.")
     verb("unmute", _cmd_unmute, "Resume nudges for a PR.")
-    verb("snooze", _cmd_snooze, "Snooze a PR until it changes (new comment, review, or issue).")
+    verb(
+        "snooze",
+        _cmd_snooze,
+        "Snooze a PR until it changes (new comment, review, or issue).",
+    )
     verb("wake", _cmd_wake, "Clear a PR's snooze.")
     verb("list", _cmd_list, "Show currently muted PRs.", pr=False)
     verb("status", _cmd_status, "Show mute / last-nudge state for a PR.")
     verb(
-        "forget", _cmd_forget,
+        "forget",
+        _cmd_forget,
         "Delete the on-disk nudge file for a PR (clears rate-limit timer too).",
     )
     verb("lock", _cmd_lock, "`git worktree lock` this worktree, so close refuses it.", pr=False).add_argument(

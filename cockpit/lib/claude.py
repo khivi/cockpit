@@ -38,7 +38,10 @@ def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
         if stripped:
             put("model", stripped)
 
-    for key, kind in (("permission_mode", "permission-mode"), ("transcript_path", "transcript-path")):
+    for key, kind in (
+        ("permission_mode", "permission-mode"),
+        ("transcript_path", "transcript-path"),
+    ):
         if isinstance(v := data.get(key), str) and v:
             put(kind, v)
 

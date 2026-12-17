@@ -59,9 +59,21 @@ bold_shadow = _ansi("1;38;5;238" if _LIGHT else "1;38;5;240")
 CMUX_COLOR_ANSI: dict[str, Colorizer] = {
     name: _ansi(f"1;38;5;{n}")
     for name, n in (
-        ("Red", 196), ("Crimson", 160), ("Orange", 172), ("Amber", 214),
-        ("Olive", 142), ("Green", 34), ("Teal", 37), ("Aqua", 44),
-        ("Blue", 33), ("Navy", 25), ("Indigo", 61), ("Purple", 91),
-        ("Magenta", 165), ("Rose", 211), ("Brown", 130), ("Charcoal", 240),
+        ("Red", 196),
+        ("Crimson", 160),
+        ("Orange", 172),
+        ("Amber", 214),
+        ("Olive", 142),
+        ("Green", 34),
+        ("Teal", 37),
+        ("Aqua", 44),
+        ("Blue", 33),
+        ("Navy", 25),
+        ("Indigo", 61),
+        ("Purple", 91),
+        ("Magenta", 165),
+        ("Rose", 211),
+        ("Brown", 130),
+        ("Charcoal", 240),
     )
 }

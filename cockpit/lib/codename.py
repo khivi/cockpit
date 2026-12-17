@@ -15,5 +15,7 @@ NOUNS = tuple(
 
 
 def codename(seed: str) -> str:
-    n = int.from_bytes(hashlib.blake2b(seed.encode("utf-8"), digest_size=8).digest(), "big")
+    n = int.from_bytes(
+        hashlib.blake2b(seed.encode("utf-8"), digest_size=8).digest(), "big"
+    )
     return f"{ADJECTIVES[(n >> 16) % len(ADJECTIVES)]}-{NOUNS[n % len(NOUNS)]}"

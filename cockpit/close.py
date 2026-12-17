@@ -43,7 +43,9 @@ from cockpit.orchestrators.teardown import resolve_pr_state, worktree_state_bloc
 
 def _configured_repos() -> list[dict]:
     return [
-        r for r in load_config().get("repos", []) if Path(os.path.expanduser(r["path"])).is_dir()
+        r
+        for r in load_config().get("repos", [])
+        if Path(os.path.expanduser(r["path"])).is_dir()
     ]
 
 
@@ -57,7 +59,9 @@ def _resolve_target(query: str | None) -> tuple[dict, Worktree] | None:
     names = {query.lstrip("#")} if query else set()
     for repo in _configured_repos():
         try:
-            wts = worktrees(Path(os.path.expanduser(repo["path"])), repo.get("branch_prefix", ""))
+            wts = worktrees(
+                Path(os.path.expanduser(repo["path"])), repo.get("branch_prefix", "")
+            )
         except (RuntimeError, OSError):
             continue
         for wt in wts:
@@ -146,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     default_branch = origin_head_branch(repo_dir)
     on_default = default_branch is None or branch == default_branch
     hard = worktree_state_blockers(
-        wt.path, branch=branch, is_mine=is_mine, pr_merged=merged,
+        wt.path,
+        branch=branch,
+        is_mine=is_mine,
+        pr_merged=merged,
         is_primary=wt.is_primary and on_default,
     )
     if hard:
@@ -194,10 +201,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"queued {force}close: {label} — daemon kicked")
     verdict = await_verdict(req)
     if verdict is None:
-        print(f"no verdict yet for {label} — the daemon logs it in watch.log", file=sys.stderr)
+        print(
+            f"no verdict yet for {label} — the daemon logs it in watch.log",
+            file=sys.stderr,
+        )
         return 0
     if not verdict["ok"]:
-        print(f"close refused {label}: " + "; ".join(verdict["blockers"]), file=sys.stderr)
+        print(
+            f"close refused {label}: " + "; ".join(verdict["blockers"]), file=sys.stderr
+        )
         return 1
     print(f"closed {label}")
     return 0

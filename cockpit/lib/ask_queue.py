@@ -12,7 +12,9 @@ STALE_SECONDS = 600
 
 
 def enqueue(ref: str, text: str, cwd: str) -> Path | None:
-    return seed_queue.enqueue(SeedRequest(ref=ref, text=text, cwd=cwd), state_dir=STATE_DIR)
+    return seed_queue.enqueue(
+        SeedRequest(ref=ref, text=text, cwd=cwd), state_dir=STATE_DIR
+    )
 
 
 def iter_pending() -> list[tuple[Path, SeedRequest]]:
@@ -24,4 +26,6 @@ def pop(path: Path) -> None:
 
 
 def prune_stale(*, now: float | None = None) -> list[Path]:
-    return seed_queue.prune_stale(now=now, state_dir=STATE_DIR, stale_seconds=STALE_SECONDS)
+    return seed_queue.prune_stale(
+        now=now, state_dir=STATE_DIR, stale_seconds=STALE_SECONDS
+    )

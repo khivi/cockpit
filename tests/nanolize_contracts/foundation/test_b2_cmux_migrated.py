@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from pathlib import Path
-
 import cockpit.lib.cmux as cmux_mod
+from cockpit.lib import action_log
+from cockpit.lib import config as config_mod
 from cockpit.lib.cmux import (
     ACTIONABLE_KEYS,
     DEVDONE_KEY,
@@ -22,18 +22,17 @@ from cockpit.lib.cmux import (
     status_pills,
 )
 from cockpit.lib.colors import CMUX_COLOR_ANSI
+from cockpit.lib.config import reset_config_cache
 from cockpit.lib.gh import PR
 from cockpit.lib.git import Worktree
 from cockpit.lib.nudges import NudgePref
-from cockpit.lib.config import reset_config_cache
-from cockpit.lib import action_log, config as config_mod
 
 
 def log_rows():
     path = config_mod.COCKPIT_RUNTIME_DIR / action_log.LOG_NAME
     if not path.exists():
         return []
-    return [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines()]
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
 
 
 SCRIPT = """#!{py}
@@ -96,8 +95,6 @@ def install_fake(tmp_path, monkeypatch, name: str) -> Fake:
     return Fake(d)
 
 
-
-
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
     f = install_fake(tmp_path, monkeypatch, "cmux")
@@ -107,19 +104,32 @@ def fake(tmp_path, monkeypatch):
 
 def make_pr(**overrides) -> PR:
     base = {
-        "number": 1, "title": "t", "branch": "khivi/feature",
-        "url": "https://example/pr/1", "author": "khivi", "is_draft": False,
-        "review_decision": "REVIEW_REQUIRED", "mergeable": "MERGEABLE",
-        "ci": "passed", "unaddressed": 0, "total_from_others": 0,
-        "state": "OPEN", "updated_at": "",
+        "number": 1,
+        "title": "t",
+        "branch": "khivi/feature",
+        "url": "https://example/pr/1",
+        "author": "khivi",
+        "is_draft": False,
+        "review_decision": "REVIEW_REQUIRED",
+        "mergeable": "MERGEABLE",
+        "ci": "passed",
+        "unaddressed": 0,
+        "total_from_others": 0,
+        "state": "OPEN",
+        "updated_at": "",
     }
     base.update(overrides)
     return PR(**base)
 
 
 def make_wt() -> Worktree:
-    return Worktree(path=Path("/tmp/wt"), branch="khivi/feature",
-                    rebasing=False, merging=False, dirty_count=0)
+    return Worktree(
+        path=Path("/tmp/wt"),
+        branch="khivi/feature",
+        rebasing=False,
+        merging=False,
+        dirty_count=0,
+    )
 
 
 def test_devdone_not_in_actionable_keys():
@@ -138,8 +148,9 @@ def test_status_pills_no_mute_no_muted_tuple():
 
 
 def test_status_pills_muted_with_owner_pill_for_coworker():
-    out = status_pills(make_pr(author="bob"), make_wt(), self_user="khivi",
-                       pref=NudgePref(muted=True))
+    out = status_pills(
+        make_pr(author="bob"), make_wt(), self_user="khivi", pref=NudgePref(muted=True)
+    )
     assert out[0] == ("owner", "👥 @bob", "#3b82f6")
     assert (MUTED_KEY, "🔇 muted", YELLOW) in out
 
@@ -156,7 +167,11 @@ def test_apply_stale_pill_sets_then_clears(fake):
     assert first[2] == f"{cmux_mod.STALE_ICON} 5"
     cmux_mod.apply_stale_pill("workspace:1", 0)
     assert fake.calls()[-1] == [
-        "clear-status", cmux_mod.STALE_KEY, "--workspace", "workspace:1"]
+        "clear-status",
+        cmux_mod.STALE_KEY,
+        "--workspace",
+        "workspace:1",
+    ]
 
 
 def test_apply_wip_pill_passes_its_own_key_and_icon(fake):
@@ -194,13 +209,15 @@ def test_nudge_if_idle_skips_when_not_idle(fake):
     assert not [c for c in fake.calls() if c[0] == "send"]
     rows = log_rows()
     assert [(r["action"], r["actor"], r["ref"]) for r in rows] == [
-        ("skip", "feat-x", "workspace:1")]
+        ("skip", "feat-x", "workspace:1")
+    ]
     assert rows[0]["detail"].startswith("not at rest")
 
 
 def test_nudge_if_idle_warns_and_returns_false_on_send_failure(fake, capsys):
-    fake.respond(**{"list-status": ["idle=1"],
-                    "send": [{"rc": 1, "err": "socket gone"}]})
+    fake.respond(
+        **{"list-status": ["idle=1"], "send": [{"rc": 1, "err": "socket gone"}]}
+    )
     assert nudge_if_idle("workspace:1", "fix CI", tag="feat-x") is False
     out = capsys.readouterr().out
     assert "warn" in out

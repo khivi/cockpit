@@ -10,7 +10,9 @@ def fake_claude(tmp_path, monkeypatch, body, code=0):
     b.mkdir()
     s = b / "claude"
     log = tmp_path / "calls.log"
-    s.write_text(f"#!/bin/sh\necho x >> {log}\ncat <<'EOF2'\n{body}\nEOF2\nexit {code}\n")
+    s.write_text(
+        f"#!/bin/sh\necho x >> {log}\ncat <<'EOF2'\n{body}\nEOF2\nexit {code}\n"
+    )
     s.chmod(s.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", str(b) + os.pathsep + os.environ.get("PATH", ""))
     return log
@@ -18,7 +20,11 @@ def fake_claude(tmp_path, monkeypatch, body, code=0):
 
 def jira_cfg(tmp_path, names):
     repos = [
-        {"name": n, "path": str(tmp_path), "tickets": {"provider": "jira", "mcp_server": "lin"}}
+        {
+            "name": n,
+            "path": str(tmp_path),
+            "tickets": {"provider": "jira", "mcp_server": "lin"},
+        }
         for n in names
     ]
     return {"repos": repos}

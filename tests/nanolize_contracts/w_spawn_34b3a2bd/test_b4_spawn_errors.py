@@ -26,7 +26,7 @@ def test_source_flags_strictly_mutex(argv, present, capsys):
 
 def test_cwd_cannot_combine(tmp_path, capsys):
     for argv in (["pos"], ["--branch", "khivi/x"], ["--pr", "1"]):
-        assert main(argv + ["--cwd", str(tmp_path)]) == 1
+        assert main([*argv, "--cwd", str(tmp_path)]) == 1
         assert "--cwd" in capsys.readouterr().err
 
 

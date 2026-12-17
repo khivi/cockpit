@@ -52,7 +52,9 @@ def repo_text(repo_name: str, repo_color: str | None) -> Text:
     if not repo_name:
         return Text("")
     colorizer = CMUX_COLOR_ANSI.get(repo_color or "")
-    name = Text(repo_name) if colorizer is None else Text.from_ansi(colorizer(repo_name))
+    name = (
+        Text(repo_name) if colorizer is None else Text.from_ansi(colorizer(repo_name))
+    )
     name.stylize("bold")
     return Text.assemble(("▪ ", "dim"), name)
 
@@ -124,7 +126,9 @@ class HeaderBar(Horizontal):
     def compose(self) -> ComposeResult:
         for i in ("brand", "repo", "failures", "status"):
             yield Static("", id=f"header-{i}")
-        yield Static(f"[@click=app.command_palette]{self.MENU_LABEL}[/]", id="header-menu")
+        yield Static(
+            f"[@click=app.command_palette]{self.MENU_LABEL}[/]", id="header-menu"
+        )
 
     def on_mount(self) -> None:
         self._sync_tooltip()
@@ -136,7 +140,12 @@ class HeaderBar(Horizontal):
             ("failures", self.FAILURES_TOOLTIP),
         ):
             self.query_one(f"#header-{i}", Static).tooltip = tip
-        for fn in (self._repaint, self._repaint_repo, self._repaint_brand, self._repaint_failures):
+        for fn in (
+            self._repaint,
+            self._repaint_repo,
+            self._repaint_brand,
+            self._repaint_failures,
+        ):
             fn()
 
     def watch_spawn_failures(self, spawn_failures: int) -> None:
@@ -184,7 +193,9 @@ class HeaderBar(Horizontal):
             return
         n = self.spawn_failures
         cell.display = n > 0
-        cell.update(f"[@click=app.spawn_failures]{failures_label(n)}[/]" if n > 0 else "")
+        cell.update(
+            f"[@click=app.spawn_failures]{failures_label(n)}[/]" if n > 0 else ""
+        )
 
     def _repaint_brand(self) -> None:
         if (cell := self._cell("#header-brand")) is not None:
@@ -192,4 +203,6 @@ class HeaderBar(Horizontal):
 
     def _repaint(self) -> None:
         if (cell := self._cell("#header-status")) is not None:
-            cell.update(status_text(self.slow_remaining, self.fast_remaining, self.slow_step))
+            cell.update(
+                status_text(self.slow_remaining, self.fast_remaining, self.slow_step)
+            )

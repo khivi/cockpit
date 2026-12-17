@@ -12,7 +12,11 @@ def find_stacks(prs: Iterable[PR]) -> list[list[PR]]:
     by_branch: dict[str, PR] = {}
     for pr in prs:
         # A stale duplicate head branch loses to the highest number.
-        if pr.state == "OPEN" and pr.branch and pr.number >= by_branch.get(pr.branch, pr).number:
+        if (
+            pr.state == "OPEN"
+            and pr.branch
+            and pr.number >= by_branch.get(pr.branch, pr).number
+        ):
             by_branch[pr.branch] = pr
 
     children: dict[int, list[PR]] = {}
@@ -41,7 +45,9 @@ def find_stacks(prs: Iterable[PR]) -> list[list[PR]]:
     return stacks
 
 
-def stack_order(branches: Sequence[str], base_of: Callable[[str], str]) -> list[tuple[int, int]]:
+def stack_order(
+    branches: Sequence[str], base_of: Callable[[str], str]
+) -> list[tuple[int, int]]:
     """(index, depth) per branch: each stack's tip at depth 0, the rest flat at depth 1."""
     index_of = {b: i for i, b in enumerate(branches) if b}
     children: dict[int, list[int]] = {}

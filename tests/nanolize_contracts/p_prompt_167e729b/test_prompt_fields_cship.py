@@ -89,7 +89,10 @@ def test_invoke_cship_missing_binary(tmp_path, monkeypatch, capsys):
 
 def test_invoke_cship_forwards(tmp_path, monkeypatch, capfd):
     for name, body in (
-        ("cship", "#!/bin/sh\ncat\necho \"sid=$CSHIP_SESSION_ID\"\necho oops >&2\nexit 3\n"),
+        (
+            "cship",
+            '#!/bin/sh\ncat\necho "sid=$CSHIP_SESSION_ID"\necho oops >&2\nexit 3\n',
+        ),
         ("starship", "#!/bin/sh\nexit 0\n"),
     ):
         f = tmp_path / name

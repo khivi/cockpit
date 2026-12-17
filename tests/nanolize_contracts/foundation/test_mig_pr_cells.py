@@ -7,9 +7,18 @@ import pytest
 import cockpit.lib.cache as cache_mod
 
 STEMS = (
-    "pr-state", "pr-num", "pr-title", "pr-muted", "pr-comments",
-    "pr-comments-total", "pr-author", "pr-nudge", "pr-ticket", "pr-base",
-    "pr-snoozed", "pr-checks",
+    "pr-state",
+    "pr-num",
+    "pr-title",
+    "pr-muted",
+    "pr-comments",
+    "pr-comments-total",
+    "pr-author",
+    "pr-nudge",
+    "pr-ticket",
+    "pr-base",
+    "pr-snoozed",
+    "pr-checks",
 )
 
 
@@ -23,7 +32,13 @@ def wt(tmp_path):
 
 
 def write(path, **kw):
-    base = dict(state="OPEN", is_draft=False, review_decision="", number=5, title="T")
+    base = {
+        "state": "OPEN",
+        "is_draft": False,
+        "review_decision": "",
+        "number": 5,
+        "title": "T",
+    }
     base.update(kw)
     cache_mod.write_worktree_pr_cache(path, **base)
 
@@ -91,9 +106,20 @@ def test_base_and_snoozed(wt):
 
 
 def test_clear_pr_flat_cells_empties_all(wt):
-    write(wt, number=9, title="x", comments=2, total=4, author="a",
-          nudge="n", ticket_id="K-1", base="b", snoozed="snoozed",
-          muted="muted", ci_glyph="✓")
+    write(
+        wt,
+        number=9,
+        title="x",
+        comments=2,
+        total=4,
+        author="a",
+        nudge="n",
+        ticket_id="K-1",
+        base="b",
+        snoozed="snoozed",
+        muted="muted",
+        ci_glyph="✓",
+    )
     cache_mod.clear_pr_flat_cells(wt)
     for stem in STEMS:
         assert cell(wt, stem) == ""

@@ -57,7 +57,7 @@ def test_footers_empty_and_unanchored():
 
 
 def test_no_credentials_degrade_without_network():
-    kw = dict(site_url=SITE, email="a@b.c", token="")
+    kw = {"site_url": SITE, "email": "a@b.c", "token": ""}
     assert fetch_issue_statuses(["A-1", "B-2"], **kw) == {"A-1": None, "B-2": None}
     assert fetch_issue_summaries(["A-1"], **kw) == {"A-1": None}
     assert fetch_issue_statuses([], **kw) == {}
@@ -69,7 +69,9 @@ def test_no_credentials_degrade_without_network():
 
 
 def test_no_site_or_email():
-    assert fetch_issue_statuses(["A-1"], site_url="", email="e", token="t") == {"A-1": None}
+    assert fetch_issue_statuses(["A-1"], site_url="", email="e", token="t") == {
+        "A-1": None
+    }
     assert fetch_my_open(None, site_url="", email="e", token="t") == []
     assert fetch_myself(site_url="", email="e", token="t") is None
     assert fetch_myself(site_url=SITE, email="", token="t") is None
@@ -77,13 +79,13 @@ def test_no_site_or_email():
 
 
 def test_verify_project_keys_empty_and_blank():
-    kw = dict(site_url="", email="", token="")
+    kw = {"site_url": "", "email": "", "token": ""}
     assert verify_project_keys([], **kw) == []
     assert verify_project_keys(["", ""], **kw) == []
 
 
 def test_transition_requires_key_and_target():
-    kw = dict(site_url=SITE, email="e", token="t")
+    kw = {"site_url": SITE, "email": "e", "token": "t"}
     assert transition_issue("", "Done", **kw) is False
     assert transition_issue("A-1", "", **kw) is False
     assert fetch_issue_meta("", **kw) is None

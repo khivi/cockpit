@@ -5,9 +5,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-from pathlib import Path
-
-import pytest
 
 import cockpit.lib.cmux as cmux_mod
 from cockpit.lib.gh import PR
@@ -75,7 +72,9 @@ def test_close_gone_leaves_existing_cwd_alone(tmp_path, monkeypatch):
     assert close_calls(d) == []
 
 
-def test_close_gone_closes_missing_cwd_and_drops_it_from_listing(tmp_path, monkeypatch, capsys):
+def test_close_gone_closes_missing_cwd_and_drops_it_from_listing(
+    tmp_path, monkeypatch, capsys
+):
     d = setup_fake(
         tmp_path, monkeypatch, [("workspace:1", "my-workspace", tmp_path / "gone")]
     )

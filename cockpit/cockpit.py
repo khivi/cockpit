@@ -115,7 +115,9 @@ def _once_with(
     )
 
 
-def _tint_repo_workspaces(repo_entry: dict, repo_path: Path, wts: list, cwds: dict, pill_state: dict) -> None:
+def _tint_repo_workspaces(
+    repo_entry: dict, repo_path: Path, wts: list, cwds: dict, pill_state: dict
+) -> None:
     color = repo_entry.get("sidebar_color")
     if not color:
         return
@@ -129,9 +131,13 @@ def _tint_repo_workspaces(repo_entry: dict, repo_path: Path, wts: list, cwds: di
             pill_state[f"color:{ref}"] = color
 
 
-def _write_diff_comment_cells(repo_path: Path, wts: list[Worktree]) -> dict[Path, list[diff_comments.Comment]]:
+def _write_diff_comment_cells(
+    repo_path: Path, wts: list[Worktree]
+) -> dict[Path, list[diff_comments.Comment]]:
     repo_root = str(repo_path.resolve())
-    by_root = diff_comments.pending_by_root({repo_root} | {str(wt.path.resolve()) for wt in wts})
+    by_root = diff_comments.pending_by_root(
+        {repo_root} | {str(wt.path.resolve()) for wt in wts}
+    )
     found: dict[Path, list[diff_comments.Comment]] = {}
     for wt in wts:
         wt_root = str(wt.path.resolve())
@@ -144,7 +150,9 @@ def _write_diff_comment_cells(repo_path: Path, wts: list[Worktree]) -> dict[Path
     return found
 
 
-def _nudge_diff_comments(found: dict, cwds: dict[str, Path], pill_state: dict, *, dry: bool) -> list[str]:
+def _nudge_diff_comments(
+    found: dict, cwds: dict[str, Path], pill_state: dict, *, dry: bool
+) -> list[str]:
     # No pref_key on purpose: mute/snooze must not swallow the user's own notes.
     # Dedup is on the comment-id set, recorded only after an accepted send.
     sent = []
@@ -230,7 +238,9 @@ def _write_session_answer_cells(wts: Iterable[Worktree]) -> None:
             )
 
 
-def _write_ports_cells(wts: Iterable[Worktree], cwds: dict[str, Path], ports: dict[str, list[int]]) -> None:
+def _write_ports_cells(
+    wts: Iterable[Worktree], cwds: dict[str, Path], ports: dict[str, list[int]]
+) -> None:
     by_cwd: dict[Path, set[int]] = {}
     for ref, cwd in cwds.items():
         by_cwd.setdefault(cwd.resolve(), set()).update(ports.get(ref, ()))
@@ -286,7 +296,9 @@ def _fast_tick(state: dict) -> None:
         with contextlib.suppress(CmuxUnavailable):
             _write_ports_cells(pending, cwds, workspace_ports())
     republish_pr_caches_from_disk({str(wt.path): wt.branch for wt in pending})
-    stamp_inbox_in_flight(active_ticket_ids((wt.branch for wt in pending), delivered_ticket_ids()))
+    stamp_inbox_in_flight(
+        active_ticket_ids((wt.branch for wt in pending), delivered_ticket_ids())
+    )
 
 
 def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
@@ -438,7 +450,9 @@ def main(argv: list[str] | None = None) -> int:
         _maybe_enable_statusline(install_deps=args.install_deps)
         install_cship_default_config()
         install_starship_default_config()
-        install_cship_statusline_if_configured(f"{stable_python()} -P -m cockpit.cli statusline")
+        install_cship_statusline_if_configured(
+            f"{stable_python()} -P -m cockpit.cli statusline"
+        )
         install_claude_hooks()
         install_claude_commands()
         if is_cmux():
@@ -466,7 +480,10 @@ def main(argv: list[str] | None = None) -> int:
     slow_secs = int(cfg.get("slow_poll_interval_seconds", DEFAULT_SLOW_POLL_SECS))
     fast_secs = int(cfg.get("fast_poll_interval_seconds", DEFAULT_FAST_POLL_SECS))
     if slow_secs < MIN_POLL_SECS:
-        print(f"config slow_poll_interval_seconds must be >= {MIN_POLL_SECS}", file=sys.stderr)
+        print(
+            f"config slow_poll_interval_seconds must be >= {MIN_POLL_SECS}",
+            file=sys.stderr,
+        )
         return 2
     if fast_secs < 0 or (0 < fast_secs < MIN_POLL_SECS):
         print(

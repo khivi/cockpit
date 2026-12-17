@@ -35,7 +35,9 @@ def seed():
 @pytest.mark.asyncio
 async def test_one_branch_in_three_repos_snoozes_one_row(tmp_path, seed):
     a, b, c = (
-        Worktree(path=tmp_path / p, branch="khivi/ci-gatekeeper", branch_prefix="khivi/")
+        Worktree(
+            path=tmp_path / p, branch="khivi/ci-gatekeeper", branch_prefix="khivi/"
+        )
         for p in ("repo-a/gate", "repo-b/gate", "repo-c/gate")
     )
     seed("pr-num", a, "82")

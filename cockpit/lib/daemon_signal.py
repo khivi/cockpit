@@ -92,7 +92,10 @@ def _read_marker(path: Path) -> TeardownRequest | None:
     try:
         data = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as e:
-        print(f"cockpit: skipping corrupt close-request marker {path}: {e}", file=sys.stderr)
+        print(
+            f"cockpit: skipping corrupt close-request marker {path}: {e}",
+            file=sys.stderr,
+        )
         return None
     wt_path, repo_path = data.get("worktree_path"), data.get("repo_path")
     return TeardownRequest(
@@ -111,7 +114,11 @@ def _read_marker(path: Path) -> TeardownRequest | None:
 def iter_pending(repo_name: str | None = None) -> list[tuple[Path, TeardownRequest]]:
     if not STATE_DIR.is_dir():
         return []
-    paths = sorted(_repo_dir(repo_name).glob("*.json")) if repo_name is not None else _markers()
+    paths = (
+        sorted(_repo_dir(repo_name).glob("*.json"))
+        if repo_name is not None
+        else _markers()
+    )
     pairs = ((p, _read_marker(p)) for p in paths)
     return [(p, r) for p, r in pairs if r is not None]
 

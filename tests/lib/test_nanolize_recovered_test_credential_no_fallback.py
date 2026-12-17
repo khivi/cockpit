@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from cockpit.lib import jira, linear, tickets, trello
+from cockpit.lib import linear
 
 
 def test_linear_empty_key_makes_no_request(monkeypatch):

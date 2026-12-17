@@ -20,7 +20,9 @@ def active_ids(branches: Iterable[str], delivered: Iterable[str]) -> set[str]:
 class InboxRepo:
     bucket: str
     provider_name: str
-    cred: tuple[str, ...]  # credential env-var names (never values): the fetch grouping key
+    cred: tuple[
+        str, ...
+    ]  # credential env-var names (never values): the fetch grouping key
     scopes: tuple[str, ...]
     nwo: str
     repo_entry: dict = field(compare=False, hash=False)
@@ -44,7 +46,9 @@ class TicketInbox:
         repo_entry: dict,
     ) -> None:
         if bucket:
-            self.repos.append(InboxRepo(bucket, provider_name, cred, scopes, nwo, repo_entry))
+            self.repos.append(
+                InboxRepo(bucket, provider_name, cred, scopes, nwo, repo_entry)
+            )
 
 
 def _drop_done(
@@ -83,7 +87,9 @@ def publish(
             continue
         scopes = sorted({s for r in group for s in r.scopes})
         nwos = sorted({r.nwo for r in group if r.nwo})
-        states = sorted({s for r in group for s in ticket_inbox_states(cfg, r.repo_entry)})
+        states = sorted(
+            {s for r in group for s in ticket_inbox_states(cfg, r.repo_entry)}
+        )
         tickets = provider.fetch_my_open(
             scopes, nwos=nwos, cfg=cfg, repo_entry=rep, states=states or None
         )

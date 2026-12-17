@@ -116,8 +116,12 @@ def fetch_card_lists(
     short_links: list[str], *, key: str | None = None, token: str | None = None
 ) -> dict[str, str | None]:
     return _per_card(
-        short_links, key, token, lambda d: (d.get("list") or {}).get("name"),
-        fields="id", list="true",
+        short_links,
+        key,
+        token,
+        lambda d: (d.get("list") or {}).get("name"),
+        fields="id",
+        list="true",
     )
 
 
@@ -126,7 +130,9 @@ def fetch_card_handles(
 ) -> dict[str, str | None]:
     """`#<idShort>` (board-scoped card number), falling back to the card name."""
     return _per_card(
-        short_links, key, token,
+        short_links,
+        key,
+        token,
         lambda d: f"#{d['idShort']}" if d.get("idShort") else d.get("name"),
         fields="name,idShort",
     )
@@ -287,7 +293,8 @@ def move_card(
     target_id = next(
         (
             lst.get("id")
-            for lst in lists if isinstance(lists, list)
+            for lst in lists
+            if isinstance(lists, list)
             if (lst.get("name") or "").casefold() == want
         ),
         None,

@@ -16,9 +16,21 @@ def ci_glyph(ci: str) -> str:
 
 KIND_ORDER = (
     "muted",
-    "locked", "rebase", "merge", "wip", "ci_failed", "ci_pending", "ci_passed",
-    "ci_unknown", "unaddressed", "changes_requested", "conflict", "draft",
-    "approved", "state", "pr",
+    "locked",
+    "rebase",
+    "merge",
+    "wip",
+    "ci_failed",
+    "ci_pending",
+    "ci_passed",
+    "ci_unknown",
+    "unaddressed",
+    "changes_requested",
+    "conflict",
+    "draft",
+    "approved",
+    "state",
+    "pr",
 )
 
 
@@ -27,7 +39,9 @@ def pr_status(pr: PR) -> str:
     return "draft" if pr.is_draft and state == "open" else state
 
 
-def decide_pills(pr: PR, wt: Worktree | None, pref: NudgePref | None = None) -> list[dict]:
+def decide_pills(
+    pr: PR, wt: Worktree | None, pref: NudgePref | None = None
+) -> list[dict]:
     pills: list[dict] = []
     if pref is not None and pref.muted:
         pills.append({"kind": "muted"})
@@ -41,7 +55,12 @@ def decide_pills(pr: PR, wt: Worktree | None, pref: NudgePref | None = None) -> 
     if wt is not None and wt.dirty_count > 0 and not (wt.rebasing or wt.merging):
         pills.append({"kind": "wip", "count": wt.dirty_count})
     if pr.ci.startswith("failed"):
-        pills.append({"kind": "ci_failed", "phase": pr.ci.split(":", 1)[1] if ":" in pr.ci else ""})
+        pills.append(
+            {
+                "kind": "ci_failed",
+                "phase": pr.ci.split(":", 1)[1] if ":" in pr.ci else "",
+            }
+        )
     elif pr.ci in ("pending", "passed", "unknown"):
         pills.append({"kind": f"ci_{pr.ci}"})
     if pr.unaddressed > 0:
@@ -57,5 +76,7 @@ def decide_pills(pr: PR, wt: Worktree | None, pref: NudgePref | None = None) -> 
     if pr.state and pr.state != "OPEN":
         pills.append({"kind": "state", "state": pr.state})
     if pr.number:
-        pills.append({"kind": "pr", "number": pr.number, "status": pr_status(pr), "ci": pr.ci})
+        pills.append(
+            {"kind": "pr", "number": pr.number, "status": pr_status(pr), "ci": pr.ci}
+        )
     return pills

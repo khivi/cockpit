@@ -19,8 +19,15 @@ def test_outside_git_repo_exits_2(tmp_path, monkeypatch, capsys):
     assert cap.out == ""
 
 
-@pytest.mark.parametrize("flags", [["--branch", "--staged"], ["--comments", "--ack"],
-                                   ["--ack", "--unstaged"], ["--comments", "--last-turn"]])
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--branch", "--staged"],
+        ["--comments", "--ack"],
+        ["--ack", "--unstaged"],
+        ["--comments", "--last-turn"],
+    ],
+)
 def test_conflicting_flags_are_usage_errors(flags, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as e:

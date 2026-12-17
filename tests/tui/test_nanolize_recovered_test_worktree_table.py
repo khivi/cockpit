@@ -28,7 +28,14 @@ from textual.app import App, ComposeResult
 
 import cockpit.lib.cache as cache_mod
 from cockpit.lib.git import Worktree
-from cockpit.tui.widgets.worktree_table import HEADER_KEY_PREFIX, WorktreeTable, column_labels, row_tooltips, snoozed_row_key, worktree_cells
+from cockpit.tui.widgets.worktree_table import (
+    HEADER_KEY_PREFIX,
+    WorktreeTable,
+    column_labels,
+    row_tooltips,
+    snoozed_row_key,
+    worktree_cells,
+)
 
 # Root every test's worktree paths under its own `tmp_path` (set by the autouse
 # fixture below) rather than a shared `/tmp`. Nothing here is created on disk —

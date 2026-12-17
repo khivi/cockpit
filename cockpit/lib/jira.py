@@ -97,17 +97,19 @@ def fetch_issue_statuses(
     keys: list[str], *, site_url: str, email: str, token: str | None = None
 ) -> dict[str, str | None]:
     return _per_key(
-        keys, "status", lambda f: (f.get("status") or {}).get("name"),
-        site_url, email, token,
+        keys,
+        "status",
+        lambda f: (f.get("status") or {}).get("name"),
+        site_url,
+        email,
+        token,
     )
 
 
 def fetch_issue_summaries(
     keys: list[str], *, site_url: str, email: str, token: str | None = None
 ) -> dict[str, str | None]:
-    return _per_key(
-        keys, "summary", lambda f: f.get("summary"), site_url, email, token
-    )
+    return _per_key(keys, "summary", lambda f: f.get("summary"), site_url, email, token)
 
 
 def _my_open_jql(keys: list[str] | None, *, only_states: bool = False) -> str:

@@ -80,7 +80,9 @@ def test_clear_pr_pills_clears_every_pr_pill_key(fake):
 
 def test_blocked_reasons_reads_the_pill_value(fake):
     fake.respond(
-        **{"list-status": "claude_code=Running icon=bolt.fill\nblocked=plan color=#f59e0b\n"}
+        **{
+            "list-status": "claude_code=Running icon=bolt.fill\nblocked=plan color=#f59e0b\n"
+        }
     )
     assert blocked_reasons({"workspace:1": Path("/tmp/a")}) == {"workspace:1": "plan"}
     assert fake.calls() == [["list-status", "--workspace", "workspace:1"]]

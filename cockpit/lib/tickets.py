@@ -17,7 +17,10 @@ _FIELD_KINDS: dict[str, tuple[Callable[[object], bool], str]] = {
     "str": (lambda v: isinstance(v, str), "a string"),
     "str_list": (_STRS, "a list of strings"),
     "bool": (lambda v: isinstance(v, bool), "true or false"),
-    "str_or_str_list": (lambda v: isinstance(v, str) or _STRS(v), "a string or a list of strings"),
+    "str_or_str_list": (
+        lambda v: isinstance(v, str) or _STRS(v),
+        "a string or a list of strings",
+    ),
 }
 _COMMON_CONFIG_FIELDS = (
     ("close_on_merge", "bool"),
@@ -33,7 +36,9 @@ _PROVIDER_CONFIG_FIELDS = {
 
 
 def tickets_field_errors(block: dict, provider_name: str) -> list[str]:
-    allowed = dict(_COMMON_CONFIG_FIELDS + _PROVIDER_CONFIG_FIELDS.get(provider_name, ()))
+    allowed = dict(
+        _COMMON_CONFIG_FIELDS + _PROVIDER_CONFIG_FIELDS.get(provider_name, ())
+    )
     errors = []
     for key, val in block.items():
         if key == "provider":
@@ -80,14 +85,18 @@ def _gh_issues(ids, repo_nwo, repo_dir):
 def _github_fetch_states(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
     label = C.github_dev_done(cfg, repo_entry)
     return {
-        ref: label if issue and label.casefold() in (issue.get("labels") or [])
+        ref: label
+        if issue and label.casefold() in (issue.get("labels") or [])
         else (issue or {}).get("state")
         for ref, issue in _gh_issues(ids, repo_nwo, repo_dir).items()
     }
 
 
 def _github_fetch_titles(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
-    return {r: (i or {}).get("title") for r, i in _gh_issues(ids, repo_nwo, repo_dir).items()}
+    return {
+        r: (i or {}).get("title")
+        for r, i in _gh_issues(ids, repo_nwo, repo_dir).items()
+    }
 
 
 def _footer_url(parse, ref, *, repo_dir, pr_number, body):
@@ -115,8 +124,11 @@ def _url_fn(parse, norm=str.upper):
 
 def _site(cfg, repo_entry):
     site, email = C.jira_site_url(cfg, repo_entry), C.jira_email(cfg, repo_entry)
-    return (dict(site_url=site, email=email, token=C.jira_api_token(cfg, repo_entry))
-            if site and email else None)
+    return (
+        {"site_url": site, "email": email, "token": C.jira_api_token(cfg, repo_entry)}
+        if site and email
+        else None
+    )
 
 
 def _jira_fetch(fn):
@@ -128,11 +140,11 @@ def _jira_fetch(fn):
 
 
 def _trello_creds(cfg, repo):
-    return dict(key=C.trello_api_key(cfg, repo), token=C.trello_api_token(cfg, repo))
+    return {"key": C.trello_api_key(cfg, repo), "token": C.trello_api_token(cfg, repo)}
 
 
 def _linear_key(cfg, repo):
-    return dict(api_key=C.linear_api_key(cfg, repo))
+    return {"api_key": C.linear_api_key(cfg, repo)}
 
 
 def _fetch(fn, creds):
@@ -152,7 +164,9 @@ def _done_values(dev, merge):
 
 
 def _linear_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
-    return L.fetch_my_open(scopes, api_key=C.linear_api_key(cfg, repo_entry), states=states)
+    return L.fetch_my_open(
+        scopes, api_key=C.linear_api_key(cfg, repo_entry), states=states
+    )
 
 
 def _jira_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
@@ -222,7 +236,11 @@ def _linear_narrow_repos(ref, candidates, cfg):
         key = C.linear_api_key(cfg, group[0])
         project = key and L.fetch_ticket_project(ref, api_key=key)
         if project:
-            hit = [r for r in group if (C.linear_project(cfg, r) or "").casefold() == project.casefold()]
+            hit = [
+                r
+                for r in group
+                if (C.linear_project(cfg, r) or "").casefold() == project.casefold()
+            ]
             if hit:
                 return hit
     return candidates
@@ -243,7 +261,11 @@ def _trello_narrow_repos(ref, candidates, cfg):
         board = T.fetch_card_board(short, **creds)
         if not board:
             continue
-        hit = [r for r in group if board.casefold() in {b.casefold() for b in C.trello_boards(cfg, r)}]
+        hit = [
+            r
+            for r in group
+            if board.casefold() in {b.casefold() for b in C.trello_boards(cfg, r)}
+        ]
         if hit:
             return _narrow_by_label(short, hit, cfg, creds)
     return candidates
@@ -256,41 +278,76 @@ def _narrow_by_label(short, hit, cfg, creds):
     if labels is None:
         return hit
     carried = {lb.casefold() for lb in labels}
-    claimed = [r for r in hit if carried & {lb.casefold() for lb in C.trello_labels(cfg, r)}]
+    claimed = [
+        r for r in hit if carried & {lb.casefold() for lb in C.trello_labels(cfg, r)}
+    ]
     return claimed or [r for r in hit if not C.trello_labels(cfg, r)] or hit
 
 
 LINEAR = TicketProvider(
-    "linear", C.linear_dev_done, lambda body, _n: L.parse_linear_footers(body),
-    _fetch(L.fetch_ticket_states, _linear_key), _fetch(L.fetch_ticket_titles, _linear_key),
-    _linear_narrow_repos, _url_fn(L.parse_linear_footer_links), _keys_scope,
-    _done_values(C.linear_dev_done, C.linear_merge_done), _linear_my_open,
-    lambda cfg, repo: [C.linear_token_env(cfg, repo)], _linear_whoami, _linear_verify,
+    "linear",
+    C.linear_dev_done,
+    lambda body, _n: L.parse_linear_footers(body),
+    _fetch(L.fetch_ticket_states, _linear_key),
+    _fetch(L.fetch_ticket_titles, _linear_key),
+    _linear_narrow_repos,
+    _url_fn(L.parse_linear_footer_links),
+    _keys_scope,
+    _done_values(C.linear_dev_done, C.linear_merge_done),
+    _linear_my_open,
+    lambda cfg, repo: [C.linear_token_env(cfg, repo)],
+    _linear_whoami,
+    _linear_verify,
 )
 JIRA = TicketProvider(
-    "jira", C.jira_dev_done, lambda body, _n: J.parse_jira_footers(body),
-    _jira_fetch(J.fetch_issue_statuses), _jira_fetch(J.fetch_issue_summaries),
-    _no_narrow, _url_fn(J.parse_jira_footer_links), _keys_scope,
-    _done_values(C.jira_dev_done, C.jira_merge_done), _jira_my_open,
-    lambda cfg, repo: [C.jira_token_env(cfg, repo)], _jira_whoami, _jira_verify,
+    "jira",
+    C.jira_dev_done,
+    lambda body, _n: J.parse_jira_footers(body),
+    _jira_fetch(J.fetch_issue_statuses),
+    _jira_fetch(J.fetch_issue_summaries),
+    _no_narrow,
+    _url_fn(J.parse_jira_footer_links),
+    _keys_scope,
+    _done_values(C.jira_dev_done, C.jira_merge_done),
+    _jira_my_open,
+    lambda cfg, repo: [C.jira_token_env(cfg, repo)],
+    _jira_whoami,
+    _jira_verify,
 )
 GITHUB = TicketProvider(
-    "github", C.github_dev_done, GH.parse_github_issue_refs,
-    _github_fetch_states, _github_fetch_titles, _no_narrow,
-    lambda ref, *, repo_nwo=None, **_: GH.issue_url(ref, repo_nwo), _empty, _empty,
-    _github_my_open, lambda _c, _r: [], _github_whoami, _no_verify,
+    "github",
+    C.github_dev_done,
+    GH.parse_github_issue_refs,
+    _github_fetch_states,
+    _github_fetch_titles,
+    _no_narrow,
+    lambda ref, *, repo_nwo=None, **_: GH.issue_url(ref, repo_nwo),
+    _empty,
+    _empty,
+    _github_my_open,
+    lambda _c, _r: [],
+    _github_whoami,
+    _no_verify,
 )
 TRELLO = TicketProvider(
-    "trello", C.trello_dev_done, lambda body, _n: T.parse_trello_footers(body),
-    _fetch(T.fetch_card_lists, _trello_creds), _fetch(T.fetch_card_handles, _trello_creds),
-    _trello_narrow_repos, _url_fn(T.parse_trello_footer_links, str),
+    "trello",
+    C.trello_dev_done,
+    lambda body, _n: T.parse_trello_footers(body),
+    _fetch(T.fetch_card_lists, _trello_creds),
+    _fetch(T.fetch_card_handles, _trello_creds),
+    _trello_narrow_repos,
+    _url_fn(T.parse_trello_footer_links, str),
     lambda cfg, repo=None: C.trello_boards(cfg, repo),
-    _done_values(C.trello_dev_done, C.trello_merge_done), _trello_my_open,
+    _done_values(C.trello_dev_done, C.trello_merge_done),
+    _trello_my_open,
     lambda cfg, repo: [C.trello_key_env(cfg, repo), C.trello_token_env(cfg, repo)],
-    _trello_whoami, _trello_verify,
+    _trello_whoami,
+    _trello_verify,
 )
 _PROVIDERS = {p.name: p for p in (LINEAR, GITHUB, JIRA, TRELLO)}
 
 
-def provider_for(cfg: dict | None = None, repo_entry: dict | None = None) -> TicketProvider | None:
+def provider_for(
+    cfg: dict | None = None, repo_entry: dict | None = None
+) -> TicketProvider | None:
     return _PROVIDERS.get(C.repo_tickets(cfg, repo_entry))

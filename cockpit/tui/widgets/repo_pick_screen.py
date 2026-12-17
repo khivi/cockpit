@@ -31,9 +31,14 @@ class RepoPickScreen(ModalScreen["str | None"]):
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Static(self._ref, classes="rp-title")
-            yield Static(f"{len(self._repos)} repos claim this ticket. Which one?", classes="rp-hint")
+            yield Static(
+                f"{len(self._repos)} repos claim this ticket. Which one?",
+                classes="rp-hint",
+            )
             # Deliberately unselected: a seeded Select posts Changed on mount, and any default repo is the wrong guess.
-            yield Select([(n, n) for n in self._repos], allow_blank=True, id="rp-select")
+            yield Select(
+                [(n, n) for n in self._repos], allow_blank=True, id="rp-select"
+            )
             yield Static("enter to start · esc to cancel", classes="rp-hint")
 
     def on_mount(self) -> None:

@@ -30,7 +30,9 @@ def test_strip_control_keep_sgr():
 
 
 def test_parse_capabilities():
-    assert parse_capabilities('{"capabilities": ["a", "b", 3, "a"]}') == frozenset({"a", "b"})
+    assert parse_capabilities('{"capabilities": ["a", "b", 3, "a"]}') == frozenset(
+        {"a", "b"}
+    )
     assert parse_capabilities("nope") == frozenset()
     assert parse_capabilities("[1]") == frozenset()
     assert parse_capabilities("{}") == frozenset()
@@ -38,7 +40,12 @@ def test_parse_capabilities():
 
 
 def test_parse_ports():
-    assert parse_ports([8080, "3000", {"port": 80}, {"port": "81"}]) == [80, 81, 3000, 8080]
+    assert parse_ports([8080, "3000", {"port": 80}, {"port": "81"}]) == [
+        80,
+        81,
+        3000,
+        8080,
+    ]
     assert parse_ports([True, "x", None, 0, 65536, 65535, 1, 80, 80]) == [1, 80, 65535]
     assert parse_ports("8080") == []
     assert parse_ports([]) == []
@@ -66,7 +73,11 @@ def test_chain_tip():
 
 def test_stack_order():
     bases = {"b": "a", "c": "b"}
-    assert stack_order(["a", "b", "c"], lambda b: bases.get(b, "")) == [(2, 0), (0, 1), (1, 1)]
+    assert stack_order(["a", "b", "c"], lambda b: bases.get(b, "")) == [
+        (2, 0),
+        (0, 1),
+        (1, 1),
+    ]
     assert stack_order(["solo", "x"], lambda b: "") == [(0, 0), (1, 0)]
     assert stack_order([], lambda b: "") == []
     cyc = {"a": "b", "b": "a"}

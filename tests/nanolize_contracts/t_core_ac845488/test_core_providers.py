@@ -32,7 +32,9 @@ def test_slack_urls():
 
 
 def test_slack_seed():
-    a = slack_seed("https://acme.slack.com/archives/C123ABC/p1700000000?thread_ts=1&cid=C1")
+    a = slack_seed(
+        "https://acme.slack.com/archives/C123ABC/p1700000000?thread_ts=1&cid=C1"
+    )
     assert a == "c123abc/1700000000"
     assert slack_seed("https://acme.slack.com/archives/C123ABC/p1700000000") == a
     assert slack_seed("https://app.slack.com/client/T01/C02/thread/x") == "t01/c02"
@@ -42,17 +44,28 @@ def test_slack_seed():
 def test_provider_for_selection():
     assert tickets.provider_for({}) is None
     assert tickets.provider_for() is None
-    for name, prov in [("linear", tickets.LINEAR), ("github", tickets.GITHUB),
-                       ("jira", tickets.JIRA), ("trello", tickets.TRELLO)]:
+    for name, prov in [
+        ("linear", tickets.LINEAR),
+        ("github", tickets.GITHUB),
+        ("jira", tickets.JIRA),
+        ("trello", tickets.TRELLO),
+    ]:
         got = tickets.provider_for({"tickets": {"provider": name}})
         assert got.name == name == prov.name
     assert tickets.provider_for({"tickets": {"provider": "bogus"}}) is None
     repo = {"name": "r", "path": "/x", "tickets": {"provider": "jira"}}
-    assert tickets.provider_for({"tickets": {"provider": "linear"}}, repo).name == "jira"
+    assert (
+        tickets.provider_for({"tickets": {"provider": "linear"}}, repo).name == "jira"
+    )
 
 
 def test_field_errors():
-    assert tickets.tickets_field_errors({"provider": "linear", "close_on_merge": True}, "linear") == []
+    assert (
+        tickets.tickets_field_errors(
+            {"provider": "linear", "close_on_merge": True}, "linear"
+        )
+        == []
+    )
     assert tickets.tickets_field_errors({"close_on_merge": "yes"}, "linear") == [
         "tickets.close_on_merge must be true or false, got 'yes'."
     ]
@@ -64,15 +77,22 @@ def test_field_errors():
     assert tickets.tickets_field_errors({"mcp_server": ["a"]}, "github") == [
         "tickets.mcp_server must be a string, got ['a']."
     ]
-    assert tickets.tickets_field_errors({"inbox_states": ["a", "b"], "mcp_server": None}, "github") == []
+    assert (
+        tickets.tickets_field_errors(
+            {"inbox_states": ["a", "b"], "mcp_server": None}, "github"
+        )
+        == []
+    )
 
 
 def test_buckets():
-    cfg = {"repos": [
-        {"name": "a", "path": "/p/a", "org": "o"},
-        {"name": "b", "path": "/p/b"},
-        {"name": "c", "path": "/p/c", "org": "o"},
-    ]}
+    cfg = {
+        "repos": [
+            {"name": "a", "path": "/p/a", "org": "o"},
+            {"name": "b", "path": "/p/b"},
+            {"name": "c", "path": "/p/c", "org": "o"},
+        ]
+    }
     assert all_buckets(cfg) == ["b", "o"]
     assert [r["name"] for r in bucket_repos(cfg, "o")] == ["a", "c"]
     assert bucket_repos(cfg, "zzz") == []
@@ -98,30 +118,66 @@ def test_format_report():
     assert format_report("a", [RepoCheck(repo="a")]) == (
         "a\n  provider: none\n  this repo tracks no tickets — it contributes none"
     )
-    full = RepoCheck(repo="r", provider="linear", credentials={"B": False, "A": True},
-                     scopes=["ENG"], mcp_server="lin", connected=True,
-                     unknown_scopes=["ENG"], mcp_health="connected")
-    assert format_report("o", [full, RepoCheck(repo="z")]) == "\n".join([
-        "r", "  provider: linear", "  credential A: set", "  credential B: UNSET",
-        "  connection: ok", "  scope: ENG",
-        "  scope names: FAIL — the tracker knows no ENG",
-        "  mcp server: lin", "  mcp reachable: connected", "",
-        "z", "  provider: none",
-        "  this repo tracks no tickets — it contributes none",
-    ])
-    r = RepoCheck(repo="r", provider="jira", connected=False, scopes=[], mcp_server="s",
-                  unknown_scopes=None, mcp_health="failed")
+    full = RepoCheck(
+        repo="r",
+        provider="linear",
+        credentials={"B": False, "A": True},
+        scopes=["ENG"],
+        mcp_server="lin",
+        connected=True,
+        unknown_scopes=["ENG"],
+        mcp_health="connected",
+    )
+    assert format_report("o", [full, RepoCheck(repo="z")]) == "\n".join(
+        [
+            "r",
+            "  provider: linear",
+            "  credential A: set",
+            "  credential B: UNSET",
+            "  connection: ok",
+            "  scope: ENG",
+            "  scope names: FAIL — the tracker knows no ENG",
+            "  mcp server: lin",
+            "  mcp reachable: connected",
+            "",
+            "z",
+            "  provider: none",
+            "  this repo tracks no tickets — it contributes none",
+        ]
+    )
+    r = RepoCheck(
+        repo="r",
+        provider="jira",
+        connected=False,
+        scopes=[],
+        mcp_server="s",
+        unknown_scopes=None,
+        mcp_health="failed",
+    )
     out = format_report("o", [r])
     assert "  connection: FAIL" in out
     assert "  scope: (none declared)" in out
     assert "  mcp reachable: failed — Claude Code lists it but cannot use it" in out
-    r2 = RepoCheck(repo="r", provider="jira", connected=True, scopes=["K"], mcp_server="s",
-                   unknown_scopes=None, mcp_health=None)
+    r2 = RepoCheck(
+        repo="r",
+        provider="jira",
+        connected=True,
+        scopes=["K"],
+        mcp_server="s",
+        unknown_scopes=None,
+        mcp_health=None,
+    )
     out = format_report("o", [r2])
     assert "  scope names: not checked (the tracker couldn't be asked)" in out
     assert "  mcp reachable: not checked (`claude mcp list` could not be read)" in out
-    r3 = RepoCheck(repo="r", provider="jira", connected=True, scopes=["K"],
-                   unknown_scopes=[], mcp_health="")
+    r3 = RepoCheck(
+        repo="r",
+        provider="jira",
+        connected=True,
+        scopes=["K"],
+        unknown_scopes=[],
+        mcp_health="",
+    )
     out = format_report("o", [r3])
     assert "  scope names: ok" in out
     assert "  mcp server: (none declared)" in out
@@ -130,12 +186,18 @@ def test_format_report():
 
 
 def test_list_mcp_servers_parses(tmp_path, monkeypatch):
-    fake_claude(tmp_path, monkeypatch,
-                 "Checking MCP server health...\n\n"
-                 "lin: https://x/mcp (HTTP) - ✔ Connected\n"
-                 "gh: npx foo - ✗ Failed to connect")
+    fake_claude(
+        tmp_path,
+        monkeypatch,
+        "Checking MCP server health...\n\n"
+        "lin: https://x/mcp (HTTP) - ✔ Connected\n"
+        "gh: npx foo - ✗ Failed to connect",
+    )
     assert list_mcp_servers() == {"lin": "connected", "gh": "failed to connect"}
-    assert list_mcp_servers(repo_dir=str(tmp_path)) == {"lin": "connected", "gh": "failed to connect"}
+    assert list_mcp_servers(repo_dir=str(tmp_path)) == {
+        "lin": "connected",
+        "gh": "failed to connect",
+    }
 
 
 def test_list_mcp_servers_none_cases(tmp_path, monkeypatch):

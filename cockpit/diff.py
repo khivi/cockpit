@@ -50,7 +50,12 @@ from cockpit.lib import diff_comments
 from cockpit.lib.cache import find_pr_payload_for_cwd
 from cockpit.lib.cmux import close_diff_viewers, render_diff
 from cockpit.lib.constants import MAIN_BRANCHES
-from cockpit.lib.git import branch_label, current_branch, main_worktree_path, worktree_root
+from cockpit.lib.git import (
+    branch_label,
+    current_branch,
+    main_worktree_path,
+    worktree_root,
+)
 
 _SOURCES = ("branch", "staged", "unstaged", "last-turn")
 
@@ -59,8 +64,12 @@ def _pr_patch(root: Path) -> tuple[str, str]:
     """`(patch, error)` from bare `gh pr diff`: no color (the viewer highlights), no number (gh resolves the PR)."""
     try:
         res = subprocess.run(
-            ["gh", "pr", "diff"], cwd=root, capture_output=True, text=True,
-            errors="replace", timeout=60,
+            ["gh", "pr", "diff"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
         )
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return "", f"gh failed: {e}"
@@ -119,7 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
     sources = p.add_mutually_exclusive_group()
     for name in _SOURCES:
         sources.add_argument(
-            f"--{name}", action="store_const", const=name, dest="source",
+            f"--{name}",
+            action="store_const",
+            const=name,
+            dest="source",
             help=f"Show cmux's `{name}` diff instead of the PR.",
         )
     sources.add_argument(
@@ -135,7 +147,9 @@ def build_parser() -> argparse.ArgumentParser:
         "addressed them, so they stop being offered.",
     )
     p.add_argument(
-        "--base", metavar="REF", help="Base ref for --branch (default: cmux's origin/HEAD or main)."
+        "--base",
+        metavar="REF",
+        help="Base ref for --branch (default: cmux's origin/HEAD or main).",
     )
     return p
 

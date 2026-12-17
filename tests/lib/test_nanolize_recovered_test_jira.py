@@ -12,9 +12,13 @@ correctness.
 """
 
 from __future__ import annotations
-import urllib.error
 
-from cockpit.lib.jira import CONFIG_FIELDS, JIRA_ISSUE_URL_RE, parse_jira_footer_links, parse_jira_footers
+from cockpit.lib.jira import (
+    CONFIG_FIELDS,
+    JIRA_ISSUE_URL_RE,
+    parse_jira_footer_links,
+    parse_jira_footers,
+)
 
 # ────────────────────────────────────────────────────────────────────────────
 # config schema

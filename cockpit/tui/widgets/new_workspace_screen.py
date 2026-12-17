@@ -72,7 +72,11 @@ class NewWorkspaceScreen(ModalScreen["tuple[str, str | None] | None"]):
             )
             if self._has_select:
                 paths = {p for _name, p in self._repos}
-                value = self._default_path if self._default_path in paths else self._repos[0][1]
+                value = (
+                    self._default_path
+                    if self._default_path in paths
+                    else self._repos[0][1]
+                )
                 yield Select(
                     [(self._option_prompt(n, p), p) for n, p in self._repos],
                     value=value,
@@ -80,14 +84,19 @@ class NewWorkspaceScreen(ModalScreen["tuple[str, str | None] | None"]):
                     id="nw-repo",
                 )
             elif self._repos:
-                yield Static(f"  (repo: {self._option_label(*self._repos[0])})", classes="nw-hint")
+                yield Static(
+                    f"  (repo: {self._option_label(*self._repos[0])})",
+                    classes="nw-hint",
+                )
             yield Input(placeholder="fix-login  |  #1234  |  PE-1234", id="nw-input")
             yield Static("", id="nw-error", classes="nw-hint")
             yield Static("enter to create · esc to cancel", classes="nw-hint")
 
     def on_mount(self) -> None:
         self.query_one(Input).focus()
-        self.query_one("#nw-input", Input).value = self._default_name(self._selected_repo_path())
+        self.query_one("#nw-input", Input).value = self._default_name(
+            self._selected_repo_path()
+        )
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id != "nw-repo":

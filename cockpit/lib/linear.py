@@ -279,7 +279,9 @@ def fetch_team_states(team_id: str, *, api_key: str | None = None) -> dict | Non
     nodes = (((data or {}).get("team") or {}).get("states") or {}).get("nodes")
     if nodes is None:
         return None
-    return {n["name"].casefold(): n["id"] for n in nodes if n.get("name") and n.get("id")}
+    return {
+        n["name"].casefold(): n["id"] for n in nodes if n.get("name") and n.get("id")
+    }
 
 
 def update_ticket_state(

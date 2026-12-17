@@ -22,7 +22,14 @@ from textual.app import App, ComposeResult
 from textual.coordinate import Coordinate
 from textual.widgets import DataTable, Static
 
-from cockpit.tui.widgets.tickets_screen import AMBIGUOUS_MARK, HEADER_KEY_PREFIX, STARTED_STATE, UNROUTABLE_MARK, TicketsScreen, ticket_source
+from cockpit.tui.widgets.tickets_screen import (
+    AMBIGUOUS_MARK,
+    HEADER_KEY_PREFIX,
+    STARTED_STATE,
+    UNROUTABLE_MARK,
+    TicketsScreen,
+    ticket_source,
+)
 
 
 class _Host(App[None]):

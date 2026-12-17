@@ -29,6 +29,7 @@ def fakegh(tmp_path):
     old = os.environ["PATH"]
     os.environ["PATH"] = str(bindir) + os.pathsep + old
     try:
+
         class F:
             def set(self, data, code=0):
                 out.write_text(data if isinstance(data, str) else json.dumps(data))
@@ -36,6 +37,7 @@ def fakegh(tmp_path):
 
             def calls(self):
                 return log.read_text().splitlines() if log.exists() else []
+
         yield F()
     finally:
         os.environ["PATH"] = old
@@ -46,7 +48,12 @@ def test_parse_refs_dedup_and_forms():
         "Closes #1, fixes o/r#1, Resolves https://github.com/x/y/issues/7\n"
         "closed: #2 and see #99. Fixes other/repo#3"
     )
-    assert gi.parse_github_issue_refs(body, "o/r") == ["#1", "x/y#7", "#2", "other/repo#3"]
+    assert gi.parse_github_issue_refs(body, "o/r") == [
+        "#1",
+        "x/y#7",
+        "#2",
+        "other/repo#3",
+    ]
     assert gi.parse_github_issue_refs("", "o/r") == []
     assert gi.parse_github_issue_refs("mentions #5 only", "o/r") == []
 
@@ -73,17 +80,25 @@ def test_regexes():
 
 
 def test_fetch_issue_normalizes(fakegh):
-    fakegh.set({
-        "state": "OPEN",
-        "labels": [{"name": "Bug"}, {"name": ""}],
-        "assignees": [{"login": "al"}, {}],
-        "url": "u",
-        "title": "T",
-    })
+    fakegh.set(
+        {
+            "state": "OPEN",
+            "labels": [{"name": "Bug"}, {"name": ""}],
+            "assignees": [{"login": "al"}, {}],
+            "url": "u",
+            "title": "T",
+        }
+    )
     got = gi.fetch_issue("#5", repo_nwo="o/r")
     assert got == {
-        "ref": "#5", "nwo": "o/r", "number": 5, "state": "open",
-        "labels": ["bug"], "assignees": ["al"], "url": "u", "title": "T",
+        "ref": "#5",
+        "nwo": "o/r",
+        "number": 5,
+        "state": "open",
+        "labels": ["bug"],
+        "assignees": ["al"],
+        "url": "u",
+        "title": "T",
     }
     assert fakegh.calls() == [
         "issue|view|5|--json|number,state,labels,assignees,url,title|--repo|o/r|HOST="
@@ -121,15 +136,28 @@ def test_fetch_my_open(fakegh):
     assert gi.fetch_my_open(None) == []
     assert gi.fetch_my_open([""]) == []
     assert fakegh.calls() == []
-    fakegh.set([
-        {"number": 3, "title": "A", "repository": {"nameWithOwner": "o/r"},
-         "url": "u3", "updatedAt": "t"},
-        {"number": 4, "repository": {}},
-        {"title": "no number", "repository": {"nameWithOwner": "o/r"}},
-    ])
+    fakegh.set(
+        [
+            {
+                "number": 3,
+                "title": "A",
+                "repository": {"nameWithOwner": "o/r"},
+                "url": "u3",
+                "updatedAt": "t",
+            },
+            {"number": 4, "repository": {}},
+            {"title": "no number", "repository": {"nameWithOwner": "o/r"}},
+        ]
+    )
     assert gi.fetch_my_open(["o/r", "p/q"]) == [
-        {"id": "o/r#3", "team": "o/r", "title": "A", "state": "open",
-         "url": "u3", "updated_at": "t"}
+        {
+            "id": "o/r#3",
+            "team": "o/r",
+            "title": "A",
+            "state": "open",
+            "url": "u3",
+            "updated_at": "t",
+        }
     ]
     assert fakegh.calls()[0].startswith(
         "search|issues|--assignee=@me|--state=open|--limit|100|--repo|o/r|--repo|p/q|"
@@ -188,8 +216,7 @@ def make_repo(tmp_path, name, url):
     (d / ".git" / "refs").mkdir()
     (d / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (d / ".git" / "config").write_text(
-        '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n'
-        f"\turl = {url}\n"
+        '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n' f"\turl = {url}\n"
     )
     return str(d)
 

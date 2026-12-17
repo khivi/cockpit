@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 
 import pytest
+
 from cockpit.lib.config import CONFIG_EXAMPLE
 from cockpit.lib.preflight import preflight, validate_config
 from tests.fixtures import make_bin_on_path

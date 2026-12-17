@@ -49,7 +49,18 @@ def test_parse_args_defaults():
 
 def test_parse_args_options_and_addendum():
     a = parse_args(
-        ["--pr", "3", "--repo", "r", "--review", "--review-command", "/pr", "--", "hello", " world"]
+        [
+            "--pr",
+            "3",
+            "--repo",
+            "r",
+            "--review",
+            "--review-command",
+            "/pr",
+            "--",
+            "hello",
+            " world",
+        ]
     )
     assert a.pr == "3"
     assert a.repo == "r"

@@ -17,7 +17,9 @@ class Listener:
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+        return subprocess.run(
+            cmd, capture_output=True, text=True, timeout=10, check=False
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -27,7 +29,9 @@ def _lsof(args: list[str], *, partial_ok: bool = False) -> str | None:
     if proc is None:
         return None
     # lsof exits 1 for both "nothing matched" and errors; empty output is the clean case.
-    if proc.returncode == 0 or (proc.returncode == 1 and (partial_ok or not proc.stdout.strip())):
+    if proc.returncode == 0 or (
+        proc.returncode == 1 and (partial_ok or not proc.stdout.strip())
+    ):
         return proc.stdout
     return None
 
@@ -50,12 +54,17 @@ def all_listeners() -> list[Listener] | None:
     if out is None:
         return None
     sockets = {
-        p["p"][0]: (p.get("c", ["?"])[0], sorted({n.rsplit(":", 1)[-1] for n in p.get("n", [])}))
+        p["p"][0]: (
+            p.get("c", ["?"])[0],
+            sorted({n.rsplit(":", 1)[-1] for n in p.get("n", [])}),
+        )
         for p in _fields(out)
     }
     if not sockets:
         return []
-    cwd_out = _lsof(["-a", "-d", "cwd", "-p", ",".join(sockets), "-Fpn"], partial_ok=True)
+    cwd_out = _lsof(
+        ["-a", "-d", "cwd", "-p", ",".join(sockets), "-Fpn"], partial_ok=True
+    )
     if cwd_out is None:
         return None
     cwds: dict[str, Path] = {}
@@ -101,7 +110,10 @@ def docker_published() -> dict[str, str]:
 
 
 def holders(
-    port: int, listeners: list[Listener], worktrees: dict[Path, str], docker: dict[str, str]
+    port: int,
+    listeners: list[Listener],
+    worktrees: dict[Path, str],
+    docker: dict[str, str],
 ) -> list[str]:
     key = str(port)
     if key in docker:
@@ -130,4 +142,6 @@ def close_warning(worktree: Path) -> str | None:
     listeners = listeners_under(worktree)
     if not listeners:
         return None
-    return "still listening from this worktree, close does not stop it: " + describe(listeners)
+    return "still listening from this worktree, close does not stop it: " + describe(
+        listeners
+    )

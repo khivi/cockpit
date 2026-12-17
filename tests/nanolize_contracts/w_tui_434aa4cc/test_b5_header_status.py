@@ -32,4 +32,7 @@ def test_countdowns():
 
 def test_fast_tick_appended_and_step_names_running():
     assert status_text(65, 20) == f"{SLOW_GLYPH} 1:05   {FAST_GLYPH} 0:20"
-    assert status_text(RUNNING, WAITING, "sync") == f"{SLOW_GLYPH} sync   {FAST_GLYPH} waiting"
+    assert (
+        status_text(RUNNING, WAITING, "sync")
+        == f"{SLOW_GLYPH} sync   {FAST_GLYPH} waiting"
+    )

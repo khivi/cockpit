@@ -159,7 +159,10 @@ from cockpit.lib.git import (
     url_host,
     worktree_for_branch,
 )
-from cockpit.lib.github_issues import GITHUB_ISSUE_SHORTHAND_RE, add_label
+from cockpit.lib.github_issues import (
+    GITHUB_ISSUE_SHORTHAND_RE,
+    add_label,
+)
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
 from cockpit.lib.jira import JIRA_ISSUE_URL_RE
 from cockpit.lib.linear import LINEAR_ISSUE_URL_RE, LINEAR_RE_CI
@@ -178,7 +181,10 @@ def _die(msg: str, code: int = 1) -> int:
 
 def _narrow_candidates(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
     """Paid second stage, run only on an ambiguous set; the TUI picker shares the result."""
-    if len(candidates) > 1 and (provider := provider_for(cfg, candidates[0])) is not None:
+    if (
+        len(candidates) > 1
+        and (provider := provider_for(cfg, candidates[0])) is not None
+    ):
         return provider.narrow_repos(ref, candidates, cfg)
     return candidates
 
@@ -234,7 +240,9 @@ def _format_configured_repos(names: list[str]) -> str:
 def _unknown_repo_msg(name: str) -> str:
     listed = _format_configured_repos(_repo_names())
     if listed:
-        return f"--repo {name!r}: no configured repo with that name. Configured: {listed}."
+        return (
+            f"--repo {name!r}: no configured repo with that name. Configured: {listed}."
+        )
     return (
         f"--repo {name!r}: no configured repo with that name, and no repos "
         f"are configured. Run `cockpit new` from inside a "
@@ -251,7 +259,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("positional", nargs="?", metavar="branch|PR|url")
     for flag in ("--branch", "--cwd", "--name", "--pr"):
         p.add_argument(flag)
-    p.add_argument("--repo", help="target a configured repo by name (skips cwd-based discovery)")
+    p.add_argument(
+        "--repo", help="target a configured repo by name (skips cwd-based discovery)"
+    )
     p.add_argument(
         "--skill",
         help="spawn workspace running a global or repo skill (no worktree, no branch)",
@@ -347,12 +357,16 @@ def _pr_author(pr_info: dict) -> str:
 def _foreign_tree(wt: Path) -> bool:
     """For `--cwd`/`--skill`: a non-git dir or detached head has no PR to be foreign."""
     branch = current_branch(wt)
-    return bool(branch) and head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
+    return bool(branch) and head_is_foreign(
+        branch, wt, self_user_for_host(origin_host(wt))
+    )
 
 
 def _untrusted_head(pr_info: dict | None, me: str) -> bool:
     """Fails closed: an unresolvable login counts as untrusted."""
-    return pr_info is not None and (not me or _pr_author(pr_info).casefold() != me.casefold())
+    return pr_info is not None and (
+        not me or _pr_author(pr_info).casefold() != me.casefold()
+    )
 
 
 def _pr_fields(pr_info: dict) -> tuple[str, int, str]:
@@ -377,14 +391,21 @@ def _issue_ref(number: str, nwo: str | None) -> str:
 
 
 def _github_issue_prompt(branch: str, number: str, nwo: str | None) -> str:
-    view_cmd = f"gh issue view {number} --repo {nwo}" if nwo else f"gh issue view {number}"
+    view_cmd = (
+        f"gh issue view {number} --repo {nwo}" if nwo else f"gh issue view {number}"
+    )
     return _scenario_prompt(
-        "github_issue", branch=branch, issue_ref=_issue_ref(number, nwo), view_cmd=view_cmd
+        "github_issue",
+        branch=branch,
+        issue_ref=_issue_ref(number, nwo),
+        view_cmd=view_cmd,
     )
 
 
 def _slack_prompt(branch: str, url: str, *, mcp_fetch: bool) -> str:
-    return _scenario_prompt("slack_fetch" if mcp_fetch else "slack_context", branch=branch, url=url)
+    return _scenario_prompt(
+        "slack_fetch" if mcp_fetch else "slack_context", branch=branch, url=url
+    )
 
 
 def _trello_prompt(branch: str, url: str) -> str:
@@ -466,7 +487,10 @@ def resolve_worktree(
             branch = f"{branch_prefix}{branch}"
         requested, branch = branch, _bump_until_free(repo, branch)
         if branch != requested:
-            print(f"note: branch bumped to {branch} (requested name collided)", file=sys.stderr)
+            print(
+                f"note: branch bumped to {branch} (requested name collided)",
+                file=sys.stderr,
+            )
         wt = fresh_path(branch)
         return wt, create_new_branch_worktree(repo, branch, wt, base=base), False
 
@@ -479,7 +503,9 @@ def resolve_worktree(
         return existing, branch, True
 
     wt = fresh_path(branch)
-    branch = create_worktree(repo, branch, wt, base=base, pr_num=pr_num, branch_prefix=branch_prefix)
+    branch = create_worktree(
+        repo, branch, wt, base=base, pr_num=pr_num, branch_prefix=branch_prefix
+    )
     return wt, branch, False
 
 
@@ -496,7 +522,9 @@ def resolve_skill(name: str, repo_name: str | None) -> tuple[Path, str]:
         return repo_path or home, f"/{name}"
     if repo_path and (repo_path / rel).exists():
         return repo_path, f"/{name}"
-    raise ValueError(f"--skill {name!r}: not found in ~/.claude/skills/ or preferred repo")
+    raise ValueError(
+        f"--skill {name!r}: not found in ~/.claude/skills/ or preferred repo"
+    )
 
 
 def _tickets_block(repo_entry: dict | None) -> str:
@@ -511,7 +539,9 @@ def _tickets_block(repo_entry: dict | None) -> str:
     scopes = provider.inbox_scopes(cfg, repo_entry)
     scope = f" (scope: {', '.join(scopes)})" if scopes else ""
     server = ticket_mcp_server(cfg, repo_entry)
-    via = f"the `{server}` MCP server" if server else f"the {provider.name} MCP connector"
+    via = (
+        f"the `{server}` MCP server" if server else f"the {provider.name} MCP connector"
+    )
     return (
         f"\n\n**Tickets**: this repo tracks work in {provider.name}{scope}. "
         f"Use {via} for any ticket you read or file, rather than guessing a "
@@ -540,9 +570,13 @@ def _plan_only_prompt(
     tickets = _tickets_block(repo_entry)
     if command:
         return _scenario_prompt(
-            "command_seed", command=command, context=f"branch: {branch}" + source_block + tickets
+            "command_seed",
+            command=command,
+            context=f"branch: {branch}" + source_block + tickets,
         )
-    return render("plan_only", branch=branch, source_block=source_block, tickets_block=tickets)
+    return render(
+        "plan_only", branch=branch, source_block=source_block, tickets_block=tickets
+    )
 
 
 def _review_prompt(branch: str, pr_info: dict | None = None, command: str = "") -> str:
@@ -608,7 +642,9 @@ def _actions_prompt(
             lines.append(f"Job ID: {job_id}")
         if pr_info:
             lines.append(f"Linked PR: {pr_text}")
-        return _scenario_prompt("command_seed", command=command, context="\n".join(lines))
+        return _scenario_prompt(
+            "command_seed", command=command, context="\n".join(lines)
+        )
     return _scenario_prompt(
         "actions",
         branch=branch,
@@ -646,7 +682,9 @@ def _result_repo_key(repo_name: str | None) -> str | None:
     """The repo's nwo (key of NudgePref and the PR cache), else its config name."""
     entry = _repo_entry_or_none(repo_name)
     try:
-        owner, name = repo_nwo(Path(entry["path"]).expanduser() if entry else Path.cwd())
+        owner, name = repo_nwo(
+            Path(entry["path"]).expanduser() if entry else Path.cwd()
+        )
         return f"{owner}/{name}"
     except (RuntimeError, OSError, KeyError, ValueError):
         return repo_name
@@ -705,14 +743,19 @@ def _record_result(args: argparse.Namespace, rc: int, error: str) -> None:
         return
     spawn_results.record_failure(repo, pr, rc, error)
     action_log.record(
-        "spawn-failed", actor="cli", detail={"pr": pr, "repo": repo, "rc": rc, "error": error}
+        "spawn-failed",
+        actor="cli",
+        detail={"pr": pr, "repo": repo, "rc": rc, "error": error},
     )
 
 
 def _route_repo(args: argparse.Namespace, mode: str, value: str) -> None:
     if not args.repo:
         cfg = load_config()
-        args.repo = _route_by_ticket(value, ticket_repo_candidates(mode, value, cfg), cfg) or args.repo
+        args.repo = (
+            _route_by_ticket(value, ticket_repo_candidates(mode, value, cfg), cfg)
+            or args.repo
+        )
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -747,7 +790,9 @@ def _run(args: argparse.Namespace) -> int:
                 "use `cockpit new --cwd <path>` instead."
             )
     if not chosen and not cwd:
-        return _die("one of positional, --branch, --pr, --name, --skill, or --cwd is required")
+        return _die(
+            "one of positional, --branch, --pr, --name, --skill, or --cwd is required"
+        )
     if cwd and (args.positional or args.branch or args.pr):
         return _die(
             "--cwd cannot combine with positional/--branch/--pr "
@@ -789,7 +834,9 @@ def _run(args: argparse.Namespace) -> int:
                 return _die(str(e))
             actions_head_branch = actions_run_info.get("headBranch") or ""
             if not actions_head_branch:
-                return _die(f"Actions run {run_id} has no headBranch — cannot resolve a worktree")
+                return _die(
+                    f"Actions run {run_id} has no headBranch — cannot resolve a worktree"
+                )
             # A fresh branch: reusing headBranch could attach to the main checkout.
             branch = _actions_short_name(actions_run_info, actions_job_id)
             from_name = True
@@ -860,7 +907,9 @@ def _run(args: argparse.Namespace) -> int:
         untrusted = _foreign_tree(wt)
     else:
         try:
-            wt, branch, attached_wt = resolve_worktree(branch, pr_num, args.repo, from_name=from_name)
+            wt, branch, attached_wt = resolve_worktree(
+                branch, pr_num, args.repo, from_name=from_name
+            )
         except RuntimeError as e:
             return _die(str(e), code=2)
         except ValueError as e:
@@ -900,20 +949,30 @@ def _run(args: argparse.Namespace) -> int:
 
         if actions_run_info is not None:
             prompt = _actions_prompt(
-                branch, actions_run_info, actions_job_id, pr_info,
+                branch,
+                actions_run_info,
+                actions_job_id,
+                pr_info,
                 command=actions_command(repo_entry=repo_cfg),
             )
         elif args.review:
             prompt = _review_prompt(branch, pr_info, command=args.review_command)
-        elif prompt is None and (pr_info or is_ticket or args.context or args.claude_addendum):
+        elif prompt is None and (
+            pr_info or is_ticket or args.context or args.claude_addendum
+        ):
             # A blank worktree gets no seeded prompt; the user states the task live.
             prompt = _plan_only_prompt(
-                branch, pr_info, command=plan_command(repo_entry=repo_cfg),
-                source=ticket_ref, repo_entry=repo_cfg,
+                branch,
+                pr_info,
+                command=plan_command(repo_entry=repo_cfg),
+                source=ticket_ref,
+                repo_entry=repo_cfg,
             )
 
     if args.claude_addendum:
-        prompt = f"{prompt}\n\n{args.claude_addendum}" if prompt else args.claude_addendum
+        prompt = (
+            f"{prompt}\n\n{args.claude_addendum}" if prompt else args.claude_addendum
+        )
     if args.context:
         ctx = f"## Caller session context\n\n{args.context}"
         prompt = f"{prompt}\n\n{ctx}" if prompt else ctx
@@ -927,7 +986,8 @@ def _run(args: argparse.Namespace) -> int:
         try:
             resolved_wt = wt.resolve()
             at_wt = {
-                ref for ref, c in workspace_cwds(include_self=True).items()
+                ref
+                for ref, c in workspace_cwds(include_self=True).items()
                 if c.resolve() == resolved_wt
             }
         except Exception:
@@ -952,14 +1012,19 @@ def _run(args: argparse.Namespace) -> int:
         )
         if new_ref is not None:
             action_log.record(
-                "spawn", actor="cli", ref=new_ref, cwd=str(wt),
+                "spawn",
+                actor="cli",
+                ref=new_ref,
+                cwd=str(wt),
                 detail={"name": ws_name, "branch": branch_display},
             )
             if followup:
                 deliver_followup(new_ref, followup, cwd=wt)
     elif prompt:
         deliver_followup(existing_ref, prompt, cwd=wt)
-        print(f"note: delivered prompt to existing workspace {ws_name}", file=sys.stderr)
+        print(
+            f"note: delivered prompt to existing workspace {ws_name}", file=sys.stderr
+        )
 
     lead = (
         f"attached existing workspace {ws_name} at {wt}"

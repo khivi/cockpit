@@ -7,10 +7,26 @@ import pytest
 from cockpit.lib import templates, transcript
 
 NAMES = [
-    "plan_tail", "linear", "jira", "github_issue", "slack_fetch", "slack_context",
-    "trello", "plan_only", "review", "review_prose", "command_seed", "actions",
-    "pr", "pr_authority", "pr_action_comments", "pr_action_changes_requested",
-    "pr_action_ci", "pr_action_conflicts", "pr_action_approved", "pr_action_clean",
+    "plan_tail",
+    "linear",
+    "jira",
+    "github_issue",
+    "slack_fetch",
+    "slack_context",
+    "trello",
+    "plan_only",
+    "review",
+    "review_prose",
+    "command_seed",
+    "actions",
+    "pr",
+    "pr_authority",
+    "pr_action_comments",
+    "pr_action_changes_requested",
+    "pr_action_ci",
+    "pr_action_conflicts",
+    "pr_action_approved",
+    "pr_action_clean",
     "orphan",
 ]
 

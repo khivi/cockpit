@@ -131,5 +131,10 @@ _DURATION_RE = re.compile(r"^\s*(\d+)\s*([smhdw])\s*$")
 def parse_duration(s: str) -> float:
     m = _DURATION_RE.match(s.lower())
     if m is None:
-        raise ValueError(f"invalid duration {s!r} — use forms like 30s, 15m, 2h, 7d, 1w")
-    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+        raise ValueError(
+            f"invalid duration {s!r} — use forms like 30s, 15m, 2h, 7d, 1w"
+        )
+    return (
+        int(m.group(1))
+        * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[m.group(2)]
+    )

@@ -1,4 +1,5 @@
 """split_prompt_prefix with a real config file under a temporary COCKPIT_HOME."""
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from cockpit.lib.prompts import split_prompt_prefix  # noqa: E402
 @pytest.fixture
 def prefix():
     path = config.CONFIG_PATH
-    before = path.read_text(encoding='utf-8') if path.exists() else None
+    before = path.read_text(encoding="utf-8") if path.exists() else None
 
     def set_prefix(value):
         config.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)

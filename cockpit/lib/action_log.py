@@ -32,8 +32,16 @@ def record(
         _last_skip.pop(key, None)
     path = config.COCKPIT_RUNTIME_DIR / LOG_NAME
     line = json.dumps(
-        {"ts": time.time(), "pid": os.getpid(), "actor": actor, "action": action,
-         "ref": ref, "cwd": cwd, "session": session, "detail": detail},
+        {
+            "ts": time.time(),
+            "pid": os.getpid(),
+            "actor": actor,
+            "action": action,
+            "ref": ref,
+            "cwd": cwd,
+            "session": session,
+            "detail": detail,
+        },
         default=str,
     )
     try:

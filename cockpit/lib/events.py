@@ -26,7 +26,9 @@ _BACKOFF_MAX_SECONDS = 30.0
 
 
 def events_supported() -> bool:
-    return is_cmux() and bool(shutil.which("cmux")) and has_capability(EVENTS_CAPABILITY)
+    return (
+        is_cmux() and bool(shutil.which("cmux")) and has_capability(EVENTS_CAPABILITY)
+    )
 
 
 def watch_workspace_events(
@@ -61,12 +63,24 @@ def _stream_once(
     on_closed: Callable[[str, Path], None] | None = None,
 ) -> None:
     CURSOR_FILE.parent.mkdir(parents=True, exist_ok=True)
-    args = ["cmux", "events", "--reconnect", "--no-heartbeat", "--no-ack", "--cursor-file", str(CURSOR_FILE)]
+    args = [
+        "cmux",
+        "events",
+        "--reconnect",
+        "--no-heartbeat",
+        "--no-ack",
+        "--cursor-file",
+        str(CURSOR_FILE),
+    ]
     for name in WATCHED_NAMES:
         args += ["--name", name]
     # Own process group: killing only the leader can leave a grandchild holding the pipe.
     proc = subprocess.Popen(
-        args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
     )
 
     def _reap_on_stop() -> None:

@@ -64,7 +64,17 @@ PR_STATUS_STYLE = {
 # `failed` is prefix-matched (it carries a `:phase` suffix), so it isn't here.
 _CI_PILL_COLOR = {"pending": ORANGE, "unknown": RED}
 
-ACTIONABLE_KEYS = ("ci", "comments", "merge", "draft", "approved", "rebase", "wip", LOCK_KEY, MUTED_KEY)
+ACTIONABLE_KEYS = (
+    "ci",
+    "comments",
+    "merge",
+    "draft",
+    "approved",
+    "rebase",
+    "wip",
+    LOCK_KEY,
+    MUTED_KEY,
+)
 
 # Verbs the limux fork lacks; they no-op there instead of erroring.
 _CMUX_ONLY_VERBS = frozenset(
@@ -117,7 +127,9 @@ def _clear_status(ref: str, key: str) -> None:
     cmux("clear-status", key, "--workspace", ref, check=False)
 
 
-def _apply_count_pill(ref: str, key: str, icon: str, count: int, *, color: str = ORANGE) -> None:
+def _apply_count_pill(
+    ref: str, key: str, icon: str, count: int, *, color: str = ORANGE
+) -> None:
     if count > 0:
         _set_status(ref, key, f"{icon} {count}", color)
     else:
@@ -125,7 +137,16 @@ def _apply_count_pill(ref: str, key: str, icon: str, count: int, *, color: str =
 
 
 def set_workspace_color(ref: str, color: str) -> None:
-    cmux("workspace-action", "--action", "set-color", "--color", color, "--workspace", ref, check=False)
+    cmux(
+        "workspace-action",
+        "--action",
+        "set-color",
+        "--color",
+        color,
+        "--workspace",
+        ref,
+        check=False,
+    )
 
 
 STACK_GROUP_ICON = "square.stack"
@@ -197,7 +218,9 @@ def create_workspace_group(
     return _durable_anchor(group, name, refs)
 
 
-def _durable_anchor(group: WorkspaceGroup, name: str, refs: list[str]) -> WorkspaceGroup:
+def _durable_anchor(
+    group: WorkspaceGroup, name: str, refs: list[str]
+) -> WorkspaceGroup:
     """Swap the command-less anchor `create` spawns (it dies, churning the fold) for one with a shell.
 
     Fails open: on spawn failure the original group is returned.
@@ -205,10 +228,34 @@ def _durable_anchor(group: WorkspaceGroup, name: str, refs: list[str]) -> Worksp
     anchor = spawn_workspace(name, Path.home(), ANCHOR_KEEPALIVE_COMMAND)
     if anchor is None:
         return group
-    cmux("workspace-group", "add", "--group", group.ref, "--workspace", anchor, check=False)
-    cmux("workspace-group", "set-anchor", "--group", group.ref, "--workspace", anchor, check=False)
+    cmux(
+        "workspace-group",
+        "add",
+        "--group",
+        group.ref,
+        "--workspace",
+        anchor,
+        check=False,
+    )
+    cmux(
+        "workspace-group",
+        "set-anchor",
+        "--group",
+        group.ref,
+        "--workspace",
+        anchor,
+        check=False,
+    )
     if group.anchor in refs:
-        cmux("workspace-group", "add", "--group", group.ref, "--workspace", group.anchor, check=False)
+        cmux(
+            "workspace-group",
+            "add",
+            "--group",
+            group.ref,
+            "--workspace",
+            group.anchor,
+            check=False,
+        )
     else:
         # Via the funnel so the close is recorded as self-inflicted, not a user ✕.
         cmux_close_workspace_best_effort(group.anchor)
@@ -220,7 +267,9 @@ def _set_group_icon(group_ref: str, icon: str) -> None:
 
 
 def add_to_workspace_group(group_ref: str, ref: str) -> None:
-    cmux("workspace-group", "add", "--group", group_ref, "--workspace", ref, check=False)
+    cmux(
+        "workspace-group", "add", "--group", group_ref, "--workspace", ref, check=False
+    )
 
 
 def remove_from_workspace_group(ref: str) -> None:
@@ -273,7 +322,9 @@ def lift_loose_workspaces(trailing_icons: frozenset[str]) -> None:
         if kind == "group":
             cmux("workspace-group", "move", ref, "--before", before, check=False)
         else:
-            cmux("reorder-workspace", "--workspace", ref, "--before", before, check=False)
+            cmux(
+                "reorder-workspace", "--workspace", ref, "--before", before, check=False
+            )
 
 
 def ungroup_workspaces(group_ref: str) -> None:
@@ -344,7 +395,12 @@ def render_diff(
         cmd += ["--base", base]
     try:
         proc = subprocess.run(
-            cmd, input=patch or None, capture_output=True, text=True, timeout=timeout, cwd=str(cwd)
+            cmd,
+            input=patch or None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=str(cwd),
         )
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return f"cmux failed: {e}"
@@ -378,7 +434,16 @@ def _move_diff_to_caller_pane(diff_stdout: str) -> None:
     pane = (_surface_tree().get("caller") or {}).get("pane_id")
     if not pane:
         return
-    cmux("move-surface", "--surface", found.group(1), "--pane", pane, "--focus", "true", check=False)
+    cmux(
+        "move-surface",
+        "--surface",
+        found.group(1),
+        "--pane",
+        pane,
+        "--focus",
+        "true",
+        check=False,
+    )
 
 
 def diff_viewer_surfaces(tree: dict, workspace_id: str) -> list[str]:
@@ -389,7 +454,9 @@ def diff_viewer_surfaces(tree: dict, workspace_id: str) -> list[str]:
                 continue
             for pane in workspace.get("panes") or []:
                 for surface in pane.get("surfaces") or []:
-                    if (surface.get("url") or "").startswith(DIFF_VIEWER_URL_PREFIX) and surface.get("id"):
+                    if (surface.get("url") or "").startswith(
+                        DIFF_VIEWER_URL_PREFIX
+                    ) and surface.get("id"):
                         out.append(surface["id"])
     return out
 
@@ -448,7 +515,9 @@ def wait_for_new_workspace_ref(
 def spawn_workspace(name: str, cwd: Path, command: str) -> str | None:
     if tool.is_limux():
         # limux's new-workspace has no --name/--focus; parse the ref and rename.
-        out = cmux("new-workspace", "--cwd", str(cwd), "--command", command, check=False)
+        out = cmux(
+            "new-workspace", "--cwd", str(cwd), "--command", command, check=False
+        )
         m = re.search(r"(workspace:[\w-]+)", out)
         if m is None:
             return None
@@ -456,7 +525,17 @@ def spawn_workspace(name: str, cwd: Path, command: str) -> str | None:
         return m.group(1)
 
     before = set(list_workspaces())
-    cmux("new-workspace", "--name", name, "--cwd", str(cwd), "--command", command, "--focus", "false")
+    cmux(
+        "new-workspace",
+        "--name",
+        name,
+        "--cwd",
+        str(cwd),
+        "--command",
+        command,
+        "--focus",
+        "false",
+    )
     return wait_for_new_workspace_ref(before)
 
 
@@ -474,7 +553,12 @@ _BODY_CHECK_POLL_SECONDS = 1.0
 
 def _claude_ready(ref: str) -> bool:
     # Necessary, not sufficient: the status registers before the composer takes input.
-    return _native_claude_state(cmux("list-status", "--workspace", ref, check=False).splitlines()) is not None
+    return (
+        _native_claude_state(
+            cmux("list-status", "--workspace", ref, check=False).splitlines()
+        )
+        is not None
+    )
 
 
 def _screen_shows(ref: str, needle: str) -> bool | None:
@@ -516,7 +600,10 @@ def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
         try:
             cmux("send", "--workspace", ref, text, check=True)
         except (RuntimeError, FileNotFoundError) as e:
-            print(f"  warn: {tool.resolve_tool()} followup send failed for {ref}: {e}", flush=True)
+            print(
+                f"  warn: {tool.resolve_tool()} followup send failed for {ref}: {e}",
+                flush=True,
+            )
             return _queue_retry(ref, text)
         if not verify:
             break
@@ -539,7 +626,10 @@ def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
     try:
         cmux("send-key", "--workspace", ref, "enter", check=True)
     except (RuntimeError, FileNotFoundError) as e:
-        print(f"  warn: {tool.resolve_tool()} followup typed but not submitted for {ref}: {e}", flush=True)
+        print(
+            f"  warn: {tool.resolve_tool()} followup typed but not submitted for {ref}: {e}",
+            flush=True,
+        )
         return False
     _warn_if_body_garbled(ref, body if seed_id else text, cwd)
     return True
@@ -567,7 +657,9 @@ def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:
         return
 
 
-def rename_workspace_if_needed(ref: str, expected_name: str, current_name: str, *, dry: bool = False) -> bool:
+def rename_workspace_if_needed(
+    ref: str, expected_name: str, current_name: str, *, dry: bool = False
+) -> bool:
     if not expected_name or current_name == expected_name:
         return False
     if not dry:
@@ -576,7 +668,11 @@ def rename_workspace_if_needed(ref: str, expected_name: str, current_name: str, 
 
 
 def reconcile_workspace_names(
-    names: dict[str, str], cwds: dict[str, Path], wts: list[Worktree], *, dry: bool = False
+    names: dict[str, str],
+    cwds: dict[str, Path],
+    wts: list[Worktree],
+    *,
+    dry: bool = False,
 ) -> list[tuple[str, str, str]]:
     """Matches by cwd only. Main-branch and primary worktrees are exempt (their label is the trunk name)."""
     wt_by_path = {wt.path.resolve(): wt for wt in wts}
@@ -607,7 +703,8 @@ def _idle_skip_reason(status_lines: list[str]) -> str | None:
 
 def rest_pending(reason: str | None) -> bool:
     return reason is not None and (
-        reason in ("mid-turn", "awaiting permission") or reason.startswith("not at rest")
+        reason in ("mid-turn", "awaiting permission")
+        or reason.startswith("not at rest")
     )
 
 
@@ -634,7 +731,9 @@ def one_line(text: str) -> str:
 
 
 def rest_skip_reason(ref: str) -> str | None:
-    return _idle_skip_reason(cmux("list-status", "--workspace", ref, check=False).splitlines())
+    return _idle_skip_reason(
+        cmux("list-status", "--workspace", ref, check=False).splitlines()
+    )
 
 
 def nudge_if_idle(
@@ -687,17 +786,24 @@ def nudge_if_idle(
     return True
 
 
-def refs_at(cwds: Mapping[str, Path], paths: Iterable[Path], *, exclude: str | None = None) -> list[str]:
+def refs_at(
+    cwds: Mapping[str, Path], paths: Iterable[Path], *, exclude: str | None = None
+) -> list[str]:
     """Refs whose resolved cwd equals one of `paths` exactly (never by prefix), sorted."""
     targets = {p.resolve() for p in paths}
-    return sorted(ref for ref, cwd in cwds.items() if cwd.resolve() in targets and ref != exclude)
+    return sorted(
+        ref for ref, cwd in cwds.items() if cwd.resolve() in targets and ref != exclude
+    )
 
 
 def skip_summary(skips: dict[str, str]) -> list[tuple[str, list[str]]]:
     groups: dict[str, list[str]] = {}
     for ref, reason in skips.items():
         groups.setdefault(reason, []).append(ref)
-    return sorted(((r, sorted(refs)) for r, refs in groups.items()), key=lambda kv: (-len(kv[1]), kv[0]))
+    return sorted(
+        ((r, sorted(refs)) for r, refs in groups.items()),
+        key=lambda kv: (-len(kv[1]), kv[0]),
+    )
 
 
 def workspace_names() -> dict[str, str]:
@@ -710,7 +816,9 @@ def workspace_names() -> dict[str, str]:
         # Names hold spaces (`[repo] label`) and are followed by bracketed flags like `[selected]`.
         m = re.search(r"(workspace:[\w-]+)\s+(.+)", line)
         if m:
-            names[m.group(1)] = re.sub(r"(?:\s+\[[^\]]*\])+\s*$", "", m.group(2)).strip()
+            names[m.group(1)] = re.sub(
+                r"(?:\s+\[[^\]]*\])+\s*$", "", m.group(2)
+            ).strip()
     return names
 
 
@@ -756,7 +864,9 @@ class Answer:
     is_read: bool
 
 
-def answers_by_cwd(notifications: Iterable[Mapping], workspaces: Iterable[Mapping]) -> dict[Path, Answer]:
+def answers_by_cwd(
+    notifications: Iterable[Mapping], workspaces: Iterable[Mapping]
+) -> dict[Path, Answer]:
     """Newest `Completed` notification per cwd; `Waiting` is an idle ping, not an answer."""
     self_id = os.environ.get("CMUX_WORKSPACE_ID")
     cwd_by_id = {
@@ -769,7 +879,9 @@ def answers_by_cwd(notifications: Iterable[Mapping], workspaces: Iterable[Mappin
         cwd = cwd_by_id.get(n.get("workspace_id"))
         if cwd is None or not str(n.get("subtitle", "")).startswith("Completed"):
             continue
-        answer = Answer(str(n.get("body", "")), str(n.get("created_at", "")), bool(n.get("is_read")))
+        answer = Answer(
+            str(n.get("body", "")), str(n.get("created_at", "")), bool(n.get("is_read"))
+        )
         if cwd not in out or answer.created_at > out[cwd].created_at:
             out[cwd] = answer
     return out
@@ -812,7 +924,9 @@ def workspace_ports() -> dict[str, list[int]]:
     except (RuntimeError, FileNotFoundError, json.JSONDecodeError) as e:
         raise CmuxUnavailable(f"rpc workspace.list (ports) failed: {e}") from e
     return {
-        ws["ref"]: parse_ports(ws.get("listening_ports")) for ws in data.get("workspaces", []) if ws.get("ref")
+        ws["ref"]: parse_ports(ws.get("listening_ports"))
+        for ws in data.get("workspaces", [])
+        if ws.get("ref")
     }
 
 
@@ -824,7 +938,9 @@ def workspace_state() -> tuple[dict[str, str], dict[str, Path]]:
 
 
 def workspace_is_idle(ref: str) -> bool:
-    return _has_pill(cmux("list-status", "--workspace", ref, check=False).splitlines(), "idle")
+    return _has_pill(
+        cmux("list-status", "--workspace", ref, check=False).splitlines(), "idle"
+    )
 
 
 # Any of these (casefolded) on screen means a pending choice; extra markers can only refuse more.
@@ -865,7 +981,9 @@ def reassert_idle_pills(cwds: Mapping[str, Path]) -> list[str]:
         if _has_pill(lines, "idle", BLOCKED_KEY):
             return None
         native = _native_claude_state(lines)
-        if native != "Idle" and not (native is None and _screen_signals_idle(ref, cwds[ref])):
+        if native != "Idle" and not (
+            native is None and _screen_signals_idle(ref, cwds[ref])
+        ):
             return None
         _set_status(ref, "idle", "idle", GREY)
         return ref
@@ -880,7 +998,10 @@ def blocked_reasons(cwds: Mapping[str, Path]) -> dict[str, str]:
         return {}
 
     def _one(ref: str) -> tuple[str, str | None]:
-        return ref, _pill_value(cmux("list-status", "--workspace", ref, check=False).splitlines(), BLOCKED_KEY)
+        return ref, _pill_value(
+            cmux("list-status", "--workspace", ref, check=False).splitlines(),
+            BLOCKED_KEY,
+        )
 
     with ThreadPoolExecutor(max_workers=min(8, len(cwds))) as pool:
         return {ref: v for ref, v in pool.map(_one, cwds) if v}
@@ -1012,7 +1133,12 @@ def _note_self_close(short_or_ref: str) -> None:
     deadline = time.monotonic() + _SELF_CLOSE_TTL_SECONDS
     with _self_closed_lock:
         for ws in data.get("workspaces", []):
-            keys = (ws.get("ref"), ws.get("id"), ws.get("custom_title"), ws.get("title"))
+            keys = (
+                ws.get("ref"),
+                ws.get("id"),
+                ws.get("custom_title"),
+                ws.get("title"),
+            )
             if short_or_ref in keys and ws.get("id"):
                 _self_closed[str(ws["id"])] = deadline
 
@@ -1059,10 +1185,16 @@ def _spawn_tracked(wt: Worktree, prompt, review: bool, strip_env, deny, what: st
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
-        claude_command(initial, strip_env=strip_env, deny=deny, review=review, resume=resume),
+        claude_command(
+            initial, strip_env=strip_env, deny=deny, review=review, resume=resume
+        ),
     )
     if ref is None:
-        print(f"  warn: could not resolve {what} for {wt.short}", file=sys.stderr, flush=True)
+        print(
+            f"  warn: could not resolve {what} for {wt.short}",
+            file=sys.stderr,
+            flush=True,
+        )
         return None, resume
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
@@ -1085,7 +1217,12 @@ def spawn_pr_workspace(
             print(f"  [dry]   pill {key}={value}", flush=True)
         return None
     ref, resume = _spawn_tracked(
-        wt, lambda: build_pr_prompt(pr), not pr.mine, strip_env, deny, "new workspace ref"
+        wt,
+        lambda: build_pr_prompt(pr),
+        not pr.mine,
+        strip_env,
+        deny,
+        "new workspace ref",
     )
     if ref is None:
         return None
@@ -1109,7 +1246,14 @@ def spawn_orphan_workspace(
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
-    ref, resume = _spawn_tracked(wt, lambda: build_orphan_prompt(wt), review, strip_env, deny, "orphan workspace ref")
+    ref, resume = _spawn_tracked(
+        wt,
+        lambda: build_orphan_prompt(wt),
+        review,
+        strip_env,
+        deny,
+        "orphan workspace ref",
+    )
     if ref is None:
         return None
     _set_status(ref, ORPHAN_KEY, ORPHAN_ICON, ORANGE)
@@ -1138,5 +1282,9 @@ def close_gone_cwd_workspaces(*, dry: bool = False) -> list[str]:
         if cmux_close_workspace_best_effort(ref):
             closed.append(ref)
         else:
-            print(f"  warn: could not close workspace {ws_name} ({ref})", file=sys.stderr, flush=True)
+            print(
+                f"  warn: could not close workspace {ws_name} ({ref})",
+                file=sys.stderr,
+                flush=True,
+            )
     return closed

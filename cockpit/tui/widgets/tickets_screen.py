@@ -153,7 +153,10 @@ class TicketsScreen(ModalScreen[None]):
             count = f" ({len(tickets)})"
             name = _ellipsize(strip_control(bucket), _TICKET_MAX - 2 - len(count))
             table.add_row(
-                Text(f"{'▾' if bucket in self._open else '▸'} {name}{count}", style="bold"),
+                Text(
+                    f"{'▾' if bucket in self._open else '▸'} {name}{count}",
+                    style="bold",
+                ),
                 Text(""),
                 Text(""),
                 Text(""),
@@ -168,14 +171,24 @@ class TicketsScreen(ModalScreen[None]):
 
     def _marker(self, tid: str) -> str:
         names = self._routes.get(tid)
-        mark = "" if names is None else UNROUTABLE_MARK if not names else AMBIGUOUS_MARK if len(names) > 1 else ""
+        mark = (
+            ""
+            if names is None
+            else UNROUTABLE_MARK
+            if not names
+            else AMBIGUOUS_MARK
+            if len(names) > 1
+            else ""
+        )
         return mark.ljust(_MARK_SLOT)
 
     def _add_ticket(self, table: DataTable, bucket: str, ticket: dict) -> None:
         tid = strip_control(str(ticket.get("id") or ""))
         if not tid:
             return
-        key = f"{bucket}\x00{tid}"  # bucket-qualified: one ticket may sit under two orgs
+        key = (
+            f"{bucket}\x00{tid}"  # bucket-qualified: one ticket may sit under two orgs
+        )
         self._by_key[key] = ticket
         handle = strip_control(str(ticket.get("handle") or "")) or tid
         mark = self._marker(tid)

@@ -8,7 +8,7 @@ os.environ["COCKPITCOCKHOME"] = str(COCKHOME)
 
 import pytest  # noqa: E402
 
-from cockpit.lib import config as cfgmod
+from cockpit.lib import config as cfgmod  # noqa: E402
 from cockpit.lib.config import reset_config_cache  # noqa: E402
 from cockpit.spawn import (  # noqa: E402
     detect_source,
@@ -110,4 +110,3 @@ def test_parse_args_bare_context_is_an_error(capsys):
         parse_args(["--context"])
     assert e.value.code == 2
     assert "--context with no text" in capsys.readouterr().err
-

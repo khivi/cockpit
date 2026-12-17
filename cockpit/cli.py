@@ -10,8 +10,17 @@ if TYPE_CHECKING:
     import argparse
 
 _SUBCOMMANDS = (
-    "watch", "setup", "teardown", "new", "close", "diff", "nudge", "status",
-    "ports", "broadcast", "config",
+    "watch",
+    "setup",
+    "teardown",
+    "new",
+    "close",
+    "diff",
+    "nudge",
+    "status",
+    "ports",
+    "broadcast",
+    "config",
 )
 _SHIM_SUBCOMMANDS = ("statusline", "starship", "idle-pill", "seed")
 

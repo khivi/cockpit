@@ -19,7 +19,13 @@ def wt(tmp_path):
 
 
 def write_cells(path, **kw):
-    base = dict(state="OPEN", is_draft=False, review_decision="", number=5, title="")
+    base = {
+        "state": "OPEN",
+        "is_draft": False,
+        "review_decision": "",
+        "number": 5,
+        "title": "",
+    }
     base.update(kw)
     cache_mod.write_worktree_pr_cache(path, **base)
 

@@ -49,10 +49,15 @@ def test_mute_status_list_unmute_forget_sequence(tmp_path, monkeypatch, capsys):
     assert out == "muted PR #9001 until forever\n  reason: flaky ci\n"
 
     assert main(["status", "9001"]) == 0
-    assert capsys.readouterr().out == "PR #9001: muted until forever\n  reason: flaky ci\n"
+    assert (
+        capsys.readouterr().out == "PR #9001: muted until forever\n  reason: flaky ci\n"
+    )
 
     assert main(["list"]) == 0
-    assert capsys.readouterr().out == "acme_widget#9001  muted  until forever  — flaky ci\n"
+    assert (
+        capsys.readouterr().out
+        == "acme_widget#9001  muted  until forever  — flaky ci\n"
+    )
 
     assert main(["unmute", "9001"]) == 0
     assert capsys.readouterr().out == "unmuted PR #9001\n"
@@ -91,7 +96,9 @@ def test_snooze_and_wake_sequence(tmp_path, monkeypatch, capsys):
     msg = "PR #9004 — wakes on a new comment, review, CI/conflict issue, or a push to a PR you're reviewing\n"
     assert capsys.readouterr().out == "snoozed " + msg
     assert main(["status", "9004"]) == 0
-    assert capsys.readouterr().out == "PR #9004: snoozed until a new comment or review\n"
+    assert (
+        capsys.readouterr().out == "PR #9004: snoozed until a new comment or review\n"
+    )
     assert main(["snooze", "9004"]) == 0
     assert capsys.readouterr().out == "re-snoozed " + msg
     assert main(["wake", "9004"]) == 0
@@ -139,7 +146,10 @@ def test_gh_failure_exits_2(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         main(["status"])
     assert e.value.code == 2
-    assert "could not ask gh for this branch's PR (HTTP 401: Bad credentials)" in capsys.readouterr().err
+    assert (
+        "could not ask gh for this branch's PR (HTTP 401: Bad credentials)"
+        in capsys.readouterr().err
+    )
 
 
 def test_unresolvable_repo_exits_2(tmp_path, monkeypatch, capsys):

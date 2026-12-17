@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,10 +28,8 @@ def _roots(paths) -> set[str]:
     out = set()
     for p in paths:
         if p:
-            try:
+            with contextlib.suppress(OSError):
                 out.add(str(Path(p).resolve()))
-            except OSError:
-                pass
     return out
 
 

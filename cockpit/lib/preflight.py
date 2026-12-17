@@ -53,7 +53,9 @@ def _validate_orgs(cfg: dict) -> None:
         _die(f"orgs must be an object of org-name → defaults, got {orgs!r}.")
     for org_name, block in orgs.items():
         if not isinstance(block, dict):
-            _die(f"orgs[{org_name!r}] must be an object of repo defaults, got {block!r}.")
+            _die(
+                f"orgs[{org_name!r}] must be an object of repo defaults, got {block!r}."
+            )
         for key in _ORG_FORBIDDEN_KEYS:
             if key in block:
                 _die(
@@ -77,16 +79,21 @@ def _validate_orgs(cfg: dict) -> None:
 def _validate_repo_bool(cfg: dict, key: str) -> None:
     for repo in cfg.get("repos", []):
         if key in repo and not isinstance(repo[key], bool):
-            _die(f"repo {_name(repo)!r}: {key} must be true or false, got {repo[key]!r}.")
+            _die(
+                f"repo {_name(repo)!r}: {key} must be true or false, got {repo[key]!r}."
+            )
 
 
 def _validate_ports(cfg: dict) -> None:
     for repo in cfg.get("repos", []):
         ports = repo.get("ports", [])
         if not isinstance(ports, list) or not all(
-            isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536 for p in ports
+            isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536
+            for p in ports
         ):
-            _die(f"repo {_name(repo)!r}: ports must be a list of port numbers, got {ports!r}.")
+            _die(
+                f"repo {_name(repo)!r}: ports must be a list of port numbers, got {ports!r}."
+            )
 
 
 def _validate_update_branch_method(cfg: dict) -> None:
@@ -94,7 +101,10 @@ def _validate_update_branch_method(cfg: dict) -> None:
         if "update_branch_method" not in entry:
             continue
         value = entry["update_branch_method"]
-        if not isinstance(value, str) or value.strip().lower() not in _UPDATE_BRANCH_METHODS:
+        if (
+            not isinstance(value, str)
+            or value.strip().lower() not in _UPDATE_BRANCH_METHODS
+        ):
             where = f"repo {scope!r}: " if scope else ""
             _die(
                 f"{where}update_branch_method must be one of "
@@ -150,7 +160,11 @@ def _validate_field(
         check(cfg[key], key)
     for repo in cfg.get("repos", []):
         if key in repo:
-            where = f"repo {_name(repo)!r}: {key}" if per_repo_key_suffix else f"repo {_name(repo)!r}"
+            where = (
+                f"repo {_name(repo)!r}: {key}"
+                if per_repo_key_suffix
+                else f"repo {_name(repo)!r}"
+            )
             check(repo[key], where)
 
 
@@ -231,7 +245,9 @@ def _unset_credential_envs(cfg: dict, repos: list[dict | None]) -> list[str]:
 def _validate_ticket_credentials(cfg: dict) -> None:
     from .tickets import provider_for
 
-    tracked: list[dict | None] = [r for r in cfg.get("repos", []) if provider_for(cfg, r) is not None]
+    tracked: list[dict | None] = [
+        r for r in cfg.get("repos", []) if provider_for(cfg, r) is not None
+    ]
     for env_name in _unset_credential_envs(cfg, tracked):
         _warn(
             f"a repo tracks tickets but {env_name} is "
@@ -262,7 +278,11 @@ def _validate_inbox_states(cfg: dict) -> None:
 
     for repo in cfg.get("repos", []):
         provider = provider_for(cfg, repo)
-        if provider is None or provider.name != "github" or not ticket_inbox_states(cfg, repo):
+        if (
+            provider is None
+            or provider.name != "github"
+            or not ticket_inbox_states(cfg, repo)
+        ):
             continue
         _warn(
             f"repo {_name(repo)!r} tracks GitHub issues, which "
@@ -277,7 +297,9 @@ def _validate_ticket_close_on_merge(cfg: dict) -> None:
 
     repos = cfg.get("repos", [])
     on_repos: list[dict | None] = [
-        r for r in repos if ticket_close_on_merge(cfg, r) and provider_for(cfg, r) is not None
+        r
+        for r in repos
+        if ticket_close_on_merge(cfg, r) and provider_for(cfg, r) is not None
     ]
     if not repos and ticket_close_on_merge(cfg) and provider_for(cfg) is not None:
         on_repos = [None]
@@ -408,7 +430,9 @@ def _validate_workspace_backend() -> None:
         )
     # must stay above the capabilities early return: an old cmux lacks both
     if "diff" not in found.verbs:
-        _warn("this cmux has no `diff` verb — `cockpit diff` cannot render. Upgrade cmux.")
+        _warn(
+            "this cmux has no `diff` verb — `cockpit diff` cannot render. Upgrade cmux."
+        )
     elif not found.browser_enabled:
         _warn(
             "the cmux browser is disabled — "
@@ -437,7 +461,13 @@ def validate_config(cfg: dict) -> None:
     _validate_orgs(cfg)
     apply_org_defaults(cfg)  # idempotent; validators below must see effective values
     _validate_sidebar_colors(cfg)
-    for key in ("review_prs", "use_worktree", "dependabot", "review_external", "update_stale_branches"):
+    for key in (
+        "review_prs",
+        "use_worktree",
+        "dependabot",
+        "review_external",
+        "update_stale_branches",
+    ):
         _validate_repo_bool(cfg, key)
     _validate_update_branch_method(cfg)
     _validate_ports(cfg)

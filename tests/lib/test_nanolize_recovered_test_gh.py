@@ -10,13 +10,13 @@ caused the whole reconcile row to be skipped.
 """
 
 from __future__ import annotations
+
 import os
 
 import pytest
 
 from cockpit.lib.gh import gh_env, pr_worktree_branch
 from cockpit.lib.git import branch_label
-
 
 # ── PR.nudge_issue — single source for the nudge decision + TUI 🔔 ──────────
 
