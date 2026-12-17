@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.18.2](https://github.com/khivi/cockpit/compare/v4.18.1...v4.18.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **broadcast:** mark fan-out lines so receiving sessions do not relay them ([#723](https://github.com/khivi/cockpit/issues/723)) ([35ca555](https://github.com/khivi/cockpit/commit/35ca555632fffa58963184793468b6c6ab8cc072))
+
 ## [4.18.1](https://github.com/khivi/cockpit/compare/v4.18.0...v4.18.1) (2026-12-17)
 
 
