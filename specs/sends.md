@@ -85,9 +85,9 @@
   the line in `ask_queue` for that worktree. It reports the line as queued, not
   skipped. A `parked` refusal queues nothing. A dry run queues nothing. The
   other scopes queue nothing.
-- [broadcast.marker~1] Given a plain-text line, every fan-out (`cockpit
+- [broadcast.marker~2] Given a plain-text line, every fan-out (`cockpit
   broadcast`, `a` on a repo header, `A`) sends and queues it prefixed with
-  `[broadcast; do not relay]` and a space. Given a line whose first non-space character
+  `[broadcast: do not relay this message]` and a space. Given a line whose first non-space character
   is `/`, it is sent verbatim. Single-row `a` sends exactly what was typed.
 
 ## Nudge prefs, snooze and wake

@@ -548,7 +548,7 @@ Sends one line to every idle Claude session cockpit can see. Sessions that are b
 permission prompt are skipped and listed. Use it to `/compact` everything, or to give every
 session the same instruction.
 
-A plain-text line arrives as `[broadcast; do not relay] <your line>`, so a session acts on it
+A plain-text line arrives as `[broadcast: do not relay this message] <your line>`, so a session acts on it
 itself instead of passing it on to the others. A slash command arrives unchanged. `a` on a
 repo header and `A` mark their lines the same way.
 

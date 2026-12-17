@@ -2058,20 +2058,20 @@ def test_group_verbs_noop_on_limux():
 # ── send-text normalization (every newline is an Enter) ──────────────────────
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 def test_fan_out_text_marks_plain_text():
     assert fan_out_text("tell each to run /check-pr") == (
-        "[broadcast; do not relay] tell each to run /check-pr"
+        "[broadcast: do not relay this message] tell each to run /check-pr"
     )
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 @pytest.mark.parametrize("cmd", ["/compact", " /compact keep 3 turns"])
 def test_fan_out_text_leaves_a_slash_command_verbatim(cmd):
     assert fan_out_text(cmd) == cmd
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 def test_fan_out_marker_survives_one_line_and_the_dry_print(capsys):
     """The dry print shows 70 chars; the marker must leave the message visible."""
     text = fan_out_text("reload skills then run check-pr")

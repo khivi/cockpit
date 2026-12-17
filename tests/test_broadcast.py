@@ -534,7 +534,7 @@ def _busy_worktree(monkeypatch, tmp_path, reason):
     return target
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 def test_plain_text_is_sent_behind_the_marker(monkeypatch):
     monkeypatch.setattr(
         broadcast, "workspace_cwds", lambda *, include_self=False: _cwds("workspace:a")
@@ -547,11 +547,13 @@ def test_plain_text_is_sent_behind_the_marker(monkeypatch):
 
     monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
     broadcast.main(["reload skills, then run /check-pr"])
-    assert seen == ["[broadcast; do not relay] reload skills, then run /check-pr"]
+    assert seen == [
+        "[broadcast: do not relay this message] reload skills, then run /check-pr"
+    ]
 
 
 @pytest.mark.covers("broadcast.queue~1")
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 def test_worktree_queues_a_line_a_busy_session_refused(monkeypatch, tmp_path, capsys):
     target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
 
@@ -560,7 +562,7 @@ def test_worktree_queues_a_line_a_busy_session_refused(monkeypatch, tmp_path, ca
     [(_, req)] = broadcast.ask_queue.iter_pending()
     assert (req.ref, req.text, req.cwd) == (
         "workspace:a",
-        "[broadcast; do not relay] review my branch",
+        "[broadcast: do not relay this message] review my branch",
         str(target),
     )
     out = capsys.readouterr().out

@@ -1194,7 +1194,7 @@ def rest_pending(reason: str | None) -> bool:
     )
 
 
-FAN_OUT_MARKER = "[broadcast; do not relay] "
+FAN_OUT_MARKER = "[broadcast: do not relay this message] "
 
 
 def fan_out_text(message: str) -> str:

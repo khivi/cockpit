@@ -3068,7 +3068,7 @@ async def test_table_shows_cost_column_when_spend_is_reported(monkeypatch):
 # ── `a` ask ──────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 async def test_ask_key_sends_typed_text_through_the_idle_gate(monkeypatch, tmp_path):
     """`a` routes the typed line through `nudge_if_idle` — the same gated send
     the automatic nudge uses — so a busy or permission-pending session
@@ -3349,7 +3349,7 @@ async def _press_a_on_header(monkeypatch, wt, text, toasts):
     return app
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 async def test_ask_on_header_fans_out_to_every_session_in_the_repo(
     monkeypatch, tmp_path
 ):
@@ -3365,7 +3365,9 @@ async def test_ask_on_header_fans_out_to_every_session_in_the_repo(
     toasts: list[str] = []
     await _press_a_on_header(monkeypatch, wt, "all of you rebase", toasts)
     assert {r for r, _ in sent} == {"ws1", "ws2"}
-    assert all(m == "[broadcast; do not relay] all of you rebase" for _, m in sent)
+    assert all(
+        m == "[broadcast: do not relay this message] all of you rebase" for _, m in sent
+    )
     assert any("sent to all 2" in t for t in toasts)
 
 
@@ -3431,7 +3433,7 @@ async def test_ask_on_header_reports_partial_delivery_and_keeps_the_draft(
 
 
 @pytest.mark.covers("ask-queue.fan-out~1")
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 async def test_ask_on_header_queues_busy_sessions_and_retries_only_the_rest(
     monkeypatch, tmp_path
 ):
@@ -3459,7 +3461,10 @@ async def test_ask_on_header_queues_busy_sessions_and_retries_only_the_rest(
     key = f"repo:{tmp_path.resolve()}"
     assert app._ask_misses[key] == frozenset({"ws3"})
     [(_p, req)] = ask_queue.iter_pending()
-    assert (req.ref, req.text) == ("ws2", "[broadcast; do not relay] please rebase")
+    assert (req.ref, req.text) == (
+        "ws2",
+        "[broadcast: do not relay this message] please rebase",
+    )
 
 
 async def test_ask_on_header_warns_when_the_repo_has_no_sessions(monkeypatch, tmp_path):
@@ -3521,7 +3526,9 @@ async def test_A_on_the_fold_row_reaches_the_snoozed_sessions_without_expanding(
     # ONLY the fold's own rows: the repo's live worktree is not in the pile, so
     # `A` must not reach it — that is `a` on the header.
     assert {r for r, _ in sent} == {"ws-dozing"}
-    assert all(m == "[broadcast; do not relay] back to this one" for _, m in sent)
+    assert all(
+        m == "[broadcast: do not relay this message] back to this one" for _, m in sent
+    )
     assert any("sent to all 1" in t for t in toasts)
 
 
@@ -3564,7 +3571,7 @@ async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
     assert calls and all(c.get("pref_key") is None for c in calls)
 
 
-@pytest.mark.covers("broadcast.marker~1")
+@pytest.mark.covers("broadcast.marker~2")
 async def test_A_sends_the_marked_line(monkeypatch, tmp_path):
     inv, dozing, _mine = _snoozed_repo(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
@@ -3575,7 +3582,7 @@ async def test_A_sends_the_marked_line(monkeypatch, tmp_path):
     sent: list = []
     monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _recorder(sent, pair=True))
     await _press_A(monkeypatch, inv, 2, "wake up", [])
-    assert sent == [("ws-dozing", "[broadcast; do not relay] wake up")]
+    assert sent == [("ws-dozing", "[broadcast: do not relay this message] wake up")]
 
 
 async def test_A_reports_partial_delivery_and_keeps_the_draft(monkeypatch, tmp_path):
