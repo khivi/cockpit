@@ -1,7 +1,23 @@
-"""starship dispatcher: one `[custom.*]` field printer per subprocess, plus `warm`.
+"""starship field printers; every command exits 0 and prints nothing on failure.
 
-Every subcommand exits 0 and prints nothing on failure; the statusline must
-never crash Claude Code.
+Subcommands:
+  context              - context window usage
+  session-time         - session duration
+  rate-limit           - 5h usage
+  model                - model name
+  cost                 - session spend
+  permission-mode      - permission mode
+  repo                 - repo name
+  branch-identity      - branch and ahead counts
+  worktree-status      - worktree dirtiness and staleness
+  ticket               - ticket id
+  pr-state             - PR state
+  pr-num               - PR number
+  pr-comments          - review threads
+  pr-checks            - CI glyph
+  pr-title             - PR title
+  pr-muted             - muted nudges
+  warm                 - prewarm caches
 """
 
 from __future__ import annotations

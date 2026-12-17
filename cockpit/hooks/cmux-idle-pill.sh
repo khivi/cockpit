@@ -57,7 +57,8 @@ verify() {
       i=$((i + 1))
       [ "$i" -lt "$CMUX_VERIFY_TRIES" ] && sleep "$CMUX_VERIFY_SLEEP"
     done
-    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [${CMUX_WORKSPACE_ID}] WARN: ${key}= $mode not confirmed after ${CMUX_VERIFY_TRIES} tries" >>"$LOG"
+    verb="not confirmed"; [ "$mode" = set ] || verb="still present"
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [${CMUX_WORKSPACE_ID}] WARN: ${key}= $verb after ${CMUX_VERIFY_TRIES} tries" >>"$LOG"
   ) </dev/null >/dev/null 2>&1 &
 }
 
