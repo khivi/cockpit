@@ -118,6 +118,8 @@ pre-commit run zizmor --all-files   # after touching .github/
 
 **Never** lint or format with `uvx ruff` or a global `ruff`: its rules drift from the pinned version and rewrite files you never touched. The pinned hook is what CI enforces.
 
+An agent that drives a nanolize review of this repo passes the arguments in `.nanolize/review.json` and runs its post-delivery checks on the delivered candidate.
+
 ### `./dev.sh` — five isolation axes, and none of them is optional
 
 `uv run cockpit watch` shares all state with the installed daemon. `dev.sh` seeds a `.cockpit-dev/` sandbox, and each axis blocks a different path to real damage:

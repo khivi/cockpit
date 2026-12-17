@@ -1,0 +1,53 @@
+{
+  "propose_contract": {
+    "keep_checks": false
+  },
+  "start_execution_review": {
+    "candidate_checks": [
+      {
+        "name": "pre-push",
+        "argv": [
+          "pre-commit",
+          "run",
+          "--all-files",
+          "--hook-stage",
+          "pre-push"
+        ],
+        "timeout": 1800,
+        "sandbox": "none"
+      },
+      {
+        "name": "pre-commit",
+        "argv": [
+          "pre-commit",
+          "run",
+          "--all-files"
+        ],
+        "timeout": 1800,
+        "sandbox": "none"
+      }
+    ],
+    "carry": [
+      ".pre-commit-config.yaml",
+      ".markdownlint.yaml",
+      ".codespellrc",
+      ".gitleaks.toml",
+      "pyproject.toml",
+      "scripts/check_doc_cli_drift.py",
+      "cockpit/claude_commands/__init__.py",
+      "cockpit/claude_commands/cockpit-broadcast.md",
+      "cockpit/claude_commands/cockpit-close.md",
+      "cockpit/claude_commands/cockpit-diff.md",
+      "cockpit/claude_commands/cockpit-new.md",
+      "cockpit/claude_commands/cockpit-nudge.md",
+      "cockpit/claude_commands/cockpit-seed.md"
+    ]
+  },
+  "post_delivery_checks": [
+    [
+      "test",
+      "-L",
+      ".github/copilot-instructions.md"
+    ]
+  ]
+}
