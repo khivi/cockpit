@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -1259,7 +1259,7 @@ class CockpitApp(App[None]):
         target = Path(path).resolve()
         for repo in load_config().get("repos", []) or []:
             if Path(os.path.expanduser(repo["path"])).resolve() == target:
-                return repo
+                return cast("dict", repo)
         return None
 
     def _spawn_new(self, result: tuple[str, str | None] | None) -> None:

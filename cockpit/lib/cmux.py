@@ -1028,7 +1028,7 @@ def find_cockpit_workspaces(
         if wt is None:
             wt = wt_by_name.get(names.get(ref, ""))
         pr = pr_by_branch.get(wt.branch) if wt is not None else None
-        if pr is not None:
+        if pr is not None and wt is not None:
             out[ref] = (pr, wt)
     return out
 
@@ -1179,7 +1179,9 @@ def cmux_close_workspace_best_effort(short_or_ref: str) -> bool:
     return True
 
 
-def _spawn_tracked(wt: Worktree, prompt, review: bool, strip_env, deny, what: str):
+def _spawn_tracked(
+    wt: Worktree, prompt, review: bool, strip_env, deny, what: str
+) -> tuple[str | None, bool]:
     resume = transcript.has_conversation(wt.path)
     initial, followup = (None, None) if resume else split_prompt_prefix(prompt())
     ref = spawn_workspace(

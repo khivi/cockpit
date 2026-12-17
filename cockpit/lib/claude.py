@@ -4,11 +4,12 @@ import calendar
 import json
 import re
 import time
+from typing import TypeGuard
 
 from .cache import atomic_write, session_cache
 
 
-def _num(v) -> bool:
+def _num(v: object) -> TypeGuard[int | float]:
     return isinstance(v, int | float)
 
 

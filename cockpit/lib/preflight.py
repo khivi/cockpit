@@ -6,7 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 
 from .colors import yellow
 from .config import COCKPIT_HOME, COCKPIT_RUNTIME_DIR
@@ -30,7 +30,7 @@ def _warn(msg: str) -> None:
 
 
 def _name(repo: dict) -> str:
-    return repo.get("name") or repo.get("path", "?")
+    return cast("str", repo.get("name") or repo.get("path", "?"))
 
 
 def _validate_sidebar_colors(cfg: dict) -> None:

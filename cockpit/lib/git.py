@@ -31,7 +31,7 @@ _NETWORK_VERBS = frozenset({"fetch", "ls-remote", "pull", "push"})
 _NETWORK_TIMEOUT_SECONDS = 120.0
 
 
-def _git(repo: str | os.PathLike, *args: str) -> subprocess.CompletedProcess:
+def _git(repo: str | os.PathLike, *args: str) -> subprocess.CompletedProcess[str]:
     """`git -C repo args`, never raising. A network verb past the timeout yields rc 124."""
     cmd = ["git", "-C", str(repo), *args]
     if not args or args[0] not in _NETWORK_VERBS:
@@ -59,7 +59,7 @@ def _git(repo: str | os.PathLike, *args: str) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
-def fetch(repo: str | os.PathLike, *args: str) -> subprocess.CompletedProcess:
+def fetch(repo: str | os.PathLike, *args: str) -> subprocess.CompletedProcess[str]:
     return _git(repo, "fetch", *args)
 
 

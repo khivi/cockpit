@@ -15,7 +15,7 @@ class Listener:
     cwd: Path | None = None
 
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
+def _run(cmd: list[str]) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(
             cmd, capture_output=True, text=True, timeout=10, check=False

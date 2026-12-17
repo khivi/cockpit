@@ -75,9 +75,10 @@ def _bare_name_path(key: str) -> Path | None:
 def load_pref(key: str, *, now: float | None = None) -> NudgePref:
     path = _pref_path(key)
     if not path.exists():
-        path = _bare_name_path(key) or _legacy_path(key)
-        if path is None:
+        fallback = _bare_name_path(key) or _legacy_path(key)
+        if fallback is None:
             return NudgePref()
+        path = fallback
     try:
         pref = NudgePref.from_json(json.loads(path.read_text()))
     except (OSError, json.JSONDecodeError):

@@ -233,19 +233,18 @@ def maybe_nudge(
     return False
 
 
-def _ttl_seconds(cfg: dict, key: str, cycles: int) -> float:
-    explicit = cfg.get(key)
+def _ttl_seconds(explicit: float | None, cycles: int, cfg: dict) -> float:
     if explicit is not None:
         return float(explicit)
     return cycles * float(cfg.get("slow_poll_interval_seconds", 300))
 
 
 def _linear_state_ttl_seconds(cfg: dict) -> float:
-    return _ttl_seconds(cfg, "linear_state_ttl_seconds", 3)
+    return _ttl_seconds(cfg.get("linear_state_ttl_seconds"), 3, cfg)
 
 
 def _linear_identity_ttl_seconds(cfg: dict) -> float:
-    return _ttl_seconds(cfg, "linear_identity_ttl_seconds", 12)
+    return _ttl_seconds(cfg.get("linear_identity_ttl_seconds"), 12, cfg)
 
 
 def _provider(ctx: RepoCycle) -> TicketProvider | None:
@@ -258,12 +257,15 @@ def _provider_call(
     provider = _provider(ctx)
     if provider is None:
         return {}
-    return getattr(provider, method)(
-        ids,
-        repo_nwo=f"{ctx.owner}/{ctx.name}",
-        repo_dir=str(ctx.repo_path),
-        cfg=ctx.cfg,
-        repo_entry=ctx.repo_entry,
+    return cast(
+        "dict[str, str | None]",
+        getattr(provider, method)(
+            ids,
+            repo_nwo=f"{ctx.owner}/{ctx.name}",
+            repo_dir=str(ctx.repo_path),
+            cfg=ctx.cfg,
+            repo_entry=ctx.repo_entry,
+        ),
     )
 
 
@@ -541,6 +543,24 @@ def _cached_github_viewer(ctx: RepoCycle) -> str | None:
     )
 
 
+def _cached_jira_viewer(
+    ctx: RepoCycle, site: str, email: str, token: str
+) -> str | None:
+    return _cached_linear_identity(
+        ctx,
+        f"jira-viewer:{_secret_fingerprint(token, site, email)}",
+        lambda: jira_fetch_myself(site_url=site, email=email, token=token),
+    )
+
+
+def _cached_trello_viewer(ctx: RepoCycle, key: str, token: str) -> str | None:
+    return _cached_linear_identity(
+        ctx,
+        f"trello-viewer:{_secret_fingerprint(key, token)}",
+        lambda: trello_fetch_myself(key=key, token=token),
+    )
+
+
 def _update_branch_candidates(ctx: RepoCycle) -> list[tuple[PR, Worktree | None]]:
     # only quiescent PRs (approved or snoozed): nobody is mid-turn on the branch
     by_branch = {branch: wt for branch, (_pr, wt) in ctx.tracked.items()}
@@ -765,14 +785,9 @@ def _transition_merged_jira(ctx: RepoCycle) -> None:
             f"  {verb('jira', color=yellow)} {dim(key)}: transition to {target!r} failed — will retry",
         )
 
-    def viewer_of():
-        return _cached_linear_identity(
-            ctx,
-            f"jira-viewer:{_secret_fingerprint(token, site, email)}",
-            lambda: jira_fetch_myself(site_url=site, email=email, token=token),
-        )
-
-    _merge_writer(ctx, "jira", viewer_of, evaluate)
+    _merge_writer(
+        ctx, "jira", lambda: _cached_jira_viewer(ctx, site, email, token), evaluate
+    )
 
 
 def _transition_merged_trello(ctx: RepoCycle) -> None:
@@ -800,14 +815,9 @@ def _transition_merged_trello(ctx: RepoCycle) -> None:
             f"  {verb('trello', color=yellow)} {dim(ref)}: move to {target!r} failed — will retry",
         )
 
-    def viewer_of():
-        return _cached_linear_identity(
-            ctx,
-            f"trello-viewer:{_secret_fingerprint(api_key, api_token)}",
-            lambda: trello_fetch_myself(key=api_key, token=api_token),
-        )
-
-    _merge_writer(ctx, "trello", viewer_of, evaluate)
+    _merge_writer(
+        ctx, "trello", lambda: _cached_trello_viewer(ctx, api_key, api_token), evaluate
+    )
 
 
 def _maybe_autoclose(

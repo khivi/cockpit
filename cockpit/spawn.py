@@ -108,6 +108,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import cast
 
 from cockpit.lib import action_log, spawn_results
 from cockpit.lib.cmux import (
@@ -595,7 +596,7 @@ def _review_prompt(branch: str, pr_info: dict | None = None, command: str = "") 
 def _job_name(run_info: dict, job_id: str | None) -> str | None:
     for j in run_info.get("jobs") or []:
         if job_id and str(j.get("databaseId")) == job_id:
-            return j.get("name")
+            return cast("str | None", j.get("name"))
     return None
 
 

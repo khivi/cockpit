@@ -10,7 +10,7 @@ import sys
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, overload
 
 from .git import main_worktree_path, url_host
 from .jira import JIRA_API_TOKEN_ENV
@@ -146,7 +146,7 @@ def _read_config() -> dict:
             "tui_theme": TUI_THEME_DEFAULT,
         }
     with CONFIG_PATH.open() as f:
-        return json.load(f)
+        return cast("dict", json.load(f))
 
 
 def apply_org_defaults(cfg: dict) -> dict:
@@ -219,7 +219,7 @@ def discover_repo() -> dict | None:
         return None
     for repo in load_config().get("repos", []):
         if Path(repo["path"]).expanduser().resolve() == main:
-            return repo
+            return cast("dict", repo)
     return None
 
 
@@ -259,7 +259,7 @@ def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
         url = res.stdout.strip()
         m = pat.search(url)
         if m and m.group(1).lower() == target and url_host(url) == host:
-            return r
+            return cast("dict", r)
     return None
 
 
@@ -295,10 +295,18 @@ def _tickets_field(
     for src in (repo_entry, cfg if cfg is not None else load_config()):
         block = _tickets_block(src)
         if field in block:
-            return block[field]
+            return cast("object", block[field])
     return None
 
 
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: str = ...
+) -> str: ...
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: None
+) -> str | None: ...
 def _str(
     cfg: dict | None, repo_entry: dict | None, field: str, default: str | None = ""
 ) -> str | None:
@@ -526,10 +534,11 @@ def _read_current_statusline(settings_path: Path) -> str | None:
     if not settings_path.exists():
         return ""
     try:
-        return (
+        return cast(
+            "str | None",
             json.loads(settings_path.read_text())
             .get("statusLine", {})
-            .get("command", "")
+            .get("command", ""),
         )
     except (OSError, json.JSONDecodeError):
         return None

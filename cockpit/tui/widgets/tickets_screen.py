@@ -216,6 +216,12 @@ class TicketsScreen(ModalScreen[None]):
             return None
         return str(key) if key else None
 
+    def _cursor_bucket(self) -> str:
+        key = self._cursor_key() or ""
+        if key.startswith(HEADER_KEY_PREFIX):
+            return key.removeprefix(HEADER_KEY_PREFIX)
+        return key.split("\x00")[0] if "\x00" in key else ""
+
     def _selected(self) -> dict | None:
         key = self._cursor_key()
         return self._by_key.get(key) if key else None
@@ -242,12 +248,7 @@ class TicketsScreen(ModalScreen[None]):
             self._rebuild(cursor_key=self._cursor_key())
 
     def action_check_org(self) -> None:
-        key = self._cursor_key() or ""
-        if key.startswith(HEADER_KEY_PREFIX):
-            bucket = key.removeprefix(HEADER_KEY_PREFIX)
-        else:
-            bucket = key.split("\x00")[0] if "\x00" in key else ""
-        self.post_message(self.Check(bucket))
+        self.post_message(self.Check(self._cursor_bucket()))
 
     def action_open_ticket(self) -> None:
         if url := str((self._selected() or {}).get("url") or ""):

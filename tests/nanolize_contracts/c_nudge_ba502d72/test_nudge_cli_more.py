@@ -1,12 +1,9 @@
 import os
-import tempfile
 
-HOME_DIR = tempfile.mkdtemp(prefix="nudge-more-home-")
-os.environ["COCKPIT_HOME"] = HOME_DIR
+import pytest
 
-import pytest  # noqa: E402
-
-from cockpit.lib.nudge_cli import main  # noqa: E402
+from cockpit.lib import nudges
+from cockpit.lib.nudge_cli import main
 
 GH = """#!/bin/sh
 if [ "$1" = repo ]; then
@@ -24,6 +21,7 @@ def prepare(tmp_path, monkeypatch):
     gh = bindir / "gh"
     gh.write_text(GH)
     gh.chmod(0o755)
+    monkeypatch.setattr(nudges, "NUDGE_DIR", tmp_path / "nudges")
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ.get("PATH", ""))

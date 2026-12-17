@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 from . import run
@@ -49,10 +50,12 @@ def gh_env(host: str) -> dict[str, str] | None:
 
 
 def gh_json(args: list[str], *, host: str = "") -> dict | list:
-    return json.loads(run(["gh", *args], env=gh_env(host)))
+    return cast("dict | list", json.loads(run(["gh", *args], env=gh_env(host))))
 
 
-def _gh(args: list[str], cwd: str | Path | None = None, env: dict | None = None):
+def _gh(
+    args: list[str], cwd: str | Path | None = None, env: dict | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["gh", *args],
         capture_output=True,
@@ -67,7 +70,7 @@ def _rows(args: list[str], repo_dir: Path) -> list | None:
     if res.returncode != 0:
         return None
     try:
-        return json.loads(res.stdout)
+        return cast("list", json.loads(res.stdout))
     except json.JSONDecodeError:
         return None
 
@@ -307,7 +310,7 @@ def fetch_pr_info(pr_num: str, repo_dir: Path | None = None) -> dict:
         result = _gh(["pr", "view", pr_num, "--json", fields], repo_dir)
         if result.returncode != 0:
             raise RuntimeError(f"gh pr view failed: {result.stderr.strip()}")
-        return json.loads(result.stdout)
+        return cast("dict", json.loads(result.stdout))
     return gh_json(["pr", "view", pr_num, "--json", fields])  # type: ignore[return-value]
 
 
@@ -324,7 +327,7 @@ def fetch_run_info(
     result = _gh(args, repo_dir, gh_env(host))
     if result.returncode != 0:
         raise RuntimeError(f"gh run view failed: {result.stderr.strip()}")
-    return json.loads(result.stdout)
+    return cast("dict", json.loads(result.stdout))
 
 
 def resolve_pr_branch(pr_num: str, repo_dir: Path | None = None) -> str:

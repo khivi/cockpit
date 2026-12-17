@@ -3,8 +3,9 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     import argparse
@@ -109,10 +110,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
             return 0
         # via bash: wheels do not reliably keep the exec bit
-        os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
+        # cast: execvp is NoReturn, but the `return 0` below is live when it is stubbed
+        cast("Callable[..., object]", os.execvp)("bash", ["bash", str(script), *rest])
         return 0
     if sub in _MODULES:
-        return importlib.import_module(_MODULES[sub]).main(rest)
+        return cast("int", importlib.import_module(_MODULES[sub]).main(rest))
 
     print(f"cockpit: unknown subcommand {sub!r}\n{_usage()}", file=sys.stderr)
     return 2

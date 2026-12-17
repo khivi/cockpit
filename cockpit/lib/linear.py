@@ -127,8 +127,8 @@ def _query_one(ticket_id, query, api_key):
     return nodes[0] if nodes else None
 
 
-def _batch(ticket_ids, query, pick, api_key):
-    out = dict.fromkeys(ticket_ids)
+def _batch(ticket_ids: list[str], query, pick, api_key) -> dict[str, str | None]:
+    out: dict[str, str | None] = dict.fromkeys(ticket_ids)
     key = _key(api_key)
     if not key:
         return out
@@ -147,9 +147,9 @@ def _batch(ticket_ids, query, pick, api_key):
             timeout=_TIMEOUT,
         )
         for node in ((data or {}).get("issues") or {}).get("nodes") or []:
-            tid = orig.get((node.get("identifier") or "").upper())
-            if tid is not None:
-                out[tid] = pick(node) or None
+            orig_id = orig.get((node.get("identifier") or "").upper())
+            if orig_id is not None:
+                out[orig_id] = pick(node) or None
     return out
 
 

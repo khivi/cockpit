@@ -11,6 +11,30 @@ from . import jira as J
 from . import linear as L
 from . import trello as T
 from .gh import pr_body
+from .github_issues import fetch_issues
+from .github_issues import fetch_my_open as _github_fetch_my_open
+from .github_issues import viewer_login as _github_viewer_login
+from .jira import fetch_issue_statuses, fetch_issue_summaries
+from .jira import fetch_my_open as _jira_fetch_my_open
+from .jira import fetch_myself as _jira_fetch_myself
+from .jira import verify_project_keys as _jira_verify_keys
+from .linear import fetch_my_open as _linear_fetch_my_open
+from .linear import (
+    fetch_ticket_project,
+    fetch_ticket_states,
+    fetch_ticket_titles,
+)
+from .linear import fetch_viewer_id as _linear_fetch_viewer_id
+from .linear import verify_team_keys as _linear_verify_keys
+from .trello import (
+    fetch_card_board,
+    fetch_card_handles,
+    fetch_card_labels,
+    fetch_card_lists,
+)
+from .trello import fetch_my_open as _trello_fetch_my_open
+from .trello import fetch_myself as _trello_fetch_myself
+from .trello import verify_boards as _trello_verify_boards
 
 _STRS = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)  # noqa: E731
 _FIELD_KINDS: dict[str, tuple[Callable[[object], bool], str]] = {
@@ -79,7 +103,7 @@ class TicketProvider:
 
 
 def _gh_issues(ids, repo_nwo, repo_dir):
-    return GH.fetch_issues(ids, repo_nwo=repo_nwo, repo_dir=repo_dir)
+    return fetch_issues(ids, repo_nwo=repo_nwo, repo_dir=repo_dir)
 
 
 def _github_fetch_states(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
@@ -131,12 +155,16 @@ def _site(cfg, repo_entry):
     )
 
 
-def _jira_fetch(fn):
+def _jira_fetch(get):
     def fetch(ids, *, cfg, repo_entry=None, **_):
         kw = _site(cfg, repo_entry)
-        return fn(ids, **kw) if kw else {i: None for i in ids}
+        return get()(ids, **kw) if kw else {i: None for i in ids}
 
     return fetch
+
+
+_linear_ticket_url = _url_fn(L.parse_linear_footer_links)
+_jira_fetch_states = _jira_fetch(lambda: fetch_issue_statuses)
 
 
 def _trello_creds(cfg, repo):
@@ -147,8 +175,10 @@ def _linear_key(cfg, repo):
     return {"api_key": C.linear_api_key(cfg, repo)}
 
 
-def _fetch(fn, creds):
-    return lambda ids, *, cfg, repo_entry=None, **_: fn(ids, **creds(cfg, repo_entry))
+def _fetch(get, creds):
+    return lambda ids, *, cfg, repo_entry=None, **_: get()(
+        ids, **creds(cfg, repo_entry)
+    )
 
 
 def _keys_scope(cfg, repo_entry=None):
@@ -164,24 +194,24 @@ def _done_values(dev, merge):
 
 
 def _linear_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
-    return L.fetch_my_open(
+    return _linear_fetch_my_open(
         scopes, api_key=C.linear_api_key(cfg, repo_entry), states=states
     )
 
 
 def _jira_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
     kw = _site(cfg, repo_entry)
-    return J.fetch_my_open(scopes, states=states, **kw) if kw else []
+    return _jira_fetch_my_open(scopes, states=states, **kw) if kw else []
 
 
 def _github_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
-    return GH.fetch_my_open(nwos or [])
+    return _github_fetch_my_open(nwos or [])
 
 
 def _trello_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
     if not scopes:
         return []
-    cards = T.fetch_my_open(scopes, **_trello_creds(cfg, repo_entry))
+    cards = _trello_fetch_my_open(scopes, **_trello_creds(cfg, repo_entry))
     if cards is None or not states:
         return cards
     wanted = {s.casefold() for s in states}
@@ -189,33 +219,33 @@ def _trello_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
 
 
 def _linear_whoami(cfg, repo_entry=None, repo_dir=None):
-    return L.fetch_viewer_id(**_linear_key(cfg, repo_entry))
+    return _linear_fetch_viewer_id(**_linear_key(cfg, repo_entry))
 
 
 def _jira_whoami(cfg, repo_entry=None, repo_dir=None):
     kw = _site(cfg, repo_entry)
-    return J.fetch_myself(**kw) if kw else None
+    return _jira_fetch_myself(**kw) if kw else None
 
 
 def _trello_whoami(cfg, repo_entry=None, repo_dir=None):
-    return T.fetch_myself(**_trello_creds(cfg, repo_entry))
+    return _trello_fetch_myself(**_trello_creds(cfg, repo_entry))
 
 
 def _github_whoami(cfg, repo_entry=None, repo_dir=None):
-    return GH.viewer_login(repo_dir=repo_dir)
+    return _github_viewer_login(repo_dir=repo_dir)
 
 
 def _linear_verify(scopes, *, cfg, repo_entry=None):
-    return L.verify_team_keys(scopes, **_linear_key(cfg, repo_entry))
+    return _linear_verify_keys(scopes, **_linear_key(cfg, repo_entry))
 
 
 def _jira_verify(scopes, *, cfg, repo_entry=None):
     kw = _site(cfg, repo_entry)
-    return J.verify_project_keys(scopes, **kw) if kw else None
+    return _jira_verify_keys(scopes, **kw) if kw else None
 
 
 def _trello_verify(scopes, *, cfg, repo_entry=None):
-    return T.verify_boards(scopes, **_trello_creds(cfg, repo_entry))
+    return _trello_verify_boards(scopes, **_trello_creds(cfg, repo_entry))
 
 
 def _no_verify(scopes, *, cfg, repo_entry=None):
@@ -234,7 +264,7 @@ def _linear_narrow_repos(ref, candidates, cfg):
             by_env.setdefault(C.linear_token_env(cfg, repo), []).append(repo)
     for group in by_env.values():
         key = C.linear_api_key(cfg, group[0])
-        project = key and L.fetch_ticket_project(ref, api_key=key)
+        project = key and fetch_ticket_project(ref, api_key=key)
         if project:
             hit = [
                 r
@@ -258,7 +288,7 @@ def _trello_narrow_repos(ref, candidates, cfg):
         creds = _trello_creds(cfg, group[0])
         if not creds["key"] or not creds["token"]:
             continue
-        board = T.fetch_card_board(short, **creds)
+        board = fetch_card_board(short, **creds)
         if not board:
             continue
         hit = [
@@ -274,7 +304,7 @@ def _trello_narrow_repos(ref, candidates, cfg):
 def _narrow_by_label(short, hit, cfg, creds):
     if len(hit) < 2 or not any(C.trello_labels(cfg, r) for r in hit):
         return hit
-    labels = T.fetch_card_labels(short, **creds)
+    labels = fetch_card_labels(short, **creds)
     if labels is None:
         return hit
     carried = {lb.casefold() for lb in labels}
@@ -288,10 +318,10 @@ LINEAR = TicketProvider(
     "linear",
     C.linear_dev_done,
     lambda body, _n: L.parse_linear_footers(body),
-    _fetch(L.fetch_ticket_states, _linear_key),
-    _fetch(L.fetch_ticket_titles, _linear_key),
+    _fetch(lambda: fetch_ticket_states, _linear_key),
+    _fetch(lambda: fetch_ticket_titles, _linear_key),
     _linear_narrow_repos,
-    _url_fn(L.parse_linear_footer_links),
+    _linear_ticket_url,
     _keys_scope,
     _done_values(C.linear_dev_done, C.linear_merge_done),
     _linear_my_open,
@@ -303,8 +333,8 @@ JIRA = TicketProvider(
     "jira",
     C.jira_dev_done,
     lambda body, _n: J.parse_jira_footers(body),
-    _jira_fetch(J.fetch_issue_statuses),
-    _jira_fetch(J.fetch_issue_summaries),
+    _jira_fetch_states,
+    _jira_fetch(lambda: fetch_issue_summaries),
     _no_narrow,
     _url_fn(J.parse_jira_footer_links),
     _keys_scope,
@@ -333,11 +363,11 @@ TRELLO = TicketProvider(
     "trello",
     C.trello_dev_done,
     lambda body, _n: T.parse_trello_footers(body),
-    _fetch(T.fetch_card_lists, _trello_creds),
-    _fetch(T.fetch_card_handles, _trello_creds),
+    _fetch(lambda: fetch_card_lists, _trello_creds),
+    _fetch(lambda: fetch_card_handles, _trello_creds),
     _trello_narrow_repos,
     _url_fn(T.parse_trello_footer_links, str),
-    lambda cfg, repo=None: C.trello_boards(cfg, repo),
+    lambda cfg, repo: C.trello_boards(cfg, repo),
     _done_values(C.trello_dev_done, C.trello_merge_done),
     _trello_my_open,
     lambda cfg, repo: [C.trello_key_env(cfg, repo), C.trello_token_env(cfg, repo)],

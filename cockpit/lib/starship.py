@@ -127,7 +127,8 @@ def _git_state(cwd) -> tuple[str, GitStatusCounts, int, int]:
     if not branch:
         return "", GitStatusCounts(0, 0, 0), 0, 0
     counts = GitStatusCounts(*_ints(read_text(cwd_cache("git-status", cwd)), 3))
-    return (branch, counts, *_ints(read_text(cwd_cache("git-sync", cwd)), 2))
+    ahead, behind = _ints(read_text(cwd_cache("git-sync", cwd)), 2)
+    return branch, counts, ahead, behind
 
 
 def _branch() -> str:

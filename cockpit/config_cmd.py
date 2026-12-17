@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import cast
 
 from cockpit.lib.config import discover_repo, load_config, ticket_mcp_server
 from cockpit.lib.tickets import provider_for
@@ -34,7 +35,7 @@ def _print_credentials(cfg: dict, repo: dict) -> None:
 def _by_name(cfg: dict, name: str, verb: str) -> dict | None:
     for repo in cfg.get("repos", []):
         if _label(repo).casefold() == name.casefold():
-            return repo
+            return cast("dict", repo)
     print(
         f"cockpit config {verb}: unknown repo {name!r}; configured: {_known(cfg)}",
         file=sys.stderr,

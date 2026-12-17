@@ -51,6 +51,7 @@ def _configured_repos() -> list[dict]:
 
 def _resolve_target(query: str | None) -> tuple[dict, Worktree] | None:
     """Re-reads `git worktree list` per repo; no query means the cwd's worktree."""
+    target: Path | None
     if query is None:
         target = Path.cwd().resolve()
     else:
@@ -67,7 +68,9 @@ def _resolve_target(query: str | None) -> tuple[dict, Worktree] | None:
         for wt in wts:
             wt_path = wt.path.resolve()
             if query is None:
-                if target == wt_path or target.is_relative_to(wt_path):
+                if target is not None and (
+                    target == wt_path or target.is_relative_to(wt_path)
+                ):
                     return repo, wt
             elif target == wt_path or names & {wt.branch, wt.label, wt.short}:
                 return repo, wt

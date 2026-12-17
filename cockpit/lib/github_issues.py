@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from typing import cast
 
 from .gh import gh_env
 from .git import origin_host
@@ -69,7 +70,7 @@ def _run(args: list[str], repo_dir: str | None, env=None):
             text=True,
             cwd=repo_dir,
             timeout=_TIMEOUT,
-            **({"env": env} if env is not None else {}),
+            env=env,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None
@@ -80,7 +81,7 @@ def _gh_json(args: list[str], *, repo_dir: str | None = None) -> dict | list | N
     if res is None or res.returncode != 0 or not res.stdout.strip():
         return None
     try:
-        return json.loads(res.stdout)
+        return cast("dict | list", json.loads(res.stdout))
     except ValueError:
         return None
 

@@ -82,7 +82,8 @@ def _request(method, path, *, key, token, params=None) -> object | None:
     if not text.strip():
         return {}
     try:
-        return json.loads(text)
+        result: object = json.loads(text)
+        return result
     except ValueError:
         return None
 
@@ -101,8 +102,10 @@ def _card_dict(short_link, key, token, **params):
     return data if isinstance(data, dict) else None
 
 
-def _per_card(short_links, key, token, pick, **params):
-    out = dict.fromkeys(short_links)
+def _per_card(
+    short_links: list[str], key, token, pick, **params
+) -> dict[str, str | None]:
+    out: dict[str, str | None] = dict.fromkeys(short_links)
     if not _creds(key, token):
         return out
     for sl in out:
