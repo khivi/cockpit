@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.18.1](https://github.com/khivi/cockpit/compare/v4.18.0...v4.18.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **spawn:** accept GitHub Enterprise URLs and show TUI spawn failures ([#720](https://github.com/khivi/cockpit/issues/720)) ([879c78c](https://github.com/khivi/cockpit/commit/879c78cd864508dfe5c2ca74db82ffb5373df109))
+
 ## [4.18.0](https://github.com/khivi/cockpit/compare/v4.17.2...v4.18.0) (2026-12-16)
 
 
