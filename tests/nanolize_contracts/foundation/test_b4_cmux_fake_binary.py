@@ -160,7 +160,7 @@ def test_apply_devdone_pill_sets_label_when_ticket_then_clears(fake):
     apply_devdone_pill("workspace:1", "PE-1234")
     set_call = next(c for c in fake.calls() if c[0] == "set-status")
     assert set_call[1] == DEVDONE_KEY
-    assert set_call[2] == "🏁 PE-1234"
+    assert set_call[2] == "🤝 PE-1234"
     assert set_call[set_call.index("--color") + 1] == GREEN
     apply_devdone_pill("workspace:1", None)
     calls = fake.calls()

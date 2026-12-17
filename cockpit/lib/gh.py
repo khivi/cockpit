@@ -321,7 +321,7 @@ def fetch_run_info(
     args = ["run", "view", run_id, "--json", fields]
     if nwo:
         args = ["-R", nwo, *args]
-    result = _gh(args, repo_dir)
+    result = _gh(args, repo_dir, gh_env(host))
     if result.returncode != 0:
         raise RuntimeError(f"gh run view failed: {result.stderr.strip()}")
     return json.loads(result.stdout)
