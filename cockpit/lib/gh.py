@@ -610,12 +610,20 @@ def _untrusted_other(node: dict, pr_author: str) -> bool:
     return node.get("authorAssociation") not in COLLABORATOR_ASSOCIATIONS
 
 
-def _latest_by_reviewer(pr_node: dict, pr_author: str) -> dict[str, dict]:
+_DECISION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
+
+
+def _latest_by_reviewer(
+    pr_node: dict, pr_author: str, states: frozenset[str] | None = None
+) -> dict[str, dict]:
     latest: dict[str, dict] = {}
     for r in pr_node["reviews"]["nodes"]:
         a = r.get("author") or {}
         login = a.get("login")
         if a.get("__typename") == "Bot" or not login or login == pr_author:
+            continue
+        # Only verdict reviews count; COMMENTED/PENDING leave the previous verdict standing.
+        if states is not None and r.get("state") not in states:
             continue
         if not _untrusted_other(r, pr_author):
             latest[login] = r  # API order is chronological
@@ -646,9 +654,6 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
     return unresolved, total
 
 
-_DECISION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
-
-
 def _review_decision(pr_node: dict, pr_author: str) -> str:
     """GitHub's reviewDecision, derived from the reviews when it is null (ruleset-only repos)."""
     reported = pr_node.get("reviewDecision")
@@ -656,24 +661,13 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
         return str(reported)
     verdicts = {
         r.get("state")
-        for r in _latest_by_reviewer_decisions(pr_node, pr_author).values()
+        for r in _latest_by_reviewer(
+            pr_node, pr_author, states=_DECISION_STATES
+        ).values()
     }
     if "CHANGES_REQUESTED" in verdicts:
         return "CHANGES_REQUESTED"
     return "APPROVED" if "APPROVED" in verdicts else "REVIEW_REQUIRED"
-
-
-def _latest_by_reviewer_decisions(pr_node: dict, pr_author: str) -> dict[str, dict]:
-    # Only verdict reviews count; COMMENTED/PENDING leave the previous verdict standing.
-    latest: dict[str, dict] = {}
-    for r in pr_node["reviews"]["nodes"]:
-        a = r.get("author") or {}
-        login = a.get("login")
-        if a.get("__typename") == "Bot" or not login or login == pr_author:
-            continue
-        if not _untrusted_other(r, pr_author) and r.get("state") in _DECISION_STATES:
-            latest[login] = r
-    return latest
 
 
 def _workflow_run(suite: dict) -> tuple[tuple, int] | None:
