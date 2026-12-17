@@ -284,9 +284,12 @@ def build_parser() -> argparse.ArgumentParser:
         _cmd_forget,
         "Delete the on-disk nudge file for a PR (clears rate-limit timer too).",
     )
-    verb("lock", _cmd_lock, "`git worktree lock` this worktree, so close refuses it.", pr=False).add_argument(
-        "--reason", help="Passed to `git worktree lock --reason`."
-    )
+    verb(
+        "lock",
+        _cmd_lock,
+        "`git worktree lock` this worktree, so close refuses it.",
+        pr=False,
+    ).add_argument("--reason", help="Passed to `git worktree lock --reason`.")
     verb("unlock", _cmd_lock, "`git worktree unlock` this worktree.", pr=False)
     return p
 

@@ -289,7 +289,9 @@ def _snoozed_cells(
     )
 
 
-def _status_glyph(*, muted: bool, snoozed: bool, nudge: bool, review: bool = False) -> Text:
+def _status_glyph(
+    *, muted: bool, snoozed: bool, nudge: bool, review: bool = False
+) -> Text:
     # Snooze paints no glyph but still suppresses the bell (a snoozed PR never nudges).
     if muted:
         glyph, style = ICON_PR_MUTED, "yellow"
