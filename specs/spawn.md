@@ -23,6 +23,14 @@
   writes a marker keyed by repo and PR number. The marker carries the error and
   a failure count. A later success deletes it. A spawn without `--pr` writes
   none.
+- [spawn.tui-failure~1] Given a spawn launched from the TUI that exits
+  non-zero, the TUI shows an error toast naming the source and the child's
+  error line. A spawn that succeeds shows no error toast. A spawn without
+  `--pr` still writes no marker.
+- [spawn.ghe-url~1] Given a PR, issue or Actions-run URL on a non-github.com
+  host, `cockpit new` classifies it like its github.com twin. It routes to the
+  configured repo whose origin is that `owner/name` on that host, and the
+  Actions-run fetch states that host.
 - [spawn.failure-payload~1] The slow tick folds the markers into one payload.
   The PR title comes from the list it already holds. A marker whose PR is
   closed or has a worktree is deleted. A repo that did not report keeps its

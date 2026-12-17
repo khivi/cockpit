@@ -2960,7 +2960,7 @@ def test_issue_url_nwo_routes_to_matching_repo(
 
     asked: list[str] = []
 
-    def fake_find(nwo):
+    def fake_find(nwo, host=""):
         asked.append(nwo)
         return {"name": "testrepo", "path": str(cockpit_repo.repo)}
 
@@ -2996,7 +2996,7 @@ def test_issue_url_without_matching_repo_notes_and_falls_back_to_cwd(
     repo from the cwd as if no URL hint existed."""
     import cockpit.spawn as spawn
 
-    monkeypatch.setattr(spawn, "find_repo_by_nwo", lambda nwo: None)
+    monkeypatch.setattr(spawn, "find_repo_by_nwo", lambda nwo, host="": None)
     monkeypatch.chdir(cockpit_repo.repo)
     code, _out, err = spawn_main(["https://github.com/o/r/issues/42"])
     assert (
@@ -3012,7 +3012,7 @@ def test_explicit_repo_wins_over_url_nwo_hint(spawn_main, cockpit_repo, monkeypa
     """--repo is authoritative: the nwo hint is not even looked up."""
     import cockpit.spawn as spawn
 
-    def boom(nwo):
+    def boom(nwo, host=""):
         raise AssertionError("find_repo_by_nwo must not be consulted")
 
     monkeypatch.setattr(spawn, "find_repo_by_nwo", boom)
@@ -3106,3 +3106,103 @@ def test_non_pr_spawn_writes_no_marker(spawn_main, _no_gh_nwo):
     code, _o, _e = spawn_main(["--name", "foo", "--repo", "nonexistent"])
     assert code == 1
     assert spawn_results.iter_pending() == []
+
+
+# ── GitHub Enterprise URLs ─────────────────────────────────────────────────
+
+_GHE_PR = "https://acme.ghe.com/Engineering/widgets/pull/121"
+
+
+@pytest.mark.covers("spawn.ghe-url~1")
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (_GHE_PR, ("pr", "121", "Engineering/widgets")),
+        ("https://x.ghe.com/O/r/issues/5", ("gh-issue", "5", "O/r")),
+        ("https://x.ghe.com/O/r/actions/runs/12/job/34", ("actions", "12:34", "O/r")),
+        ("https://git.corp.example/O/r/pull/3", ("pr", "3", "O/r")),
+    ],
+)
+def test_ghe_urls_classify_like_github_com(url, expected):
+    assert detect_source(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("url", "mode"),
+    [
+        ("https://gitlab.com/g/p/-/merge_requests/4", "branch"),
+        ("https://acme.atlassian.net/browse/PE-1", "linear"),
+    ],
+)
+def test_non_github_shapes_are_not_github_sources(url, mode):
+    assert detect_source(url)[0] == mode
+
+
+@pytest.mark.covers("spawn.ghe-url~1")
+def test_ghe_pr_url_routes_on_its_host(spawn_main, cockpit_repo, monkeypatch, tmp_path):
+    import cockpit.spawn as spawn
+
+    asked: list = []
+
+    def fake_find(nwo, host=""):
+        asked.append((nwo, host))
+        return {"name": "testrepo", "path": str(cockpit_repo.repo)}
+
+    monkeypatch.setattr(spawn, "find_repo_by_nwo", fake_find)
+    monkeypatch.chdir(tmp_path)
+    spawn_main([_GHE_PR])
+    assert asked == [("Engineering/widgets", "acme.ghe.com")]
+
+
+@pytest.mark.covers("spawn.ghe-url~1")
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        ("https://x.ghe.com/owner/repo/actions/runs/12345", "x.ghe.com"),
+        ("https://github.com/owner/repo/actions/runs/12345", ""),
+        ("https://www.github.com/owner/repo/actions/runs/12345", ""),
+    ],
+)
+def test_actions_run_fetch_states_the_url_host(spawn_main, monkeypatch, url, host):
+    import cockpit.spawn as spawn
+
+    seen: dict = {}
+
+    def fake_fetch(run_id, *a, **kw):
+        seen.update(kw)
+        return _actions_run_info()
+
+    monkeypatch.setattr(spawn, "fetch_run_info", fake_fetch)
+    code, _out, err = spawn_main([url, "--repo", "testrepo"])
+    assert code == 0, err
+    assert seen == {"nwo": "owner/repo", "host": host}
+
+
+# ── result file for a TUI-launched spawn ───────────────────────────────────
+
+
+@pytest.mark.covers("spawn.tui-failure~1")
+def test_failed_spawn_writes_its_error_to_the_result_file(
+    monkeypatch, cockpit_repo, tmp_path
+):
+    import cockpit.spawn as spawn
+    from cockpit.lib import spawn_results
+
+    result = tmp_path / "result.txt"
+    monkeypatch.setenv(spawn.SPAWN_RESULT_ENV, str(result))
+    assert spawn.main(["some-branch", "--repo", "no-such-repo"]) == 1
+    assert "no-such-repo" in result.read_text()
+    assert spawn_results.iter_pending() == []  # no --pr, no marker
+
+
+def test_succeeded_spawn_leaves_the_result_file_empty(
+    spawn_main, monkeypatch, tmp_path
+):
+    import cockpit.spawn as spawn
+
+    result = tmp_path / "result.txt"
+    result.write_text("")
+    monkeypatch.setenv(spawn.SPAWN_RESULT_ENV, str(result))
+    code, _out, err = spawn_main(["fresh-branch", "--repo", "testrepo"])
+    assert code == 0, err
+    assert result.read_text() == ""

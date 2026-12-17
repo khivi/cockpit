@@ -1167,6 +1167,87 @@ async def test_new_key_opens_text_box(monkeypatch, tmp_path):
         assert isinstance(app.screen, NewWorkspaceScreen)
 
 
+class _ExitedProc:
+    """A `Popen` stand-in for a spawn child that already exited with `rc`."""
+
+    def __init__(self, rc: int = 0) -> None:
+        self.rc = rc
+
+    def wait(self) -> int:
+        return self.rc
+
+
+def _run_launch(monkeypatch, rc: int, error: str) -> tuple[list, list, dict]:
+    """Drive `_launch_spawn` synchronously against a child that writes `error` to
+    its result file and exits `rc`. Returns (notifications, severities, env)."""
+    seen: dict = {}
+
+    def fake_popen(cmd, **kw):
+        from cockpit.spawn import SPAWN_RESULT_ENV
+
+        seen["env"] = kw["env"]
+        Path(kw["env"][SPAWN_RESULT_ENV]).write_text(error)
+        return _ExitedProc(rc)
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    app, _ = _make_app()
+    notified: list = []
+    severities: list = []
+
+    def fake_notify(self, m, *, severity="information", timeout=4.0):
+        notified.append(m)
+        severities.append(severity)
+
+    monkeypatch.setattr(CockpitApp, "_notify", fake_notify)
+    monkeypatch.setattr(app, "call_from_thread", lambda fn, *a, **k: None)
+    CockpitApp._launch_spawn.__wrapped__(app, "https://x.ghe.com/O/r/pull/1", None)  # type: ignore[attr-defined]
+    return notified, severities, seen["env"]
+
+
+@pytest.mark.covers("spawn.tui-failure~1")
+def test_a_failed_tui_spawn_toasts_its_error(monkeypatch):
+    from cockpit.spawn import SPAWN_RESULT_ENV
+
+    notified, severities, env = _run_launch(monkeypatch, 1, "ERR not a valid branch")
+    assert severities[-1] == "error"
+    assert "https://x.ghe.com/O/r/pull/1" in notified[-1]
+    assert "ERR not a valid branch" in notified[-1]
+    assert not Path(env[SPAWN_RESULT_ENV]).exists()
+
+
+@pytest.mark.covers("spawn.tui-failure~1")
+def test_a_succeeded_tui_spawn_toasts_no_error(monkeypatch):
+    from cockpit.spawn import SPAWN_RESULT_ENV
+
+    _notified, severities, env = _run_launch(monkeypatch, 0, "")
+    assert "error" not in severities
+    assert not Path(env[SPAWN_RESULT_ENV]).exists()
+
+
+def test_a_failed_tui_spawn_without_an_error_line_names_the_log(monkeypatch):
+    notified, severities, _env = _run_launch(monkeypatch, 2, "")
+    assert severities[-1] == "error"
+    assert "exit 2" in notified[-1] and "spawn.log" in notified[-1]
+
+
+async def test_a_ghe_issue_url_routes_on_its_own_host(monkeypatch):
+    app, _ = _make_app()
+    launched: list = []
+    asked: list = []
+    monkeypatch.setattr(
+        CockpitApp, "_launch_spawn", lambda self, s, cwd: launched.append(s)
+    )
+
+    def fake_find(nwo, host=""):
+        asked.append((nwo, host))
+        return {"name": "widgets"}
+
+    monkeypatch.setattr("cockpit.lib.config.find_repo_by_nwo", fake_find)
+    app._start_ticket("https://acme.ghe.com/acme/widgets/issues/77")
+    assert asked == [("acme/widgets", "acme.ghe.com")]
+    assert launched == ["https://acme.ghe.com/acme/widgets/issues/77 --repo widgets"]
+
+
 @pytest.mark.covers("spawn.survives-upgrade~1")
 async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
     # Submitting the box fires `cockpit new` via module dispatch detached (cwd =
@@ -1180,7 +1261,7 @@ async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
     def fake_popen(cmd, **kwargs):
         launched["cmd"] = cmd
         launched["cwd"] = kwargs.get("cwd")
-        return object()
+        return _ExitedProc()
 
     monkeypatch.setattr("subprocess.Popen", fake_popen)
     monkeypatch.setattr("cockpit.tui.app.stable_python", lambda: "/opt/stable/python")
@@ -1214,7 +1295,7 @@ async def test_new_box_cancel_does_not_spawn(monkeypatch, tmp_path):
 
     def _fake_popen(cmd, **k):
         launched.append(cmd)
-        return object()
+        return _ExitedProc()
 
     monkeypatch.setattr("subprocess.Popen", _fake_popen)
     app, _ = _make_app()
@@ -1261,7 +1342,7 @@ async def test_new_box_selected_repo_becomes_spawn_cwd(monkeypatch, tmp_path):
     launched: dict = {}
     monkeypatch.setattr(
         "subprocess.Popen",
-        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or object(),
+        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or _ExitedProc(),
     )
     app, _ = _make_app()
     async with app.run_test() as pilot:
@@ -1315,7 +1396,7 @@ async def test_new_box_sinks_parked_repos_and_unhides_on_spawn(monkeypatch, tmp_
     launched: dict = {}
     monkeypatch.setattr(
         "subprocess.Popen",
-        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or object(),
+        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or _ExitedProc(),
     )
     toggle_hidden(repo_b)
 
@@ -1901,7 +1982,7 @@ async def test_new_box_no_worktree_repo_spawns_named_checkout(monkeypatch, tmp_p
     launched: dict = {}
     monkeypatch.setattr(
         "subprocess.Popen",
-        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or object(),
+        lambda cmd, **kw: launched.update(cmd=cmd, cwd=kw.get("cwd")) or _ExitedProc(),
     )
     app, _ = _make_app()
     async with app.run_test() as pilot:
@@ -4117,7 +4198,8 @@ async def test_a_github_issue_url_routes_on_its_own_repo(monkeypatch):
         CockpitApp, "_launch_spawn", lambda self, s, cwd: launched.append(s)
     )
     monkeypatch.setattr(
-        "cockpit.lib.config.find_repo_by_nwo", lambda nwo: {"name": "widgets"}
+        "cockpit.lib.config.find_repo_by_nwo",
+        lambda nwo, host="": {"name": "widgets"},
     )
     app._start_ticket("https://github.com/acme/widgets/issues/77")
     assert launched == ["https://github.com/acme/widgets/issues/77 --repo widgets"]
@@ -4131,7 +4213,9 @@ async def test_a_github_issue_url_for_an_unconfigured_repo_refuses(monkeypatch):
         CockpitApp, "_launch_spawn", lambda self, s, cwd: launched.append(s)
     )
     monkeypatch.setattr(CockpitApp, "_notify", lambda self, m, **k: notified.append(m))
-    monkeypatch.setattr("cockpit.lib.config.find_repo_by_nwo", lambda nwo: None)
+    monkeypatch.setattr(
+        "cockpit.lib.config.find_repo_by_nwo", lambda nwo, host="": None
+    )
     app._start_ticket("https://github.com/acme/widgets/issues/77")
     assert launched == []
     assert "acme/widgets" in notified[0] and "press n" in notified[0]

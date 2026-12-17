@@ -1422,3 +1422,17 @@ def test_repo_identity_takes_the_host_from_gh_not_the_remote_text(url, fallback,
         assert repo_identity(Path("/tmp/wt")) == ("Eng", "pkg", host)
         assert repo_nwo(Path("/tmp/wt")) == ("Eng", "pkg")
     assert fb.called is (not url)
+
+
+@pytest.mark.parametrize(("host", "env_host"), [("x.ghe.com", "x.ghe.com"), ("", None)])
+def test_fetch_run_info_states_its_host(host, env_host):
+    from cockpit.lib.gh import fetch_run_info
+
+    with patch(
+        "cockpit.lib.gh.subprocess.run", return_value=_completed('{"databaseId": 1}')
+    ) as run:
+        assert fetch_run_info("1", nwo="O/r", host=host) == {"databaseId": 1}
+    argv = run.call_args.args[0]
+    assert argv[:3] == ["gh", "-R", "O/r"]
+    env = run.call_args.kwargs["env"]
+    assert (env or {}).get("GH_HOST") == env_host
