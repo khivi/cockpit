@@ -1,1 +1,1 @@
-"""TUI widgets: header countdowns, workspace cards."""
+"""TUI widgets."""

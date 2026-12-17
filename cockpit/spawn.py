@@ -107,7 +107,6 @@ import contextlib
 import os
 import re
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 from cockpit.lib import action_log, spawn_results
@@ -134,9 +133,7 @@ from cockpit.lib.config import (
     ticket_mcp_server,
     trello_boards,
 )
-from cockpit.lib.config import (
-    use_slack as cfg_use_slack,
-)
+from cockpit.lib.config import use_slack as cfg_use_slack
 from cockpit.lib.daemon_signal import kick_running
 from cockpit.lib.gh import (
     fetch_pr_info,
@@ -162,16 +159,10 @@ from cockpit.lib.git import (
     url_host,
     worktree_for_branch,
 )
-from cockpit.lib.github_issues import (
-    GITHUB_ISSUE_SHORTHAND_RE,
-    add_label,
-)
+from cockpit.lib.github_issues import GITHUB_ISSUE_SHORTHAND_RE, add_label
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
 from cockpit.lib.jira import JIRA_ISSUE_URL_RE
-from cockpit.lib.linear import (
-    LINEAR_ISSUE_URL_RE,
-    LINEAR_RE_CI,
-)
+from cockpit.lib.linear import LINEAR_ISSUE_URL_RE, LINEAR_RE_CI
 from cockpit.lib.prompts import claude_command, review_lead, split_prompt_prefix
 from cockpit.lib.registry import register_cwd
 from cockpit.lib.slack import SLACK_URL_RE, slack_seed
@@ -186,32 +177,13 @@ def _die(msg: str, code: int = 1) -> int:
 
 
 def _narrow_candidates(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
-    """Stage two of the two-stage route: the paid tiebreak, applied only to a
-    still-ambiguous set.
-
-    Split out from `_route_by_ticket` so a caller can have the surviving *set*
-    rather than only the verdict — the ticket inbox offers those survivors as a
-    picker, and re-deriving them would let the offer disagree with the route.
-    A single match still never pays a fetch, and `narrow_repos` never narrows to
-    zero.
-    """
-    if len(candidates) > 1:
-        provider = provider_for(cfg, candidates[0])
-        if provider is not None:
-            return provider.narrow_repos(ref, candidates, cfg)
+    """Paid second stage, run only on an ambiguous set; the TUI picker shares the result."""
+    if len(candidates) > 1 and (provider := provider_for(cfg, candidates[0])) is not None:
+        return provider.narrow_repos(ref, candidates, cfg)
     return candidates
 
 
 def _route_by_ticket(ref: str, candidates: list[dict], cfg: dict) -> str | None:
-    """The name of the repo ticket `ref` routes to, or None when the candidate set
-    can't be reduced to exactly one (caller falls back to cwd discovery).
-
-    The caller supplies whatever its free, offline first stage matched —
-    `find_repos_by_ticket_key` for a Linear team / Jira project key, the repos
-    declaring a `tickets.board` for a Trello card (whose short link carries
-    nothing to match on). >1 survivors print the ambiguity note exactly as an
-    un-narrowed set would.
-    """
     candidates = _narrow_candidates(ref, candidates, cfg)
     if len(candidates) == 1:
         return str(candidates[0]["name"])
@@ -229,28 +201,11 @@ def _route_by_ticket(ref: str, candidates: list[dict], cfg: dict) -> str | None:
 
 
 def ticket_repo_candidates(mode: str, value: str, cfg: dict) -> list[dict]:
-    """The repos a ticket in `mode` could route to — stage one of the two-stage
-    route, free and offline, per provider.
-
-    One function because three callers must ask the identical question: `cockpit
-    new`, which may fall back to cwd discovery when the set can't be reduced;
-    the TUI's ticket inbox, which may not — it names no repo, so its cwd is the
-    *daemon's* and a fallback lands the worktree in whatever repo the daemon
-    happens to be standing in; and that inbox's routing markers, which paint the
-    same verdict a row ahead of the keypress. `route_ticket_repos` is the
-    inbox's entry point, `app._ticket_routes` the markers'.
-    """
+    """Free, offline first stage. Trello: opting in means declaring `tickets.board`.
+    Linear/Jira: gated on a provider on the candidates (a global-only check misses org/repo blocks)."""
     if mode == "trello":
-        # A card short link carries no board, project or key prefix, so there is
-        # no free match to gate the fetch on — declaring `tickets.board` IS the
-        # opt-in, and with none declared the set is empty and no network is used.
         return [r for r in cfg.get("repos", []) if trello_boards(cfg, r)]
     if mode == "linear":
-        # `tickets.keys` serves Linear *and* Jira. Gated on a provider being
-        # configured on the **candidates**, not globally: a provider declared per
-        # repo or on a shared `orgs` block is invisible to a bare
-        # `provider_for(cfg)`, which switched routing off for exactly the configs
-        # that most need it.
         cands = find_repos_by_ticket_key(value)
         if any(provider_for(cfg, r) is not None for r in cands):
             return cands
@@ -258,45 +213,28 @@ def ticket_repo_candidates(mode: str, value: str, cfg: dict) -> list[dict]:
 
 
 def route_ticket_repos(source: str) -> list[str]:
-    """Every repo name ticket `source` could route to, after both stages.
-
-    The whole of `cockpit new`'s ticket routing, minus the cwd fallback, exposed
-    for the one caller that has no meaningful cwd to fall back to. May pay one
-    provider `narrow_repos` round-trip, so call it off the UI thread.
-
-    The *set*, not the verdict, because the two ends of an ambiguity read
-    differently: one name routes, none means nothing claims the ticket and the
-    caller must refuse, and several is the case the ticket inbox answers with a
-    picker. Collapsing those last two to None (as this returned before) left the
-    picker re-deriving candidates the route had already narrowed, which is how
-    an offer and a route come to disagree.
-    """
+    """Every repo name a ticket could route to, with no cwd fallback; may do a network round-trip."""
     cfg = load_config()
-    mode, value, _nwo_hint = detect_source(source)
+    mode, value, _ = detect_source(source)
     cands = _narrow_candidates(value, ticket_repo_candidates(mode, value, cfg), cfg)
     return [str(c["name"]) for c in cands if c.get("name")]
 
 
 def _repo_names() -> list[str]:
-    """Names of all configured repos, in config order."""
     return [r.get("name", "") for r in load_config().get("repos", []) if r.get("name")]
 
 
 def _format_configured_repos(names: list[str]) -> str:
-    """`"<n1>, <n2> (+K more)"` from a list of repo names, capped at 10. Empty if no names."""
     if not names:
         return ""
-    listed = ", ".join(names[:10])
     more = f" (+{len(names) - 10} more)" if len(names) > 10 else ""
-    return f"{listed}{more}"
+    return f"{', '.join(names[:10])}{more}"
 
 
 def _unknown_repo_msg(name: str) -> str:
     listed = _format_configured_repos(_repo_names())
     if listed:
-        return (
-            f"--repo {name!r}: no configured repo with that name. Configured: {listed}."
-        )
+        return f"--repo {name!r}: no configured repo with that name. Configured: {listed}."
     return (
         f"--repo {name!r}: no configured repo with that name, and no repos "
         f"are configured. Run `cockpit new` from inside a "
@@ -311,13 +249,9 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("positional", nargs="?", metavar="branch|PR|url")
-    p.add_argument("--branch")
-    p.add_argument("--cwd")
-    p.add_argument("--name")
-    p.add_argument("--pr")
-    p.add_argument(
-        "--repo", help="target a configured repo by name (skips cwd-based discovery)"
-    )
+    for flag in ("--branch", "--cwd", "--name", "--pr"):
+        p.add_argument(flag)
+    p.add_argument("--repo", help="target a configured repo by name (skips cwd-based discovery)")
     p.add_argument(
         "--skill",
         help="spawn workspace running a global or repo skill (no worktree, no branch)",
@@ -352,16 +286,12 @@ def build_parser() -> argparse.ArgumentParser:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = build_parser()
     raw = sys.argv[1:] if argv is None else argv
+    addendum = None
     if "--" in raw:
         idx = raw.index("--")
-        pre, post = raw[:idx], raw[idx + 1 :]
-        addendum = " ".join(post).strip() or None
-    else:
-        pre, addendum = raw, None
-    args = p.parse_args(pre)
+        raw, addendum = raw[:idx], " ".join(raw[idx + 1 :]).strip() or None
+    args = p.parse_args(raw)
     if args.context == "":
-        # Bare `--context`: the summary was never written. Fail loudly rather
-        # than spawning a workspace that silently inherits nothing.
         p.error(
             "--context with no text: run /cockpit-new (which writes the session "
             "summary for you), or pass the summary yourself: --context '<text>'"
@@ -381,40 +311,11 @@ _ISSUE_URL_RE = re.compile(
 
 
 def detect_source(value: str) -> tuple[str, str, str | None]:
-    """Classify positional into (mode, resolved_value, nwo_hint).
-
-    `nwo_hint` is `<owner>/<repo>` when a full GitHub URL was parsed, on
-    github.com or a GHE host (`git.url_host` gives the host), else None. The
-    caller uses it to route the spawn to the right configured repo when invoked
-    from outside its tree.
-
-    Modes:
-      - `pr`      : GitHub PR URL or `#N`. Bare integers stay `branch`.
-      - `gh-issue`: GitHub issue URL, or the `i#N` / `gh#N` shorthand. `value`
-                    is the issue number; `nwo_hint` is `<owner>/<repo>` for the
-                    URL form (the shorthand carries no repo, routed via --repo/cwd).
-                    A bare `#N` stays `pr` (PRs and issues share a number space).
-      - `actions` : GitHub Actions run URL (optionally job-scoped).
-                    `value` is `<run_id>` or `<run_id>:<job_id>`.
-      - `slack`   : Slack message/thread permalink. `value` is the URL verbatim
-                    (the spawned Claude reads the thread via the Slack MCP).
-      - `trello`  : Trello card URL (`trello.com/c/<shortLink>`). `value` is the
-                    URL verbatim (the spawned Claude reads the card via the
-                    Trello MCP; the branch is a codename, like `slack`).
-      - `linear`  : whole positional matches `[A-Z]{2,6}-\\d+` (case-insensitive),
-                    or a Linear / Jira issue URL — the key is pulled out of the
-                    path, so a URL needs no shape guard and covers keys the bare
-                    form can't (`R2D2-7`). Normalised to uppercase in `value`.
-                    Jira shares this mode: the keys have the same shape and the
-                    active provider picks the prompt (see the `mode == "linear"`
-                    branch in `main`).
-      - `branch`  : anything else; local/remote/new resolved by create_worktree.
-    """
-    m = re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value)
-    if m:
+    """`(mode, resolved_value, nwo_hint)`. `#N` is a PR, bare N a branch, `i#N`/`gh#N` an issue;
+    Linear and Jira keys share `linear` mode (the repo's provider picks the prompt)."""
+    if m := re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value):
         return "pr", m.group(2), m.group(1)
-    m = _ISSUE_URL_RE.fullmatch(value)
-    if m:
+    if m := _ISSUE_URL_RE.fullmatch(value):
         return "gh-issue", m.group(2), m.group(1)
     m = re.match(
         rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/actions/runs/(\d+)"
@@ -428,11 +329,9 @@ def detect_source(value: str) -> tuple[str, str, str | None]:
         return "slack", value, None
     if TRELLO_CARD_URL_RE.match(value):
         return "trello", value, None
-    m = LINEAR_ISSUE_URL_RE.match(value) or JIRA_ISSUE_URL_RE.match(value)
-    if m:
+    if m := LINEAR_ISSUE_URL_RE.match(value) or JIRA_ISSUE_URL_RE.match(value):
         return "linear", m.group(1).upper(), None
-    m = GITHUB_ISSUE_SHORTHAND_RE.fullmatch(value)
-    if m:
+    if m := GITHUB_ISSUE_SHORTHAND_RE.fullmatch(value):
         return "gh-issue", m.group(1), None
     if re.fullmatch(r"#\d+", value):
         return "pr", value.lstrip("#"), None
@@ -442,199 +341,71 @@ def detect_source(value: str) -> tuple[str, str, str | None]:
 
 
 def _pr_author(pr_info: dict) -> str:
-    """Login of a PR's author, or "unknown" when the author object is null/absent.
-
-    `gh`'s PR JSON can carry `author: null` (deleted account), so guard the
-    nested lookup rather than assuming a dict.
-    """
     return str((pr_info.get("author") or {}).get("login", "unknown"))
 
 
 def _foreign_tree(wt: Path) -> bool:
-    """Trust for `--cwd` / `--skill`, which name a directory, not a branch. A
-    git checkout on a branch is asked about like any head. A non-git dir or a
-    detached head has no PR to be someone else's."""
+    """For `--cwd`/`--skill`: a non-git dir or detached head has no PR to be foreign."""
     branch = current_branch(wt)
-    if not branch:
-        return False
-    return head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
+    return bool(branch) and head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
 
 
 def _untrusted_head(pr_info: dict | None, me: str) -> bool:
-    """Whether the checked-out PR head is someone else's, so its project
-    `.claude/` settings and hooks must not load.
-
-    Fails closed: an empty `me` (login unresolvable) counts as untrusted,
-    because a wrong "mine" runs the head's hooks with the user's credentials.
-    """
-    if pr_info is None:
-        return False
-    return not me or _pr_author(pr_info).casefold() != me.casefold()
+    """Fails closed: an unresolvable login counts as untrusted."""
+    return pr_info is not None and (not me or _pr_author(pr_info).casefold() != me.casefold())
 
 
 def _pr_fields(pr_info: dict) -> tuple[str, int, str]:
-    """`(author, number, title)` from a PR payload, with `title` falling back to
-    `PR #<n>`. The shared unpack for the plan-only + review context blocks.
-
-    (`_actions_prompt` keeps its own title handling — it wants an empty default,
-    not the `PR #<n>` one — so it reads `author`/`number` directly.)
-    """
     number = pr_info["number"]
-    title = pr_info.get("title") or f"PR #{number}"
-    return _pr_author(pr_info), number, title
+    return _pr_author(pr_info), number, pr_info.get("title") or f"PR #{number}"
 
 
 def _scenario_prompt(name: str, **fields: object) -> str:
-    """Render a source-fetch first-turn template, auto-filling the shared
-    plan tail every such template ends with. Centralizes the one constant slot
-    so the Linear / GitHub-issue / Slack / Actions builders don't each repeat it.
-    """
     return render(name, plan_tail=render("plan_tail"), **fields)
 
 
 def _linear_prompt(branch: str, identifier: str) -> str:
-    """First-turn prompt that delegates Linear ticket fetch to the Linear MCP
-    and then renames the branch to include the ticket title slug.
-
-    Cockpit does not call the Linear API itself: spawn creates the worktree
-    on `<prefix><id-lower>` (e.g. `khivi/pe-1234`) and Claude does both the
-    ticket fetch and the post-fetch `git branch -m` to `<prefix><id-lower>-<title-slug>`.
-    Workspace name + worktree directory stay on the original short slug;
-    cockpit's reconciliation re-reads `git worktree list` each cycle, so the
-    rename surfaces in the `cockpit watch` table without further action.
-
-    Prose lives in ``cockpit/prompts/linear.txt`` (see `cockpit.lib.templates`).
-    """
     return _scenario_prompt("linear", branch=branch, identifier=identifier)
 
 
 def _jira_prompt(branch: str, identifier: str) -> str:
-    """First-turn prompt that delegates Jira issue fetch to the Atlassian/Jira
-    MCP and then renames the branch to include the issue summary slug.
-
-    The Jira analog of `_linear_prompt`: cockpit doesn't call the Jira API at
-    spawn time — spawn creates the worktree on `<key-lower>` (e.g. `proj-123`) and
-    the spawned Claude does the MCP fetch and the post-fetch `git branch -m` to
-    `<key-lower>-<summary-slug>`. The daemon's direct REST calls (the `devdone=`
-    pill, the merge transition) are a separate, headless path. Prose lives in
-    ``cockpit/prompts/jira.txt`` (see `cockpit.lib.templates`).
-    """
     return _scenario_prompt("jira", branch=branch, identifier=identifier)
 
 
 def _issue_ref(number: str, nwo: str | None) -> str:
-    """`owner/repo#N` when the source carried a repo, else the bare `#N`."""
     return f"{nwo}#{number}" if nwo else f"#{number}"
 
 
 def _github_issue_prompt(branch: str, number: str, nwo: str | None) -> str:
-    """First-turn prompt for a GitHub-issue source (`tickets: github`).
-
-    The GitHub analog of `_linear_prompt`, but the transport is the `gh` CLI
-    (already authenticated) rather than an MCP — so there's no retry-on-handshake
-    dance, just `gh issue view`. spawn creates the worktree on `issue-<N>` and the
-    spawned Claude reads the issue, then renames the branch to
-    `issue-<N>-<title-slug>` and the workspace to the same slug. cockpit re-reads
-    `git worktree list` each cycle, so the rename surfaces in `cockpit watch`.
-    """
-    issue_ref = _issue_ref(number, nwo)
-    view_cmd = (
-        f"gh issue view {number} --repo {nwo}" if nwo else f"gh issue view {number}"
-    )
+    view_cmd = f"gh issue view {number} --repo {nwo}" if nwo else f"gh issue view {number}"
     return _scenario_prompt(
-        "github_issue", branch=branch, issue_ref=issue_ref, view_cmd=view_cmd
+        "github_issue", branch=branch, issue_ref=_issue_ref(number, nwo), view_cmd=view_cmd
     )
 
 
 def _slack_prompt(branch: str, url: str, *, mcp_fetch: bool) -> str:
-    """First-turn prompt for a Slack-thread source.
-
-    Cockpit never calls the Slack API itself: spawn creates the worktree on a
-    deterministic codename branch (e.g. `khivi/cosmic-otter`) and the spawned
-    Claude reads the thread via the Slack MCP, derives the task, and — when
-    `mcp_fetch` — renames the branch + workspace to append a topic slug:
-    `cosmic-otter` → `cosmic-otter-fix-oauth-retry`. The codename survives as the
-    prefix (the "something cool" part) and the slug makes the worktree
-    discoverable. Mirrors `_linear_prompt`'s fetch-then-rename shape.
-
-    `mcp_fetch` is just `use_slack` (no `claude mcp list` pre-flight — that probe
-    is unreliable for managed connectors; see `cockpit.lib.slack`). It gates the
-    explicit fetch + rename steps, whose own retry-then-STOP logic handles a
-    genuinely absent connector in-session. When False the prompt still carries
-    the URL so the thread is available as context (read it best-effort, no
-    rename) — the URL is the whole point of a Slack source, so it is always
-    seeded regardless of the flag.
-
-    The two modes are two templates — ``cockpit/prompts/slack_fetch.txt`` (the
-    fetch + rename steps) and ``slack_context.txt`` (read-for-context only).
-    """
-    name = "slack_fetch" if mcp_fetch else "slack_context"
-    return _scenario_prompt(name, branch=branch, url=url)
+    return _scenario_prompt("slack_fetch" if mcp_fetch else "slack_context", branch=branch, url=url)
 
 
 def _trello_prompt(branch: str, url: str) -> str:
-    """First-turn prompt for a Trello-card source (`tickets: trello`).
-
-    Cockpit never calls the Trello API at spawn time: a card URL carries no
-    human-readable name, so spawn creates the worktree on a deterministic
-    codename branch (e.g. `khivi/cosmic-otter`, seeded from the card's short
-    link so re-spawning the same URL is idempotent) and the spawned Claude reads
-    the card via the official Trello MCP, then renames the branch + workspace to
-    append a topic slug (`cosmic-otter` → `cosmic-otter-fix-oauth`). The daemon's
-    direct REST calls (the `devdone=` pill, the merge move) are a separate,
-    headless path. Mirrors `_slack_prompt`'s codename-then-rename shape and
-    `_jira_prompt`'s MCP retry-then-STOP handling — no `claude mcp list`
-    pre-flight (that probe is unreliable for managed connectors). Prose lives in
-    ``cockpit/prompts/trello.txt``.
-    """
     return _scenario_prompt("trello", branch=branch, url=url)
 
 
-# (detect_source mode, resolved `repo_tickets` provider) → first-turn prompt.
-# Two dimensions, not one, because neither alone decides: `linear` mode covers
-# both Linear and Jira (their identifiers share the `[A-Z]{2,6}-N` shape, so
-# `detect_source` can't tell them apart and the provider must), while a Trello
-# card URL is unambiguous as a *source* yet still only gets its MCP fetch prompt
-# when the target repo actually tracks work in Trello. A missing pair is not an
-# error — it's the plan-only fallback, which seeds the bare ticket ref instead.
-# Add a provider by adding its pair here, never by branching on a provider name
-# at the call site.
-_TICKET_PROMPTS: dict[tuple[str, str], Callable[[str, str, str | None], str]] = {
+# (detect_source mode, repo's ticket provider) -> prompt; a missing pair falls back to plan-only.
+_TICKET_PROMPTS = {
     ("trello", "trello"): lambda branch, value, nwo: _trello_prompt(branch, value),
-    ("gh-issue", "github"): lambda branch, value, nwo: _github_issue_prompt(
-        branch, value, nwo
-    ),
+    ("gh-issue", "github"): _github_issue_prompt,
     ("linear", "linear"): lambda branch, value, nwo: _linear_prompt(branch, value),
     ("linear", "jira"): lambda branch, value, nwo: _jira_prompt(branch, value),
 }
 
 
 def _repo_entry_or_none(repo_name: str | None) -> dict | None:
-    """The resolved repo config entry, or None — the non-raising form of
-    `select_repo` (used for best-effort reads like the start-label lookup, where
-    an unknown repo should just skip, not abort the spawn)."""
-    if repo_name:
-        return find_repo_by_name(repo_name)
-    return discover_repo()
+    return find_repo_by_name(repo_name) if repo_name else discover_repo()
 
 
 def _unhide_spawn_target(wt: Path | None) -> None:
-    """Spawning into a parked repo un-parks it.
-
-    Parking is dormancy, not just invisibility: `cycle_all` skips a parked repo
-    entirely, so the worktree this run just created would get no workspace
-    reconcile, no pills and no nudge — the `kick_running` below would reconcile
-    nothing. Asking for a workspace there is the plainest possible statement
-    that the repo isn't dormant any more, so the park ends here.
-
-    Keyed off the spawn target's own **main worktree**, which is the same
-    resolved path `hidden.py` stores, so one call covers every mode (branch, PR,
-    `--cwd`, `--skill`) without re-deriving which config entry was routed to. The
-    `load_hidden()` test comes first so the ordinary nothing-parked run pays a
-    JSON read rather than a `git worktree list`. A `--cwd` outside any git repo
-    resolves to None and is skipped, as is one in an unregistered repo (it can't
-    be in the parked set).
-    """
+    """A parked repo is skipped by the daemon, so spawning into one ends the park."""
     if wt is None or not load_hidden():
         return
     repo_root = main_worktree_path(wt)
@@ -645,12 +416,10 @@ def _unhide_spawn_target(wt: Path | None) -> None:
 
 def select_repo(repo_name: str | None) -> dict:
     if repo_name:
-        repo_cfg = find_repo_by_name(repo_name)
-        if repo_cfg is None:
+        if (repo_cfg := find_repo_by_name(repo_name)) is None:
             raise ValueError(_unknown_repo_msg(repo_name))
         return repo_cfg
-    repo_cfg = discover_repo()
-    if repo_cfg is None:
+    if (repo_cfg := discover_repo()) is None:
         listed = _format_configured_repos(_repo_names())
         hint = f" Configured repos: {listed}." if listed else ""
         raise ValueError(
@@ -661,16 +430,14 @@ def select_repo(repo_name: str | None) -> dict:
 
 
 def _bump_until_free(repo: Path, branch: str) -> str:
-    """Append -2/-3/... to `branch` until it does not exist locally, remotely,
-    or as a worktree. Used by `--name` to guarantee a fresh branch."""
-    if not (branch_exists(repo, branch) or worktree_for_branch(repo, branch)):
-        return branch
-    i = 2
-    while True:
-        cand = f"{branch}-{i}"
-        if not (branch_exists(repo, cand) or worktree_for_branch(repo, cand)):
-            return cand
+    def taken(b: str) -> bool:
+        return bool(branch_exists(repo, b) or worktree_for_branch(repo, b))
+
+    cand, i = branch, 1
+    while taken(cand):
         i += 1
+        cand = f"{branch}-{i}"
+    return cand
 
 
 def resolve_worktree(
@@ -691,95 +458,50 @@ def resolve_worktree(
     if not branch:
         raise ValueError("need <branch> or --pr <num>")
 
+    def fresh_path(b: str) -> Path:
+        return collision_free(repo.parent / slugify(b.rsplit("/", 1)[-1]))
+
     if from_name:
         if branch_prefix and "/" not in branch:
             branch = f"{branch_prefix}{branch}"
-        prefixed = branch
-        branch = _bump_until_free(repo, branch)
-        if branch != prefixed:
-            print(
-                f"note: branch bumped to {branch} (requested name collided)",
-                file=sys.stderr,
-            )
-        wt = collision_free(repo.parent / slugify(branch.rsplit("/", 1)[-1]))
-        branch = create_new_branch_worktree(repo, branch, wt, base=base)
-        return wt, branch, False
+        requested, branch = branch, _bump_until_free(repo, branch)
+        if branch != requested:
+            print(f"note: branch bumped to {branch} (requested name collided)", file=sys.stderr)
+        wt = fresh_path(branch)
+        return wt, create_new_branch_worktree(repo, branch, wt, base=base), False
 
     existing = worktree_for_branch(repo, branch)
     if existing is None and branch_prefix and "/" not in branch:
-        prefixed = f"{branch_prefix}{branch}"
-        existing = worktree_for_branch(repo, prefixed)
+        existing = worktree_for_branch(repo, f"{branch_prefix}{branch}")
         if existing is not None:
-            branch = prefixed
+            branch = f"{branch_prefix}{branch}"
     if existing is not None:
         return existing, branch, True
 
-    wt = collision_free(repo.parent / slugify(branch.rsplit("/", 1)[-1]))
-    branch = create_worktree(
-        repo, branch, wt, base=base, pr_num=pr_num, branch_prefix=branch_prefix
-    )
+    wt = fresh_path(branch)
+    branch = create_worktree(repo, branch, wt, base=base, pr_num=pr_num, branch_prefix=branch_prefix)
     return wt, branch, False
 
 
 def resolve_skill(name: str, repo_name: str | None) -> tuple[Path, str]:
-    """Locate a skill and return (workspace_cwd, claude_prompt).
-
-    Skill-file lookup order (global always wins):
-      1. ~/.claude/skills/<name>/skill.md
-      2. <repo>/.claude/skills/<name>/skill.md (only when --repo was given)
-
-    Workspace cwd precedence (caller may still override with --cwd):
-      - Explicit --repo  → configured repo's path (even when the global skill wins)
-      - Global skill, no --repo  → $HOME
-    """
+    """Global skill wins over the repo's; an explicit --repo still sets the cwd."""
     rel = Path(".claude") / "skills" / name / "skill.md"
-
     repo_path: Path | None = None
     if repo_name:
-        repo_cfg = find_repo_by_name(repo_name)
-        if repo_cfg is None:
+        if (repo_cfg := find_repo_by_name(repo_name)) is None:
             raise ValueError(_unknown_repo_msg(repo_name))
         repo_path = Path(repo_cfg["path"]).expanduser().resolve()
-
     home = Path.home()
     if (home / rel).exists():
-        cwd = repo_path or home
-        return cwd, f"/{name}"
-
+        return repo_path or home, f"/{name}"
     if repo_path and (repo_path / rel).exists():
         return repo_path, f"/{name}"
-
-    raise ValueError(
-        f"--skill {name!r}: not found in ~/.claude/skills/ or preferred repo"
-    )
+    raise ValueError(f"--skill {name!r}: not found in ~/.claude/skills/ or preferred repo")
 
 
 def _tickets_block(repo_entry: dict | None) -> str:
-    """The repo's resolved tracker identity, stated on the first turn.
-
-    A session that needs to file a ticket has no way to derive which tracker,
-    team or board its repo belongs to — that mapping lives in cockpit's config,
-    which is the one thing here the session cannot see. Stating it up front costs
-    nothing and means the common case needs no tool call; `cockpit config
-    tickets` is the live re-read for a session past a compact or a config edit,
-    since this block is frozen at spawn time.
-
-    Provider and scope both come off the `TicketProvider`, never a provider-name
-    branch — the scoping field is `keys` for two providers, `board` for a third
-    and absent for the fourth. Empty for `tickets: none` and for an
-    undetermined repo (a `--cwd` spawn with no `--repo`), where guessing from the
-    spawn process's cwd would name whichever repo the user was standing in.
-
-    Names no credential: the MCP connector carries its own auth, and
-    `_bg_spawn_pr` strips every ticket credential from an auto-spawned session's
-    env, so naming an env var here would be untrue exactly where it was read.
-
-    Names the `tickets.mcp_server` where one is configured: one Linear key opens
-    one workspace, so an account spanning two orgs has a server per org and the
-    wrong one answers about a different issue sharing an identifier. Unset points
-    at the provider's connector generically, right for a single workspace and for
-    a claude.ai-managed connector, which has no name to state.
-    """
+    """Frozen at spawn time; names no credential (auto-spawns strip them) and is empty
+    for `tickets: none` or an undetermined repo."""
     if repo_entry is None:
         return ""
     cfg = load_config()
@@ -789,9 +511,7 @@ def _tickets_block(repo_entry: dict | None) -> str:
     scopes = provider.inbox_scopes(cfg, repo_entry)
     scope = f" (scope: {', '.join(scopes)})" if scopes else ""
     server = ticket_mcp_server(cfg, repo_entry)
-    via = (
-        f"the `{server}` MCP server" if server else f"the {provider.name} MCP connector"
-    )
+    via = f"the `{server}` MCP server" if server else f"the {provider.name} MCP connector"
     return (
         f"\n\n**Tickets**: this repo tracks work in {provider.name}{scope}. "
         f"Use {via} for any ticket you read or file, rather than guessing a "
@@ -806,24 +526,7 @@ def _plan_only_prompt(
     source: str | None = None,
     repo_entry: dict | None = None,
 ) -> str:
-    """Plan-only first-turn prompt. PR context block is included when `pr_info` is set.
-
-    `source` is the ticket/thread handle the spawn was started from (a Trello or
-    Slack URL, a `PE-1234` identifier, an `owner/repo#5` issue ref). It is set on
-    exactly the spawns that reach the fallback — i.e. a ticket source whose
-    provider is *not* the one configured for the target repo, so no fetch+rename
-    prompt was seeded. Without it the session is told only its branch name, and
-    a codename branch (`solar-viper`) says nothing at all about the card it came
-    from. **Do not** drop it: the whole reason the fallback fires is that cockpit
-    can't fetch the ticket for you, which makes handing over the link the only
-    thing it still can do.
-
-    When `command` (`skills.plan`) is set, it leads as the first turn, followed
-    by the same PR/source context and the shared `plan_tail` no-code/wait-for-
-    approval gate — mirrors `_review_prompt`'s command-vs-context shape. That
-    gate is cockpit's safety contract and is never externalized, even when the
-    verb is. When unset, falls back to the built-in ``plan_only.txt`` prose.
-    """
+    """With `command` set it leads the first turn, still followed by the shared plan_tail gate."""
     source_block = ""
     if pr_info:
         author, number, title = _pr_fields(pr_info)
@@ -836,33 +539,13 @@ def _plan_only_prompt(
         source_block += f"\n\n**Source**: {source}"
     tickets = _tickets_block(repo_entry)
     if command:
-        context = f"branch: {branch}" + source_block + tickets
-        return _scenario_prompt("command_seed", command=command, context=context)
-    return render(
-        "plan_only", branch=branch, source_block=source_block, tickets_block=tickets
-    )
+        return _scenario_prompt(
+            "command_seed", command=command, context=f"branch: {branch}" + source_block + tickets
+        )
+    return render("plan_only", branch=branch, source_block=source_block, tickets_block=tickets)
 
 
 def _review_prompt(branch: str, pr_info: dict | None = None, command: str = "") -> str:
-    """First-turn prompt for an auto-spawned review worktree (per-repo
-    `review_prs`).
-
-    Leads with ``command`` — a review slash command — so Claude Code runs that
-    review against the PR checked out on this branch; the PR context block
-    follows for the human reading the transcript. Mirrors the `--skill` path,
-    which also delivers a bare slash command as the first turn. ``command``
-    defaults to ``""``, which `review_lead` turns into cockpit's bundled review
-    prose; the daemon passes the per-repo `review_command` (e.g. `/pr-review`)
-    via `--review-command`.
-
-    The closing line keeps the worktree dry-run: report findings, then stop
-    before posting comments or submitting an approve / request-changes verdict —
-    a human authorizes those, never the auto-spawn.
-
-    Prose lives in ``cockpit/prompts/review.txt``; the resolved lead (command or
-    ``review_prose.txt``) fills ``{lead}`` and the PR (or bare-branch) line fills
-    ``{context}``.
-    """
     if pr_info:
         author, number, title = _pr_fields(pr_info)
         context = (
@@ -875,34 +558,24 @@ def _review_prompt(branch: str, pr_info: dict | None = None, command: str = "") 
     return render("review", lead=review_lead(command), context=context)
 
 
+def _job_name(run_info: dict, job_id: str | None) -> str | None:
+    for j in run_info.get("jobs") or []:
+        if job_id and str(j.get("databaseId")) == job_id:
+            return j.get("name")
+    return None
+
+
 def _actions_short_name(run_info: dict, job_id: str | None) -> str:
-    """Synthesize a workspace short name for an Actions investigation worktree.
-
-    Priority:
-      1. Job-scoped → `ci-<job-name>`
-      2. Run-scoped with displayTitle → `ci-<workflow>-<title>`
-      3. Fallback → `ci-<workflow>-<short-sha>` or `ci-<workflow>-<run-id>`
-
-    Always returns a non-empty slug (`slugify` caps at 30 chars).
-    """
+    """Job name, else workflow+title, else workflow+sha, else workflow+run id."""
     workflow = run_info.get("workflowName") or "ci"
-    if job_id:
-        for j in run_info.get("jobs") or []:
-            if str(j.get("databaseId")) == job_id:
-                jname = j.get("name") or ""
-                if jname:
-                    return slugify(f"ci-{jname}") or f"ci-job-{job_id}"
-                break
+    if job_id and (jname := _job_name(run_info, job_id)):
+        return slugify(f"ci-{jname}") or f"ci-job-{job_id}"
     title = (run_info.get("displayTitle") or "").strip()
-    if title:
-        slug = slugify(f"ci-{workflow}-{title}")
-        if slug:
-            return slug
+    if title and (slug := slugify(f"ci-{workflow}-{title}")):
+        return slug
     sha = (run_info.get("headSha") or "")[:7]
-    if sha:
-        slug = slugify(f"ci-{workflow}-{sha}")
-        if slug:
-            return slug
+    if sha and (slug := slugify(f"ci-{workflow}-{sha}")):
+        return slug
     run_id = run_info.get("databaseId") or "run"
     return slugify(f"ci-{workflow}-{run_id}") or f"ci-run-{run_id}"
 
@@ -914,64 +587,36 @@ def _actions_prompt(
     pr_info: dict | None = None,
     command: str = "",
 ) -> str:
-    """First-turn prompt for a GitHub Actions run URL.
-
-    When `command` (`skills.actions`) is set, it leads as the first turn,
-    followed by the run/PR context (run URL, job id, linked PR) and the shared
-    `plan_tail` gate — the command owns the investigation steps itself. When
-    unset, falls back to the built-in prompt directing Claude to fetch only the
-    failed-step logs via `gh run view --log-failed` (`--job <id>` when a
-    specific job was linked), identify the root cause, and propose a plan.
-    Logs are not embedded in the prompt — they can be huge.
-    """
     run_id = str(run_info.get("databaseId") or "")
     workflow = run_info.get("workflowName") or "workflow"
-    conclusion = run_info.get("conclusion") or run_info.get("status") or "unknown"
     run_url = run_info.get("url") or ""
-    job_name: str | None = None
     if job_id:
-        for j in run_info.get("jobs") or []:
-            if str(j.get("databaseId")) == job_id:
-                job_name = j.get("name")
-                break
-
-    if job_id:
-        source = f"Actions job `{job_name or job_id}` in run `{workflow}` #{run_id}"
+        source = f"Actions job `{_job_name(run_info, job_id) or job_id}` in run `{workflow}` #{run_id}"
         log_cmd = f"gh run view {run_id} --log-failed --job {job_id}"
     else:
         source = f"Actions run `{workflow}` #{run_id}"
         log_cmd = f"gh run view {run_id} --log-failed"
-
-    head_branch = run_info.get("headBranch") or ""
-    related_pr_block = ""
-    if pr_info:
-        author = _pr_author(pr_info)
-        related_pr_block = (
-            f"\n**Related PR**: #{pr_info['number']} by @{author} — "
-            f"{pr_info.get('title', '')} ({pr_info.get('url', '')})"
-        )
-
+    pr_text = (
+        f"#{pr_info['number']} by @{_pr_author(pr_info)} — "
+        f"{pr_info.get('title', '')} ({pr_info.get('url', '')})"
+        if pr_info
+        else ""
+    )
     if command:
-        context_lines = [f"Run: {source}", f"Run URL: {run_url}"]
+        lines = [f"Run: {source}", f"Run URL: {run_url}"]
         if job_id:
-            context_lines.append(f"Job ID: {job_id}")
+            lines.append(f"Job ID: {job_id}")
         if pr_info:
-            author = _pr_author(pr_info)
-            context_lines.append(
-                f"Linked PR: #{pr_info['number']} by @{author} — "
-                f"{pr_info.get('title', '')} ({pr_info.get('url', '')})"
-            )
-        context = "\n".join(context_lines)
-        return _scenario_prompt("command_seed", command=command, context=context)
-
+            lines.append(f"Linked PR: {pr_text}")
+        return _scenario_prompt("command_seed", command=command, context="\n".join(lines))
     return _scenario_prompt(
         "actions",
         branch=branch,
         source=source,
-        conclusion=conclusion,
-        head_branch=head_branch,
+        conclusion=run_info.get("conclusion") or run_info.get("status") or "unknown",
+        head_branch=run_info.get("headBranch") or "",
         run_url=run_url,
-        related_pr_block=related_pr_block,
+        related_pr_block=f"\n**Related PR**: {pr_text}" if pr_info else "",
         log_cmd=log_cmd,
     )
 
@@ -998,13 +643,10 @@ class _StderrTail:
 
 
 def _result_repo_key(repo_name: str | None) -> str | None:
-    """The repo's nwo (the key `NudgePref` and the PR cache use), else its config
-    name; None when neither resolves."""
+    """The repo's nwo (key of NudgePref and the PR cache), else its config name."""
     entry = _repo_entry_or_none(repo_name)
     try:
-        owner, name = repo_nwo(
-            Path(entry["path"]).expanduser() if entry else Path.cwd()
-        )
+        owner, name = repo_nwo(Path(entry["path"]).expanduser() if entry else Path.cwd())
         return f"{owner}/{name}"
     except (RuntimeError, OSError, KeyError, ValueError):
         return repo_name
@@ -1016,10 +658,8 @@ SPAWN_RESULT_ENV = "COCKPIT_SPAWN_RESULT"
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run `cockpit new`. For `--pr` (the daemon's background spawn) also leave a
-    result marker: a failure writes one (`lib/spawn_results.py`), a success
-    clears it, so a PR that never got a worktree can say why. Under
-    `SPAWN_RESULT_ENV` a failure also writes its error line to that file."""
+    """For `--pr` (the daemon's background spawn) a failure leaves a result marker, a success clears it.
+    Under `SPAWN_RESULT_ENV` a failure also writes its error line to that file."""
     args = parse_args(argv)
     result_file = os.environ.get(SPAWN_RESULT_ENV)
     if not args.pr and not result_file:
@@ -1030,7 +670,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rc = _run(args)
     except SystemExit as e:
-        # `sys.exit()` carries None, which is success.
         rc = 0 if e.code is None else e.code if isinstance(e.code, int) else 1
         raise
     except Exception as e:
@@ -1066,10 +705,14 @@ def _record_result(args: argparse.Namespace, rc: int, error: str) -> None:
         return
     spawn_results.record_failure(repo, pr, rc, error)
     action_log.record(
-        "spawn-failed",
-        actor="cli",
-        detail={"pr": pr, "repo": repo, "rc": rc, "error": error},
+        "spawn-failed", actor="cli", detail={"pr": pr, "repo": repo, "rc": rc, "error": error}
     )
+
+
+def _route_repo(args: argparse.Namespace, mode: str, value: str) -> None:
+    if not args.repo:
+        cfg = load_config()
+        args.repo = _route_by_ticket(value, ticket_repo_candidates(mode, value, cfg), cfg) or args.repo
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -1077,9 +720,6 @@ def _run(args: argparse.Namespace) -> int:
         return _die(_unknown_repo_msg(args.repo))
 
     cwd = args.cwd
-
-    # Strict source mutex: at most one of {positional, --branch, --pr, --name, --skill}.
-    # --cwd alone (no source) is a valid 6th mode.
     chosen = [
         n
         for n, v in [
@@ -1096,26 +736,18 @@ def _run(args: argparse.Namespace) -> int:
             "at most one of positional, --branch, --pr, --name, --skill "
             f"may be given (got: {', '.join(chosen)})"
         )
-    # Bare `cockpit new` (no source, no --cwd, no --repo): register the cwd's
-    # git repo for an in-place, no-worktree workspace on the current branch, then
-    # flow through the --cwd path below. The daemon shows the repo's row but
-    # never auto-spawns worktrees for it (`use_worktree: false`). Off-GitHub and
-    # master-only repos register fine — `register_cwd` defaults the prefix empty
-    # and `default_branch` falls back to git symbolic-ref / "main".
+    # Bare: register the cwd repo (use_worktree: false) and flow through the --cwd path.
     if not chosen and not cwd and not args.repo:
         try:
-            entry = register_cwd(use_worktree=False)
+            cwd = register_cwd(use_worktree=False)["path"]
         except RuntimeError as e:
             return _die(
                 f"{e}. Bare `cockpit new` registers the current git repo for an "
                 "in-place (no-worktree) workspace; for an arbitrary directory "
                 "use `cockpit new --cwd <path>` instead."
             )
-        cwd = entry["path"]
     if not chosen and not cwd:
-        return _die(
-            "one of positional, --branch, --pr, --name, --skill, or --cwd is required"
-        )
+        return _die("one of positional, --branch, --pr, --name, --skill, or --cwd is required")
     if cwd and (args.positional or args.branch or args.pr):
         return _die(
             "--cwd cannot combine with positional/--branch/--pr "
@@ -1128,31 +760,19 @@ def _run(args: argparse.Namespace) -> int:
             "--review needs a PR or branch source (positional/--branch/--pr); "
             "it cannot combine with --skill or a bare --cwd"
         )
-    if cwd:
-        cwd_path = Path(cwd).expanduser().resolve()
-        if not cwd_path.exists():
-            return _die(f"--cwd {cwd!r}: path does not exist")
+    if cwd and not Path(cwd).expanduser().resolve().exists():
+        return _die(f"--cwd {cwd!r}: path does not exist")
 
-    branch = args.branch
-    pr_num = args.pr
-    short = args.name
-    skill = args.skill
+    branch, pr_num, short, skill = args.branch, args.pr, args.name, args.skill
     from_name = False
-    is_linear = False  # positional classified as a Linear key (any context → plan)
-    is_slack = False  # positional classified as a Slack URL (any context → plan)
-    is_trello = False  # positional classified as a Trello card URL (any context → plan)
-    is_gh_issue = False  # positional classified as a GitHub issue (any context → plan)
-    gh_issue_value: str | None = None  # the issue number, for the start_label write
-
+    is_ticket = False  # any ticket/thread source: always worth a plan-only prompt
+    gh_issue_value: str | None = None
     prompt: str | None = None
-    seeded_prompt: str | None = None  # holds the linear MCP-instructing prompt
-    # (detect_source mode, its value, nwo hint) for a ticket source, resolved into
-    # a provider-specific prompt only after every repo-routing hop below.
     ticket_source: tuple[str, str, str | None] | None = None
-    ticket_ref: str | None = None  # human handle, for the plan-only fallback
+    ticket_ref: str | None = None
     actions_run_info: dict | None = None
     actions_job_id: str | None = None
-    actions_head_branch: str | None = None  # original headBranch from Actions run
+    actions_head_branch: str | None = None
 
     if args.positional:
         mode, value, nwo_hint = detect_source(args.positional)
@@ -1167,91 +787,30 @@ def _run(args: argparse.Namespace) -> int:
                 )
             except RuntimeError as e:
                 return _die(str(e))
-            head_branch = actions_run_info.get("headBranch") or ""
-            if not head_branch:
-                return _die(
-                    f"Actions run {run_id} has no headBranch — cannot resolve a worktree"
-                )
-            actions_head_branch = head_branch
-            # Always synthesize a fresh investigation branch. Reusing the
-            # run's headBranch attaches to the existing worktree — often the
-            # main repo checkout, when CI failed on master after a merge — so
-            # the investigation lands in a checkout it must not disturb.
+            actions_head_branch = actions_run_info.get("headBranch") or ""
+            if not actions_head_branch:
+                return _die(f"Actions run {run_id} has no headBranch — cannot resolve a worktree")
+            # A fresh branch: reusing headBranch could attach to the main checkout.
             branch = _actions_short_name(actions_run_info, actions_job_id)
             from_name = True
         elif mode == "slack":
-            # No human-readable name in a Slack URL, so synthesize a cool
-            # codename branch (deterministic from the thread's stable identity,
-            # so re-spawning the same URL is idempotent). The spawned Claude
-            # reads the thread via the Slack MCP and renames the branch to
-            # append a topic slug (see _slack_prompt).
             branch = codename(slack_seed(value))
-            from_name = True
-            is_slack = True
-            # `use_slack` alone gates the fetch + rename steps — no
-            # `claude mcp list` pre-flight. That probe is unreliable for
-            # claude.ai-managed connectors (false-negatives even when live), so
-            # the fetch prompt's own retry-then-STOP logic handles a genuinely
-            # absent connector in-session instead. The thread URL is always
-            # seeded as context regardless, since it's the entire source.
-            seeded_prompt = _slack_prompt(branch, value, mcp_fetch=cfg_use_slack())
+            from_name = is_ticket = True
+            prompt = _slack_prompt(branch, value, mcp_fetch=cfg_use_slack())
         elif mode == "trello":
-            # A Trello card URL carries no human name, so synthesize a codename
-            # branch (deterministic from the card's short link, so re-spawning
-            # the same URL is idempotent) — same shape as Slack. The spawned
-            # Claude reads the card via the Trello MCP and renames the branch to
-            # append a topic slug (see `_trello_prompt`). No `claude mcp list`
-            # pre-flight (unreliable for managed connectors); the prompt's own
-            # retry-then-STOP logic handles a genuinely absent connector. The
-            # fetch+rename prompt is seeded below, once routing has settled which
-            # repo (and therefore which provider) this lands in.
             branch = codename(trello_seed(value))
-            from_name = True
-            is_trello = True
+            from_name = is_ticket = True
             ticket_source = (mode, value, None)
-            if not args.repo:
-                spawn_cfg = load_config()
-                cands = ticket_repo_candidates(mode, value, spawn_cfg)
-                args.repo = _route_by_ticket(value, cands, spawn_cfg) or args.repo
+            _route_repo(args, mode, value)
         elif mode == "gh-issue":
-            # `value` is the issue number; the worktree lands on `issue-<N>` and
-            # the spawned Claude reads the issue via `gh issue view`, then renames
-            # the branch + workspace to append a title slug (see
-            # `_github_issue_prompt`). `nwo_hint` (URL form) routes to the right
-            # repo below; the `i#N`/`gh#N` shorthand relies on --repo/cwd.
             branch = f"issue-{value}"
-            from_name = True
-            is_gh_issue = True
+            from_name = is_ticket = True
             gh_issue_value = value
-            # No `claude mcp list` pre-flight — the transport is the `gh` CLI, not
-            # an MCP. Seeded below: the URL form's `nwo_hint` routes to a repo a
-            # few lines down, and that repo is what decides the provider.
             ticket_source = (mode, value, nwo_hint)
         elif mode == "linear":
             branch = value.lower()
-            from_name = True
-            is_linear = True
-            if not args.repo:
-                spawn_cfg = load_config()
-                cands = ticket_repo_candidates(mode, value, spawn_cfg)
-                args.repo = _route_by_ticket(value, cands, spawn_cfg) or args.repo
-            # Seeded below — the resolved provider picks Linear's prompt or
-            # Jira's, since both share the `[A-Z]{2,6}-N` identifier shape and so
-            # land in this one mode. No `claude mcp list` pre-flight for either:
-            # the probe connects to each server to health-check it, and a
-            # claude.ai-managed connector handshakes asynchronously, so it
-            # reported Linear absent while it was live and the spawn silently
-            # downgraded to a plain branch. `linear.txt` and `jira.txt`
-            # both carry the retry-then-STOP step that handles a truly-absent MCP.
-            #
-            # ponytail: a Jira project key with digits or >6 letters won't match
-            # LINEAR_RE_CI, so a *bare* one neither seeds a prompt nor routes to a
-            # repo — it falls to plain branch mode (worktree still created, just
-            # unseeded and cwd-routed). Widening the bare-form regex reclassifies
-            # plain branches like `feature2-1` as tickets, so it stays as-is; the
-            # issue-URL route sidesteps it entirely (positional key, no shape
-            # guard) and seeds the prompt, though `find_repos_by_ticket_key` still
-            # gates routing on the same regex.
+            from_name = is_ticket = True
+            _route_repo(args, mode, value)
             ticket_source = (mode, value, None)
         else:
             branch = value
@@ -1268,44 +827,18 @@ def _run(args: argparse.Namespace) -> int:
 
     if ticket_source is not None:
         mode, value, nwo_hint = ticket_source
-        # The provider is resolved **per repo** (`repo_tickets`, which walks repo
-        # → org → global), never from the global `tickets` block alone, and only
-        # here — after every routing hop above has settled `args.repo`. Both
-        # halves are load-bearing and each one alone was a bug:
-        #   * A global-only read (`tickets()`) sees "none" for the common shape
-        #     where the provider is declared on an `org` block, or on the repo
-        #     itself. Every ticket spawn into such a repo silently lost its
-        #     fetch+rename prompt and came up on a bare codename branch knowing
-        #     nothing about the card.
-        #   * Reading it any earlier resolves the *cwd's* repo, not the target:
-        #     a `gh-issue` URL routes via `nwo_hint` a few lines above this, and
-        #     Trello/Linear route via `_route_by_ticket` inside their branches.
-        # `_repo_entry_or_none` is the non-raising resolver — an unroutable repo
-        # just falls through to the plan-only fallback below rather than aborting
-        # a spawn that is otherwise fine.
+        # Resolved per repo and only after routing settled args.repo (org/repo blocks are invisible globally).
         provider = repo_tickets(load_config(), _repo_entry_or_none(args.repo))
         builder = _TICKET_PROMPTS.get((mode, provider))
         if builder is not None:
-            seeded_prompt = builder(branch, value, nwo_hint)
+            prompt = builder(branch, value, nwo_hint)
         else:
-            # No fetch prompt (provider mismatch, or `tickets: none`) — hand the
-            # session the link instead of nothing. See `_plan_only_prompt`.
             ticket_ref = _issue_ref(value, nwo_hint) if mode == "gh-issue" else value
 
-    # --name with --repo (no --cwd) → new prefixed branch (from_name path).
-    # --name with --cwd → workspace-at-path, no branch (handled in cwd dispatch).
     if args.name and args.repo and not cwd:
         branch = args.name
         from_name = True
 
-    if prompt is None:
-        prompt = seeded_prompt
-
-    # The repo's sidebar tag, applied to `ws_name` once below. Resolved per
-    # branch rather than at the single naming seam because only these branches
-    # know a repo was actually determined — a `--cwd` with no `--repo` has none,
-    # and guessing one from the spawn process's cwd would tag the workspace with
-    # whichever repo the user happened to be standing in.
     sidebar_tag = ""
     untrusted = False
     if skill:
@@ -1315,43 +848,31 @@ def _run(args: argparse.Namespace) -> int:
             return _die(str(e))
         if cwd:
             wt = Path(cwd).expanduser().resolve()
-        if not short:
-            short = slugify(skill)
+        short = short or slugify(skill)
         sidebar_tag = (_repo_entry_or_none(args.repo) or {}).get("sidebar_tag", "")
-        if prompt is None:
-            prompt = skill_prompt
-        attached_wt = True
-        branch_display = None
+        prompt = prompt or skill_prompt
+        attached_wt, branch_display = True, None
         untrusted = _foreign_tree(wt)
     elif cwd and not branch and not pr_num:
         wt = Path(cwd).expanduser().resolve()
-        if not short:
-            short = slugify(wt.name)
-        attached_wt = True
-        branch_display = None
+        short = short or slugify(wt.name)
+        attached_wt, branch_display = True, None
         untrusted = _foreign_tree(wt)
     else:
         try:
-            wt, branch, attached_wt = resolve_worktree(
-                branch, pr_num, args.repo, from_name=from_name
-            )
+            wt, branch, attached_wt = resolve_worktree(branch, pr_num, args.repo, from_name=from_name)
         except RuntimeError as e:
             return _die(str(e), code=2)
         except ValueError as e:
             return _die(str(e))
 
-        # Re-resolved (already succeeded once inside resolve_worktree above) —
-        # cheap, and gives the plan/actions prompt builders below the repo
-        # entry needed to resolve `skills.plan` / `skills.actions`.
         repo_cfg = select_repo(args.repo)
         sidebar_tag = repo_cfg.get("sidebar_tag", "")
         if not short:
-            # Name the workspace by the same branch-derived label the daemon
-            # re-asserts each tick, so the spawn name agrees with reconcile and
-            # the path/name dedup below (no one-tick flip after creation).
-            prefix = repo_cfg.get("branch_prefix", "")
-            short = branch_label(branch, prefix)
+            # Same label the daemon re-asserts each tick, so there is no rename after creation.
+            short = branch_label(branch, repo_cfg.get("branch_prefix", ""))
         branch_display = branch
+        me = self_user_for_host(origin_host(wt))
 
         pr_info: dict | None = None
         if pr_num:
@@ -1360,106 +881,64 @@ def _run(args: argparse.Namespace) -> int:
             except Exception:
                 pr_info = None
         else:
-            # Actions mode synthesizes a fresh `ci-...` branch, so query the
-            # PR against the run's original headBranch instead.
-            pr_lookup_branch = actions_head_branch or branch
-            pr_info = pr_for_branch(
-                pr_lookup_branch, wt, self_user_for_host(origin_host(wt))
-            )
+            lookup = actions_head_branch or branch
+            pr_info = pr_for_branch(lookup, wt, me)
             if pr_info is not None:
                 pr_num = str(pr_info["number"])
-                author = _pr_author(pr_info)
                 print(
-                    f"note: open PR #{pr_num} exists for branch "
-                    f"{pr_lookup_branch!r}: {pr_info.get('title', '')} by "
-                    f"@{author} ({pr_info.get('url', '')})",
+                    f"note: open PR #{pr_num} exists for branch {lookup!r}: "
+                    f"{pr_info.get('title', '')} by @{_pr_author(pr_info)} ({pr_info.get('url', '')})",
                     file=sys.stderr,
                 )
 
-        # A `--pr` whose fetch failed has an unknown author: treat it as foreign.
         if pr_num and pr_info is None:
-            untrusted = True
+            untrusted = True  # unknown author: treat as foreign
         elif pr_info is not None:
-            untrusted = _untrusted_head(pr_info, self_user_for_host(origin_host(wt)))
+            untrusted = _untrusted_head(pr_info, me)
         elif actions_run_info is None:
-            # No open PR, or gh could not say: `pr_for_branch` answers None for
-            # both, so ask about every PR on the head instead.
-            untrusted = head_is_foreign(branch, wt, self_user_for_host(origin_host(wt)))
+            untrusted = head_is_foreign(branch, wt, me)
 
         if actions_run_info is not None:
             prompt = _actions_prompt(
-                branch,
-                actions_run_info,
-                actions_job_id,
-                pr_info,
+                branch, actions_run_info, actions_job_id, pr_info,
                 command=actions_command(repo_entry=repo_cfg),
             )
         elif args.review:
             prompt = _review_prompt(branch, pr_info, command=args.review_command)
-        elif prompt is None and (
-            pr_info
-            or is_linear
-            or is_slack
-            or is_trello
-            or is_gh_issue
-            or args.context
-            or args.claude_addendum
-        ):
-            # Plan-only fires only when there's something to study first: a PR,
-            # a Linear ticket, inherited `--context`, or an explicit `-- <text>`
-            # task. A blank worktree (`cockpit new <name> --repo <repo>` with
-            # none of those) is ready to work on, so it gets no seeded guidance —
-            # any configured `prompt_prefix` (e.g. a session-setup skill) still
-            # rides via `claude_command()`, and the user states the task live.
+        elif prompt is None and (pr_info or is_ticket or args.context or args.claude_addendum):
+            # A blank worktree gets no seeded prompt; the user states the task live.
             prompt = _plan_only_prompt(
-                branch,
-                pr_info,
-                command=plan_command(repo_entry=repo_cfg),
-                source=ticket_ref,
-                repo_entry=repo_cfg,
+                branch, pr_info, command=plan_command(repo_entry=repo_cfg),
+                source=ticket_ref, repo_entry=repo_cfg,
             )
 
     if args.claude_addendum:
-        prompt = (
-            f"{prompt}\n\n{args.claude_addendum}" if prompt else args.claude_addendum
-        )
-
+        prompt = f"{prompt}\n\n{args.claude_addendum}" if prompt else args.claude_addendum
     if args.context:
         ctx = f"## Caller session context\n\n{args.context}"
         prompt = f"{prompt}\n\n{ctx}" if prompt else ctx
 
-    # Same tag the daemon's `Worktree.workspace_name` applies, for the same
-    # reason the label above is branch-derived: reconcile must agree with the
-    # spawn or it renames the workspace one tick after creation.
     ws_name = tag_workspace_name(short, sidebar_tag)
     require_workspace_binary()
-    ws_refs = workspace_names()  # {ref: name}
-    # Match by name, then by worktree path. The path match catches a workspace
-    # the daemon spawned for this worktree under a different slug. A name match
-    # must also sit at this worktree: the label drops the branch prefix and a
-    # ticket token, so a coworker's `fix-login` names the user's own
-    # `khivi/fix-login` session, and the prompt would be typed into it.
+    ws_refs = workspace_names()
     existing_ref = next((ref for ref, n in ws_refs.items() if n == ws_name), None)
     if wt is not None:
+        # A name match must also sit at this worktree (labels drop prefixes, so names collide).
         try:
             resolved_wt = wt.resolve()
             at_wt = {
-                ref
-                for ref, cwd in workspace_cwds(include_self=True).items()
-                if cwd.resolve() == resolved_wt
+                ref for ref, c in workspace_cwds(include_self=True).items()
+                if c.resolve() == resolved_wt
             }
         except Exception:
-            at_wt = set()  # cannot verify: never attach by name alone
+            at_wt = set()
         if existing_ref not in at_wt:
             existing_ref = next(iter(sorted(at_wt)), None)
             if existing_ref is not None:
                 ws_name = ws_refs.get(existing_ref, ws_name)
     attached_ws = existing_ref is not None
     if existing_ref is None:
-        # A configured `prompt_prefix` (e.g. a session-setup slash command)
-        # rides in as the initial turn; the task body, if any, is delivered as
-        # a SEPARATE second submission so the two don't collapse onto one
-        # slash-command line.
+        # A prompt_prefix slash command rides in as the initial turn; the body is a separate submission.
         initial, followup = split_prompt_prefix(prompt)
         new_ref = spawn_workspace(
             ws_name,
@@ -1473,47 +952,26 @@ def _run(args: argparse.Namespace) -> int:
         )
         if new_ref is not None:
             action_log.record(
-                "spawn",
-                actor="cli",
-                ref=new_ref,
-                cwd=str(wt),
+                "spawn", actor="cli", ref=new_ref, cwd=str(wt),
                 detail={"name": ws_name, "branch": branch_display},
             )
-        if new_ref is not None and followup:
-            deliver_followup(new_ref, followup, cwd=wt)
+            if followup:
+                deliver_followup(new_ref, followup, cwd=wt)
     elif prompt:
-        # The worktree's Claude is already running, so the prompt can't ride in
-        # on `--command`. Deliver it into the live session: type the text into
-        # the workspace's terminal surface, then submit with Enter. Without
-        # this, re-spawning onto an existing workspace silently drops the
-        # PR-action / plan / `-- <text>` / context prompt.
-        # Through `deliver_followup`, not a raw send pair: it is the one place
-        # a non-gated delivery collapses the text to a single line, and without
-        # that a multi-line prompt submits its first fragment as a truncated
-        # instruction of its own. It also brings the readiness wait and the
-        # logged-not-raised send failure this call site had neither of.
         deliver_followup(existing_ref, prompt, cwd=wt)
-        print(
-            f"note: delivered prompt to existing workspace {ws_name}",
-            file=sys.stderr,
-        )
+        print(f"note: delivered prompt to existing workspace {ws_name}", file=sys.stderr)
 
-    if attached_wt and attached_ws:
-        prefix = f"attached existing workspace {ws_name} at {wt}"
-    else:
-        prefix = f"workspace {ws_name} spawned at {wt}"
-    suffix = f" on {branch_display}" if branch_display else " (no worktree)"
-    print(f"{prefix}{suffix}")
+    lead = (
+        f"attached existing workspace {ws_name} at {wt}"
+        if attached_wt and attached_ws
+        else f"workspace {ws_name} spawned at {wt}"
+    )
+    print(lead + (f" on {branch_display}" if branch_display else " (no worktree)"))
 
-    # Mark the issue "work started" with the configured `tickets.start_label`
-    # (opt-in; the one spawn-time GitHub write). Best-effort: a failed label
-    # never blocks the spawn. Run inside the worktree so `gh` infers the repo.
-    if is_gh_issue and gh_issue_value and wt is not None:
-        start_label = github_start_label(repo_entry=_repo_entry_or_none(args.repo))
-        if start_label and add_label(
-            f"#{gh_issue_value}", start_label, repo_dir=str(wt)
-        ):
-            print(f"note: labeled issue #{gh_issue_value} '{start_label}'")
+    if gh_issue_value and wt is not None:
+        label = github_start_label(repo_entry=_repo_entry_or_none(args.repo))
+        if label and add_label(f"#{gh_issue_value}", label, repo_dir=str(wt)):
+            print(f"note: labeled issue #{gh_issue_value} '{label}'")
 
     _unhide_spawn_target(wt)
     kick_running(quiet=True)
