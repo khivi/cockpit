@@ -72,6 +72,7 @@ def test_starship_toml_declares_expected_pills():
     for name in (
         "[custom.context]",
         "[custom.session_time]",
+        "[custom.bg_tasks]",
         "[custom.ratelimit]",
         "[custom.model]",
         "[custom.permission_mode]",

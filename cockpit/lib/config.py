@@ -147,6 +147,7 @@ STATUSLINE_FIELDS = frozenset(
         "permission-mode",
         "cost",
         "session-time",
+        "bg-tasks",
         "ticket",
         "pr-state",
         "pr-num",

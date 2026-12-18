@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from typing import Any
+
+import pytest
 
 import cockpit.lib.claude as claude_mod
 
@@ -224,3 +227,120 @@ def test_stash_skips_negative_cost(cache_dir):
     blob = json.dumps({"session_id": "S", "cost": {"total_cost_usd": -1.5}}).encode()
     claude_mod.stash_from_stdin(blob)
     assert not (cache_dir / "cost-S").exists()
+
+
+# ── stash_bg_tasks (Stop hook payload) ────────────────────────────────────
+
+
+def _stop_blob(tasks, sid="abc"):
+    payload = {"hook_event_name": "Stop", "background_tasks": tasks}
+    if sid is not None:
+        payload["session_id"] = sid
+    return json.dumps(payload).encode()
+
+
+def _bg_cell(sid="abc"):
+    from cockpit.lib.cache import read_text, session_cache
+
+    return read_text(session_cache("bg-tasks", sid))
+
+
+@pytest.mark.covers("cache.bg-tasks-count~1")
+def test_stash_bg_tasks_counts_running_by_kind(cache_dir):
+    claude_mod.stash_bg_tasks(
+        _stop_blob(
+            [
+                {"id": "a1", "type": "subagent", "status": "running"},
+                {"id": "w1", "type": "workflow", "status": "running"},
+                {"id": "a2", "type": "subagent", "status": "completed"},
+                {"id": "b1", "type": "shell", "status": "running"},
+                {"id": "m1", "type": "monitor", "status": "running"},
+                {"id": "t1", "type": "teammate", "status": "running"},
+            ]
+        )
+    )
+    assert _bg_cell() == "2 1 1"
+
+
+@pytest.mark.covers("cache.bg-tasks-empty~1")
+@pytest.mark.parametrize(
+    "tasks",
+    [[], None, [{"id": "b1", "type": "shell", "status": "completed"}]],
+)
+def test_stash_bg_tasks_removes_cell_when_nothing_runs(cache_dir, tasks):
+    claude_mod.stash_bg_tasks(_stop_blob([{"type": "shell", "status": "running"}]))
+    assert _bg_cell() == "0 1 0"
+    claude_mod.stash_bg_tasks(_stop_blob(tasks))
+    assert _bg_cell() == ""
+
+
+@pytest.mark.covers("cache.bg-tasks-no-sid~1")
+def test_stash_bg_tasks_without_sid_writes_no_unkeyed_cell(cache_dir):
+    claude_mod.stash_bg_tasks(
+        _stop_blob([{"type": "shell", "status": "running"}], sid=None)
+    )
+    assert _bg_cell(None) == ""
+
+
+def test_stash_bg_tasks_ignores_malformed_payload(cache_dir):
+    claude_mod.stash_bg_tasks(b"not json")
+    claude_mod.stash_bg_tasks(b"[]")
+    assert list(cache_dir.iterdir()) == []
+
+
+@pytest.mark.covers("cache.bg-tasks-count~1")
+def test_idle_pill_stop_writes_cell_and_execs_with_payload_on_stdin(
+    cache_dir, monkeypatch
+):
+    import io
+    import os
+    import sys
+
+    from cockpit import cli
+
+    blob = _stop_blob([{"type": "subagent", "status": "running"}])
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(blob)))
+    seen: dict[str, Any] = {}
+    real_dup2 = os.dup2
+
+    def fake_dup2(src, dst):
+        if dst != 0:
+            return real_dup2(src, dst)
+        seen["stdin"] = os.pread(src, len(blob) + 1, 0)
+        seen["dst"] = dst
+        return dst
+
+    def fake_execvp(file, args):
+        seen["args"] = args
+
+    monkeypatch.setattr(os, "dup2", fake_dup2)
+    monkeypatch.setattr(os, "execvp", fake_execvp)
+    cli.main(["idle-pill", "stop"])
+    assert seen["dst"] == 0
+    assert seen["stdin"] == blob
+    assert seen["args"][0] == "bash"
+    assert seen["args"][-1] == "stop"
+    assert _bg_cell() == "1 0 0"
+
+
+def test_stash_bg_tasks_logs_unknown_type_labels(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    claude_mod.stash_bg_tasks(
+        _stop_blob(
+            [
+                {"type": "agent", "status": "running"},
+                {"type": "teammate", "status": "running"},
+                {"type": "shell", "status": "running"},
+            ]
+        )
+    )
+    log = (tmp_path / "cmux-idle-pill.err").read_text()
+    assert "unknown task type(s) ['agent']" in log
+    assert "teammate" not in log
+    assert _bg_cell() == "0 1 0"
+
+
+def test_stash_bg_tasks_known_types_log_nothing(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    claude_mod.stash_bg_tasks(_stop_blob([{"type": "monitor", "status": "running"}]))
+    assert not (tmp_path / "cmux-idle-pill.err").exists()

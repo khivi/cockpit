@@ -61,6 +61,15 @@ and the rationale behind each rule.
   `Waiting` entries never count. A worktree with no answer gets "". An
   unreadable notification list writes nothing.
 
+## Background tasks
+
+- [cache.bg-tasks-count~1] Given a `Stop` payload, the idle-pill hook writes
+  the running agent, shell and monitor counts to the session's `bg-tasks` cell.
+- [cache.bg-tasks-empty~1] Given no running task or no `background_tasks` key,
+  the hook removes the cell. The footer shows nothing, never a stale count.
+- [cache.bg-tasks-no-sid~1] Given no session id, the hook writes no cell and
+  the printer renders empty. No unkeyed cell is shared across sessions.
+
 ## Worktree cost
 
 - [wt-cost.gate~2] `cost_reporting_available` stays False while every session

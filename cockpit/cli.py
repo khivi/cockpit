@@ -156,6 +156,24 @@ def main(argv: list[str] | None = None) -> int:
         # Run via `bash` rather than execv'ing the script directly: a wheel does
         # not reliably preserve the file's exec bit, so relying on it would break
         # the hook on a fresh brew install.
+        if rest[:1] == ["stop"]:
+            # The script's python runs with -I and cannot import cockpit, so the
+            # bg-tasks cell is written here. The payload is replayed on stdin from
+            # an unlinked file so bash still replaces this process: a child would
+            # outlive a hook timeout and write `idle=` late.
+            import tempfile
+
+            from cockpit.lib.claude import stash_bg_tasks
+
+            try:
+                payload = sys.stdin.buffer.read()
+            except OSError:
+                payload = b""
+            stash_bg_tasks(payload)
+            with tempfile.TemporaryFile() as replay:
+                replay.write(payload)
+                replay.seek(0)
+                os.dup2(replay.fileno(), 0)
         os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
         return 0  # type: ignore[unreachable]  # execvp replaces the process
 

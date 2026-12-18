@@ -121,11 +121,11 @@ def test_idle_pill_execs_bundled_script(monkeypatch):
         seen["args"] = args
 
     monkeypatch.setattr("os.execvp", fake_execvp)
-    assert cli.main(["idle-pill", "stop"]) == 0
+    assert cli.main(["idle-pill", "prompt"]) == 0
     assert seen["file"] == "bash"
     assert seen["args"][0] == "bash"
     assert seen["args"][1].endswith("cockpit/hooks/cmux-idle-pill.sh")
-    assert seen["args"][2] == "stop"
+    assert seen["args"][2] == "prompt"
 
 
 def test_idle_pill_missing_script_is_not_fatal(monkeypatch, capsys):
