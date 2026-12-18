@@ -321,3 +321,26 @@ def test_idle_pill_stop_writes_cell_and_execs_with_payload_on_stdin(
     assert seen["args"][0] == "bash"
     assert seen["args"][-1] == "stop"
     assert _bg_cell() == "1 0 0"
+
+
+def test_stash_bg_tasks_logs_unknown_type_labels(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    claude_mod.stash_bg_tasks(
+        _stop_blob(
+            [
+                {"type": "agent", "status": "running"},
+                {"type": "teammate", "status": "running"},
+                {"type": "shell", "status": "running"},
+            ]
+        )
+    )
+    log = (tmp_path / "cmux-idle-pill.err").read_text()
+    assert "unknown task type(s) ['agent']" in log
+    assert "teammate" not in log
+    assert _bg_cell() == "0 1 0"
+
+
+def test_stash_bg_tasks_known_types_log_nothing(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    claude_mod.stash_bg_tasks(_stop_blob([{"type": "monitor", "status": "running"}]))
+    assert not (tmp_path / "cmux-idle-pill.err").exists()

@@ -23,9 +23,12 @@ No cship binary invocation lives here. The statusline entry-point
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
+import os
 import re
 import time
+from pathlib import Path
 
 from .cache import atomic_write, session_cache
 
@@ -133,6 +136,19 @@ def iso_to_epoch(ts: str) -> int | None:
 
 
 _BG_TASK_KINDS = {"subagent": 0, "workflow": 0, "shell": 1, "monitor": 2}
+# Documented labels cockpit deliberately does not count. Anything else is a
+# label Claude Code renamed or added, logged so an undercount leaves a trace.
+_BG_TASK_IGNORED = {"teammate", "cloud session", "MCP task"}
+
+
+def _log_unknown_bg_types(types: set[str]) -> None:
+    home = os.environ.get("COCKPIT_HOME")
+    log = (
+        Path(home) if home else Path.home() / ".config" / "cockpit"
+    ) / "cmux-idle-pill.err"
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with contextlib.suppress(OSError), log.open("a") as f:
+        f.write(f"{stamp} bg-tasks: unknown task type(s) {sorted(types)}\n")
 
 
 def stash_bg_tasks(blob: bytes) -> None:
@@ -153,12 +169,18 @@ def stash_bg_tasks(blob: bytes) -> None:
         return
     tasks = data.get("background_tasks")
     counts = [0, 0, 0]
+    unknown: set[str] = set()
     if isinstance(tasks, list):
         for t in tasks:
-            if isinstance(t, dict) and t.get("status") == "running":
-                slot = _BG_TASK_KINDS.get(str(t.get("type")))
-                if slot is not None:
-                    counts[slot] += 1
+            if not isinstance(t, dict):
+                continue
+            kind = str(t.get("type"))
+            if kind not in _BG_TASK_KINDS and kind not in _BG_TASK_IGNORED:
+                unknown.add(kind)
+            if t.get("status") == "running" and kind in _BG_TASK_KINDS:
+                counts[_BG_TASK_KINDS[kind]] += 1
+    if unknown:
+        _log_unknown_bg_types(unknown)
     try:
         path = session_cache("bg-tasks", sid)
         if any(counts):
