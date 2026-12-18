@@ -364,6 +364,12 @@ def test_workspace_names_parses_ok_when_cmux_ok():
         assert workspace_names() == {"workspace:1": "feat-x", "workspace:2": "other"}
 
 
+def test_list_workspaces_takes_only_the_ref_from_each_line():
+    output = "  workspace:1  feat\n  workspace:2  fix workspace:abc\n"
+    with patch("cockpit.lib.cmux.cmux", return_value=output):
+        assert cmux_mod.list_workspaces() == ["workspace:1", "workspace:2"]
+
+
 def test_workspace_names_parses_limux_uuid_refs():
     output = (
         "  workspace:850fee36-6efb-48b1-91cc-27225bb45c44 needl-ai\n"

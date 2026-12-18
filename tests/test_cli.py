@@ -6,8 +6,6 @@ argv passing. The leaf behaviour is covered by each module's own tests.
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 
 import cockpit.cli as cli
@@ -48,9 +46,7 @@ def test_shims_dispatch_despite_being_off_the_usage_line(monkeypatch, sub, capsy
     starship.toml command string breaks."""
     monkeypatch.setattr("cockpit.statusline.main", lambda: 0)
     monkeypatch.setattr("cockpit.starship.main", lambda argv: 0)
-    monkeypatch.setattr(
-        "subprocess.run", lambda *a, **k: subprocess.CompletedProcess(a, 0)
-    )
+    monkeypatch.setattr("os.execvp", lambda *a: 0)
     assert cli.main([sub, "warm"]) == 0
     assert "unknown subcommand" not in capsys.readouterr().err
 
@@ -120,27 +116,21 @@ def test_starship_passes_field_with_prog(monkeypatch):
 def test_idle_pill_execs_bundled_script(monkeypatch):
     seen = {}
 
-    def fake_run(args, check):
+    def fake_execvp(file, args):
+        seen["file"] = file
         seen["args"] = args
-        return subprocess.CompletedProcess(args, 3)
 
-    monkeypatch.setattr("subprocess.run", fake_run)
-    assert cli.main(["idle-pill", "stop"]) == 3
+    monkeypatch.setattr("os.execvp", fake_execvp)
+    assert cli.main(["idle-pill", "stop"]) == 0
+    assert seen["file"] == "bash"
     assert seen["args"][0] == "bash"
     assert seen["args"][1].endswith("cockpit/hooks/cmux-idle-pill.sh")
     assert seen["args"][2] == "stop"
 
 
-def test_idle_pill_signal_kill_exits_like_a_shell(monkeypatch):
-    monkeypatch.setattr(
-        "subprocess.run", lambda args, check: subprocess.CompletedProcess(args, -15)
-    )
-    assert cli.main(["idle-pill", "stop"]) == 143
-
-
 def test_idle_pill_missing_script_is_not_fatal(monkeypatch, capsys):
     monkeypatch.setattr(cli, "__file__", "/nonexistent/cli.py")
-    # No subprocess.run patch: the missing-script guard must return before running bash.
+    # No os.execvp patch: the missing-script guard must return before exec.
     assert cli.main(["idle-pill", "stop"]) == 0
     assert "idle-pill script missing" in capsys.readouterr().err
 

@@ -299,10 +299,11 @@ def _tickets_field(
     cfg: dict | None, repo_entry: dict | None, field: str
 ) -> object | None:
     # Per-field repo -> global, so a global default survives a repo block that omits it.
-    for src in (repo_entry, cfg if cfg is not None else load_config()):
-        block = _tickets_block(src)
-        if field in block:
-            return cast("object", block[field])
+    block = _tickets_block(repo_entry)
+    if field not in block:
+        block = _tickets_block(cfg if cfg is not None else load_config())
+    if field in block:
+        return cast("object", block[field])
     return None
 
 

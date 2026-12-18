@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib
-import subprocess
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -69,6 +69,12 @@ def parsers() -> dict[str, argparse.ArgumentParser | None]:
     return table
 
 
+# `-> None`, not NoReturn: tests stub execvp, so main's `return 0` after it is live.
+def _exec_bash(script: Path, rest: list[str]) -> None:
+    # via bash: wheels do not reliably keep the exec bit
+    os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in ("-h", "--help"):
@@ -110,9 +116,8 @@ def main(argv: list[str] | None = None) -> int:
         if not script.exists():
             print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
             return 0
-        # via bash: wheels do not reliably keep the exec bit
-        rc = subprocess.run(["bash", str(script), *rest], check=False).returncode
-        return 128 - rc if rc < 0 else rc  # signal kill: report 128+N, as a shell would
+        _exec_bash(script, rest)
+        return 0
     if sub in _MODULES:
         return cast("int", importlib.import_module(_MODULES[sub]).main(rest))
 

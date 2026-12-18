@@ -768,6 +768,23 @@ def test_repo_tickets_defaults_none(tmp_path, monkeypatch):
     assert cockpit_config.repo_tickets(repo_entry={}) == "none"
 
 
+def test_tickets_field_skips_load_config_when_repo_entry_sets_field(
+    tmp_path, monkeypatch
+):
+    cockpit_config = _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+
+    def boom():
+        raise AssertionError(
+            "load_config must not run when the repo block sets the field"
+        )
+
+    monkeypatch.setattr(cockpit_config, "load_config", boom)
+    assert (
+        cockpit_config.repo_tickets(repo_entry={"tickets": {"provider": "github"}})
+        == "github"
+    )
+
+
 # ── find_repo_by_nwo (owner/name → registered repo, via origin remote) ──────
 
 
