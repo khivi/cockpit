@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .config import COCKPIT_HOME
 
+# outside config.json: parking keeps the repo registered and never rewrites hand-edited config
 HIDDEN_PATH = COCKPIT_HOME / "hidden-repos.json"
 
 

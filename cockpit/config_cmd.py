@@ -45,7 +45,10 @@ def _by_name(cfg: dict, name: str, verb: str) -> dict | None:
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
     cfg = load_config()
-    dump = lambda v: print(json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False))  # noqa: E731
+
+    def dump(v: object) -> None:
+        print(json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False))
+
     if not args.repo:
         dump(cfg)
         return 0

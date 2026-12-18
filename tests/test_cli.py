@@ -131,6 +131,13 @@ def test_idle_pill_execs_bundled_script(monkeypatch):
     assert seen["args"][2] == "stop"
 
 
+def test_idle_pill_signal_kill_exits_like_a_shell(monkeypatch):
+    monkeypatch.setattr(
+        "subprocess.run", lambda args, check: subprocess.CompletedProcess(args, -15)
+    )
+    assert cli.main(["idle-pill", "stop"]) == 143
+
+
 def test_idle_pill_missing_script_is_not_fatal(monkeypatch, capsys):
     monkeypatch.setattr(cli, "__file__", "/nonexistent/cli.py")
     # No subprocess.run patch: the missing-script guard must return before running bash.

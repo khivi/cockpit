@@ -111,7 +111,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
             return 0
         # via bash: wheels do not reliably keep the exec bit
-        return subprocess.run(["bash", str(script), *rest], check=False).returncode
+        rc = subprocess.run(["bash", str(script), *rest], check=False).returncode
+        return 128 - rc if rc < 0 else rc  # signal kill: report 128+N, as a shell would
     if sub in _MODULES:
         return cast("int", importlib.import_module(_MODULES[sub]).main(rest))
 
