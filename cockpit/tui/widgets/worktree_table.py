@@ -550,10 +550,13 @@ def worktree_cells(
     ]
     if show_cost:
         cells.append(_cost_cell(wt))
-    labels = column_labels(show_tickets=show_tickets, show_cost=show_cost)
-    for label, url in _cell_links(payload, author).items():
-        i = labels.index(label)
-        if cells[i].plain.strip():  # a link over blank padding is an empty click target
+    links = _cell_links(payload, author)
+    for i, label in enumerate(
+        column_labels(show_tickets=show_tickets, show_cost=show_cost)
+    ):
+        url = links.get(label)
+        # a link over blank padding is an empty click target
+        if url and cells[i].plain.strip():
             cells[i].stylize(f"link {url}")
     return cells
 

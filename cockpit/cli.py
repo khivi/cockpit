@@ -22,6 +22,7 @@ _SUBCOMMANDS = (
     "broadcast",
     "config",
 )
+# spelled inside installed settings.json / starship.toml, so they must outlive any rename
 _SHIM_SUBCOMMANDS = ("statusline", "starship", "idle-pill", "seed")
 
 # subcommand -> module holding main(argv)
@@ -91,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return daemon_main([f"--{sub}", *rest])
     if sub == "teardown":
+        # no argparse here, so an ignored --help would run the uninstall
         if rest in (["-h"], ["--help"]):
             print("usage: cockpit teardown  (reverse setup's ~/.claude writes)")
             return 0

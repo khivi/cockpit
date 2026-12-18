@@ -103,11 +103,18 @@ class TicketProvider:
     verify_scopes: Callable[..., list[str] | None]
 
 
-def _gh_issues(ids, repo_nwo, repo_dir):
+def _gh_issues(ids: list[str], repo_nwo: str, repo_dir: str) -> dict[str, dict | None]:
     return fetch_issues(ids, repo_nwo=repo_nwo, repo_dir=repo_dir)
 
 
-def _github_fetch_states(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
+def _github_fetch_states(
+    ids: list[str],
+    *,
+    repo_nwo: str,
+    repo_dir: str,
+    cfg: dict,
+    repo_entry: dict | None = None,
+) -> dict[str, str | None]:
     label = C.github_dev_done(cfg, repo_entry)
     return {
         ref: label
@@ -117,14 +124,28 @@ def _github_fetch_states(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
     }
 
 
-def _github_fetch_titles(ids, *, repo_nwo, repo_dir, cfg, repo_entry=None):
+def _github_fetch_titles(
+    ids: list[str],
+    *,
+    repo_nwo: str,
+    repo_dir: str,
+    cfg: dict,
+    repo_entry: dict | None = None,
+) -> dict[str, str | None]:
     return {
         r: (i or {}).get("title")
         for r, i in _gh_issues(ids, repo_nwo, repo_dir).items()
     }
 
 
-def _footer_url(parse, ref, *, repo_dir, pr_number, body):
+def _footer_url(
+    parse: Callable[[str], list[tuple[str, str]]],
+    ref: str,
+    *,
+    repo_dir: str | None,
+    pr_number: int | None,
+    body: str | None,
+) -> str | None:
     if body is None:
         if not repo_dir or not pr_number:
             return None
@@ -138,7 +159,10 @@ def _footer_url(parse, ref, *, repo_dir, pr_number, body):
         return None
 
 
-def _url_fn(parse, norm=str.upper):
+def _url_fn(
+    parse: Callable[[str], list[tuple[str, str]]],
+    norm: Callable[[str], str] = str.upper,
+) -> Callable[..., str | None]:
     def ticket_url(ref, *, repo_nwo=None, repo_dir=None, pr_number=None, body=None):
         return _footer_url(
             parse, norm(ref), repo_dir=repo_dir, pr_number=pr_number, body=body
@@ -147,7 +171,7 @@ def _url_fn(parse, norm=str.upper):
     return ticket_url
 
 
-def _site(cfg, repo_entry):
+def _site(cfg: dict, repo_entry: dict | None) -> dict[str, str] | None:
     site, email = C.jira_site_url(cfg, repo_entry), C.jira_email(cfg, repo_entry)
     return (
         {"site_url": site, "email": email, "token": C.jira_api_token(cfg, repo_entry)}
@@ -156,7 +180,9 @@ def _site(cfg, repo_entry):
     )
 
 
-def _jira_fetch(get):
+def _jira_fetch(
+    get: Callable[[], Callable[..., dict[str, str | None]]],
+) -> Callable[..., dict[str, str | None]]:
     def fetch(ids, *, cfg, repo_entry=None, **_):
         kw = _site(cfg, repo_entry)
         return get()(ids, **kw) if kw else {i: None for i in ids}
@@ -168,48 +194,85 @@ _linear_ticket_url = _url_fn(L.parse_linear_footer_links)
 _jira_fetch_states = _jira_fetch(lambda: fetch_issue_statuses)
 
 
-def _trello_creds(cfg, repo):
+def _trello_creds(cfg: dict, repo: dict | None) -> dict[str, str]:
     return {"key": C.trello_api_key(cfg, repo), "token": C.trello_api_token(cfg, repo)}
 
 
-def _linear_key(cfg, repo):
+def _linear_key(cfg: dict, repo: dict | None) -> dict[str, str]:
     return {"api_key": C.linear_api_key(cfg, repo)}
 
 
-def _fetch(get, creds):
+def _fetch(
+    get: Callable[[], Callable[..., dict[str, str | None]]],
+    creds: Callable[[dict, dict | None], dict[str, str]],
+) -> Callable[..., dict[str, str | None]]:
     return lambda ids, *, cfg, repo_entry=None, **_: get()(
         ids, **creds(cfg, repo_entry)
     )
 
 
-def _keys_scope(cfg, repo_entry=None):
+def _keys_scope(cfg: dict, repo_entry: dict | None = None) -> list[str]:
     return [str(k) for k in C.linear_team_keys(cfg, repo_entry) if k]
 
 
-def _empty(cfg, repo_entry=None):
+def _empty(cfg: dict, repo_entry: dict | None = None) -> list[str]:
     return []
 
 
-def _done_values(dev, merge):
-    return lambda cfg, repo=None: [v for v in (dev(cfg, repo), merge(cfg, repo)) if v]
+def _done_values(
+    dev: Callable[[dict, dict | None], str],
+    merge: Callable[[dict, dict | None], str],
+) -> Callable[[dict, dict | None], list[str]]:
+    def resolve(cfg: dict, repo: dict | None = None) -> list[str]:
+        return [v for v in (dev(cfg, repo), merge(cfg, repo)) if v]
+
+    return resolve
 
 
-def _linear_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
+def _linear_my_open(
+    scopes: list[str],
+    *,
+    nwos: list[str] | None = None,
+    cfg: dict,
+    repo_entry: dict | None = None,
+    states: list[str] | None = None,
+) -> list[dict[str, str]] | None:
     return _linear_fetch_my_open(
         scopes, api_key=C.linear_api_key(cfg, repo_entry), states=states
     )
 
 
-def _jira_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
+def _jira_my_open(
+    scopes: list[str],
+    *,
+    nwos: list[str] | None = None,
+    cfg: dict,
+    repo_entry: dict | None = None,
+    states: list[str] | None = None,
+) -> list[dict[str, str]] | None:
     kw = _site(cfg, repo_entry)
     return _jira_fetch_my_open(scopes, states=states, **kw) if kw else []
 
 
-def _github_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
+def _github_my_open(
+    scopes: list[str],
+    *,
+    nwos: list[str] | None = None,
+    cfg: dict,
+    repo_entry: dict | None = None,
+    states: list[str] | None = None,
+) -> list[dict[str, str]] | None:
     return _github_fetch_my_open(nwos or [])
 
 
-def _trello_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
+def _trello_my_open(
+    scopes: list[str],
+    *,
+    nwos: list[str] | None = None,
+    cfg: dict,
+    repo_entry: dict | None = None,
+    states: list[str] | None = None,
+) -> list[dict[str, str]] | None:
     if not scopes:
         return []
     cards = _trello_fetch_my_open(scopes, **_trello_creds(cfg, repo_entry))
@@ -219,45 +282,61 @@ def _trello_my_open(scopes, *, nwos=None, cfg, repo_entry=None, states=None):
     return [c for c in cards if str(c.get("state") or "").casefold() in wanted]
 
 
-def _linear_whoami(cfg, repo_entry=None, repo_dir=None):
+def _linear_whoami(
+    cfg: dict, repo_entry: dict | None = None, repo_dir: str | None = None
+) -> str | None:
     return _linear_fetch_viewer_id(**_linear_key(cfg, repo_entry))
 
 
-def _jira_whoami(cfg, repo_entry=None, repo_dir=None):
+def _jira_whoami(
+    cfg: dict, repo_entry: dict | None = None, repo_dir: str | None = None
+) -> str | None:
     kw = _site(cfg, repo_entry)
     return _jira_fetch_myself(**kw) if kw else None
 
 
-def _trello_whoami(cfg, repo_entry=None, repo_dir=None):
+def _trello_whoami(
+    cfg: dict, repo_entry: dict | None = None, repo_dir: str | None = None
+) -> str | None:
     return _trello_fetch_myself(**_trello_creds(cfg, repo_entry))
 
 
-def _github_whoami(cfg, repo_entry=None, repo_dir=None):
+def _github_whoami(
+    cfg: dict, repo_entry: dict | None = None, repo_dir: str | None = None
+) -> str | None:
     return _github_viewer_login(repo_dir=repo_dir)
 
 
-def _linear_verify(scopes, *, cfg, repo_entry=None):
+def _linear_verify(
+    scopes: list[str], *, cfg: dict, repo_entry: dict | None = None
+) -> list[str] | None:
     return _linear_verify_keys(scopes, **_linear_key(cfg, repo_entry))
 
 
-def _jira_verify(scopes, *, cfg, repo_entry=None):
+def _jira_verify(
+    scopes: list[str], *, cfg: dict, repo_entry: dict | None = None
+) -> list[str] | None:
     kw = _site(cfg, repo_entry)
     return _jira_verify_keys(scopes, **kw) if kw else None
 
 
-def _trello_verify(scopes, *, cfg, repo_entry=None):
+def _trello_verify(
+    scopes: list[str], *, cfg: dict, repo_entry: dict | None = None
+) -> list[str] | None:
     return _trello_verify_boards(scopes, **_trello_creds(cfg, repo_entry))
 
 
-def _no_verify(scopes, *, cfg, repo_entry=None):
+def _no_verify(
+    scopes: list[str], *, cfg: dict, repo_entry: dict | None = None
+) -> list[str] | None:
     return []
 
 
-def _no_narrow(ref, candidates, cfg):
+def _no_narrow(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
     return candidates
 
 
-def _linear_narrow_repos(ref, candidates, cfg):
+def _linear_narrow_repos(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
     """Groups candidates by resolved credential: a team key is workspace-scoped."""
     by_env: dict[str, list[dict]] = {}
     for repo in candidates:
@@ -277,14 +356,14 @@ def _linear_narrow_repos(ref, candidates, cfg):
     return candidates
 
 
-def _trello_narrow_repos(ref, candidates, cfg):
+def _trello_narrow_repos(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
     """Board, then label; groups by credential pair since boards are account-scoped."""
     short = T.card_short_link(ref) or ref
     by_creds: dict[tuple[str, str], list[dict]] = {}
     for repo in candidates:
         if C.trello_boards(cfg, repo):
-            creds = (C.trello_key_env(cfg, repo), C.trello_token_env(cfg, repo))
-            by_creds.setdefault(creds, []).append(repo)
+            pair = (C.trello_key_env(cfg, repo), C.trello_token_env(cfg, repo))
+            by_creds.setdefault(pair, []).append(repo)
     for group in by_creds.values():
         creds = _trello_creds(cfg, group[0])
         if not creds["key"] or not creds["token"]:
@@ -302,7 +381,9 @@ def _trello_narrow_repos(ref, candidates, cfg):
     return candidates
 
 
-def _narrow_by_label(short, hit, cfg, creds):
+def _narrow_by_label(
+    short: str, hit: list[dict], cfg: dict, creds: dict[str, str]
+) -> list[dict]:
     if len(hit) < 2 or not any(C.trello_labels(cfg, r) for r in hit):
         return hit
     labels = fetch_card_labels(short, **creds)

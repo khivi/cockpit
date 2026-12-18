@@ -124,6 +124,14 @@ def test_graphql_returns_data_when_no_errors():
     assert data == {"data": {"mine": {"nodes": []}}}
 
 
+def test_graphql_rejects_a_non_object_reply():
+    with (
+        patch("cockpit.lib.gh.run", return_value="[]"),
+        pytest.raises(RuntimeError, match="not an object"),
+    ):
+        _graphql("query { mine }", {}, "")
+
+
 def test_per_branch_leg_is_any_state():
     """The per-branch alias must not filter by state — the daemon's tick
     refreshes the per-PR cache after OPEN→MERGED / OPEN→CLOSED transitions,
