@@ -3929,3 +3929,55 @@ def test_workspace_ports_keys_by_ref():
 def test_spawn_orphan_workspace_confines_only_when_told_the_head_is_foreign(review):
     cmd, _ = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt(), review=review)
     assert ("--setting-sources user" in cmd) is review
+
+
+# ── set_session_color (`/color` from the repo's sidebar_color) ───────────────
+
+
+def _color_with(stub, sidebar_color):
+    with (
+        patch("cockpit.lib.cmux.cmux", side_effect=stub),
+        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
+        patch("cockpit.lib.tool.is_cmux", return_value=True),
+        patch("cockpit.lib.cmux.time.sleep"),
+    ):
+        cmux_mod.set_session_color("workspace:1", sidebar_color)
+
+
+@pytest.mark.covers("spawn.session-color~1")
+def test_set_session_color_types_the_command_even_with_the_seed_template():
+    """A `/cockpit-seed` token would expand `/color` as model text, not run it."""
+    _install_seed_command()
+    calls: list[tuple] = []
+    _color_with(_echoing_cmux(calls), "Teal")
+    assert [c[-1] for c in calls if c[0] == "send"] == ["/color cyan"]
+    assert any(c[0] == "send-key" and "enter" in c for c in calls)
+
+
+@pytest.mark.parametrize("sidebar_color", [None, "", "Charcoal"])
+@pytest.mark.covers("spawn.session-color~1")
+def test_set_session_color_sends_nothing_without_a_matching_hue(sidebar_color):
+    calls: list[tuple] = []
+    _color_with(_echoing_cmux(calls), sidebar_color)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "spawn,args,kw",
+    [
+        (cmux_mod.spawn_pr_workspace, (_pr(), _wt()), {}),
+        (cmux_mod.spawn_orphan_workspace, (_wt(),), {"review": False}),
+    ],
+)
+def test_spawn_workspaces_color_the_session_before_the_followup(spawn, args, kw):
+    with (
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("i", "task")),
+        patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n"),
+        patch("cockpit.lib.cmux.deliver_followup") as deliver,
+        patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
+    ):
+        spawn(*args, strip_env=(), deny=(), sidebar_color="Blue", **kw)
+    texts = [c.args[1] for c in deliver.call_args_list]
+    assert texts == ["/color blue", "task"]

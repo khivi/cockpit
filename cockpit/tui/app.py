@@ -2012,6 +2012,7 @@ class CockpitApp(App[None]):
                 pref=load_pref(pref_key(self._cache_repo_name(repo), pr.number)),
                 strip_env=credential_env_names(),
                 deny=deny_tools(repo_entry=repo),
+                sidebar_color=repo.get("sidebar_color"),
             )
         else:
             # No payload is also what a coworker's fork-PR worktree looks like:
@@ -2023,6 +2024,7 @@ class CockpitApp(App[None]):
                 review=head_is_foreign(
                     wt.branch, wt.path, self_user_for_host(origin_host(wt.path))
                 ),
+                sidebar_color=repo.get("sidebar_color"),
             )
         if new_ref is None:
             self._notify(f"open failed: {wt.label or wt.short}", severity="error")

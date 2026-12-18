@@ -99,6 +99,10 @@ one card never shows two PR numbers. `cockpit teardown` turns it back on. Cockpi
 only appears on workspaces it tracks, so a terminal outside your registered repos shows
 no PR.
 
+**The prompt bar matches the sidebar.** A session cockpit opens gets `/color` set to
+the nearest Claude Code hue of its repo's `sidebar_color`, so the terminal shows the repo
+too. Charcoal has no matching hue and leaves the default.
+
 **Tag repos when colours run out.** Workspaces are named after their branch, and the card's
 tint tells you the repo. Past a handful of repos, the tints stop being distinguishable. Set
 a [`sidebar_tag`](docs/config.md) and the workspace reads `infra·fix-retry`. An emoji tag

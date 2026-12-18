@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import action_log, run, seed_bodies, seed_queue, tool, transcript
-from .colors import CMUX_COLOR_ANSI, bold, dim
+from .colors import CMUX_COLOR_ANSI, CMUX_TO_CLAUDE_COLOR, bold, dim
 from .constants import MAIN_BRANCHES
 from .gh import PR
 from .git import Worktree
@@ -951,7 +951,9 @@ def _queue_retry(ref: str, text: str) -> bool:
     return False
 
 
-def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
+def deliver_followup(
+    ref: str, text: str, *, cwd: Path | None = None, seed: bool = True
+) -> bool:
     """Deliver `text` as a SEPARATE submission into an already-spawned
     workspace's claude — the second half of the two-send `prompt_prefix` flow
     (the prefix slash command rides in as the initial `--command`, the task body
@@ -1003,7 +1005,9 @@ def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
     queue, Enter — then operates on the token.
     """
     body = text
-    seed_id = seed_bodies.write(text) if seed_bodies.command_installed() else None
+    seed_id = (
+        seed_bodies.write(text) if seed and seed_bodies.command_installed() else None
+    )
     text = one_line(seed_bodies.token(seed_id) if seed_id else text)
     deadline = time.monotonic() + _FOLLOWUP_READY_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -1059,6 +1063,17 @@ def deliver_followup(ref: str, text: str, *, cwd: Path | None = None) -> bool:
         return False
     _warn_if_body_garbled(ref, body if seed_id else text, cwd)
     return True
+
+
+def set_session_color(ref: str, sidebar_color: str | None) -> None:
+    """Match the session's prompt bar to its sidebar tint with `/color`.
+
+    Sent unseeded: `/color` is a local command, and inside a `/cockpit-seed`
+    body it would reach the model as text instead of running.
+    """
+    color = CMUX_TO_CLAUDE_COLOR.get(sidebar_color or "")
+    if color:
+        deliver_followup(ref, f"/color {color}", seed=False)
 
 
 def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:
@@ -1964,6 +1979,7 @@ def spawn_pr_workspace(
     dry: bool = False,
     strip_env: Iterable[str],
     deny: Iterable[str],
+    sidebar_color: str | None = None,
 ) -> str | None:
     """Spawn the tracked cmux workspace for a PR; apply pills, log to stdout.
 
@@ -1991,6 +2007,7 @@ def spawn_pr_workspace(
             flush=True,
         )
         return None
+    set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
     apply_pills(ref, pr, wt, self_user, pref)
@@ -2009,6 +2026,7 @@ def spawn_orphan_workspace(
     strip_env: Iterable[str],
     deny: Iterable[str],
     review: bool,
+    sidebar_color: str | None = None,
 ) -> str | None:
     """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
 
@@ -2035,6 +2053,7 @@ def spawn_orphan_workspace(
             flush=True,
         )
         return None
+    set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
     _set_status(ref, ORPHAN_KEY, ORPHAN_ICON, ORANGE)
