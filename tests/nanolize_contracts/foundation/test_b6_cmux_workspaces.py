@@ -114,7 +114,8 @@ def test_close_gone_mixed_closes_only_missing_in_order(tmp_path, monkeypatch):
     ]
 
 
-def test_close_gone_does_not_report_a_failed_close(tmp_path, monkeypatch, capsys):
+def test_close_gone_reports_a_failed_close(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cmux_mod, "_FORCE_CLOSE_TIMEOUT_SECONDS", 0.05)
     d = setup_fake(tmp_path, monkeypatch, [("workspace:1", "w1", tmp_path / "gone")])
     monkeypatch.setenv("FAKE_NOCLOSE", "1")
     assert cmux_mod.close_gone_cwd_workspaces() == []

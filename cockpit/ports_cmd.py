@@ -35,7 +35,12 @@ def _worktree_labels(repos: list[dict]) -> dict[Path, str]:
     return labels
 
 
-def render(targets, listeners, worktrees, docker) -> tuple[list[str], bool]:
+def render(
+    targets: list[dict],
+    listeners: list[ports.Listener],
+    worktrees: dict[Path, str],
+    docker: dict[str, str],
+) -> tuple[list[str], bool]:
     lines: list[str] = []
     held = False
     for repo in targets:

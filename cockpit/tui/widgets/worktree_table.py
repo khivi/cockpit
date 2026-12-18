@@ -448,7 +448,7 @@ def _linear_cells(payload: dict | None, provider: str) -> tuple[Text, Text]:
 
 def row_capabilities(
     wt: Worktree,
-    repo_name: str,
+    cache_key: str,
     tickets_provider: str,
     *,
     has_workspace: bool = False,
@@ -462,7 +462,7 @@ def row_capabilities(
         if _cell(stem, wt):
             caps.add(cap)
     if tickets_provider != "none" and _tickets_of(
-        find_pr_payload(wt.branch, repo_name)
+        find_pr_payload(wt.branch, cache_key)
     ):
         caps.add("ticket")
     if has_workspace:
@@ -503,7 +503,7 @@ def _cost_cell(wt: Worktree) -> Text:
 
 def worktree_cells(
     wt: Worktree,
-    repo_name: str,
+    cache_key: str,
     repo_color: str | None,
     tickets_provider: str,
     *,
@@ -514,7 +514,7 @@ def worktree_cells(
     def cell(stem: str) -> str:
         return _cell(stem, wt)
 
-    payload = find_pr_payload(wt.branch, repo_name)
+    payload = find_pr_payload(wt.branch, cache_key)
     num, state, ci = cell("pr-num"), cell("pr-state"), cell("pr-checks")
     title, author = cell("pr-title"), cell("pr-author")
     state_icon, style = _STATE.get(state, (state, "white"))
@@ -625,7 +625,7 @@ def _ticket_status_tooltip(payload: dict | None, provider: str) -> str | None:
 
 def row_tooltips(
     wt: Worktree,
-    repo_name: str,
+    cache_key: str,
     tickets_provider: str,
     *,
     show_tickets: bool,
@@ -634,7 +634,7 @@ def row_tooltips(
     def cell(stem: str) -> str:
         return _cell(stem, wt)
 
-    payload = find_pr_payload(wt.branch, repo_name)
+    payload = find_pr_payload(wt.branch, cache_key)
     if cell("pr-muted"):
         workspace: str | None = "Nudges muted"
     elif cell("pr-snoozed"):

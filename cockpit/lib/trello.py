@@ -292,14 +292,11 @@ def move_card(
     if not board:
         return False
     lists = _call(key, token, "GET", f"/boards/{board}/lists", fields="name")
+    if not isinstance(lists, list):
+        return False
     want = target_list.casefold()
     target_id = next(
-        (
-            lst.get("id")
-            for lst in lists
-            if isinstance(lists, list)
-            if (lst.get("name") or "").casefold() == want
-        ),
+        (lst.get("id") for lst in lists if (lst.get("name") or "").casefold() == want),
         None,
     )
     if not target_id:

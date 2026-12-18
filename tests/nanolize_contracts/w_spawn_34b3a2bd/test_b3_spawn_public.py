@@ -1,16 +1,10 @@
 import json
-import os
-import tempfile
-from pathlib import Path
 
-COCKHOME = Path(tempfile.mkdtemp(prefix="cockpit-home-"))
-os.environ["COCKPITCOCKHOME"] = str(COCKHOME)
+import pytest
 
-import pytest  # noqa: E402
-
-from cockpit.lib import config as cfgmod  # noqa: E402
-from cockpit.lib.config import reset_config_cache  # noqa: E402
-from cockpit.spawn import (  # noqa: E402
+from cockpit.lib import config as cfgmod
+from cockpit.lib.config import reset_config_cache
+from cockpit.spawn import (
     detect_source,
     main,
     parse_args,

@@ -80,17 +80,14 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     cache_mod.write_session_answer_cache(wt.path, "Merged #31." if state else "", state)
     seed("session-wait", wt, wait)
     seed("session-answer", wt, "Merged #31." if state else "")
-    try:
-        col = 1  # the wait column follows Workspace
-        assert column_labels(show_tickets=False)[0] == "Workspace"
-        cells = worktree_cells(wt, "r", None, "none", show_tickets=False)
-        assert cells[col].plain == glyph
-        got = row_tooltips(wt, "r", "none", show_tickets=False)[col]
-        if tip is None:
-            assert got is None
-        else:
-            assert got is not None
-            assert got.startswith(tip)
-            assert got.endswith("Merged #31.") or wait
-    finally:
-        pass
+    col = 1  # the wait column follows Workspace
+    assert column_labels(show_tickets=False)[0] == "Workspace"
+    cells = worktree_cells(wt, "r", None, "none", show_tickets=False)
+    assert cells[col].plain == glyph
+    got = row_tooltips(wt, "r", "none", show_tickets=False)[col]
+    if tip is None:
+        assert got is None
+    else:
+        assert got is not None
+        assert got.startswith(tip)
+        assert got.endswith("Merged #31.") or wait

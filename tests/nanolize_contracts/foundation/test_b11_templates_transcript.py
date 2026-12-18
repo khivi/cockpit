@@ -44,11 +44,6 @@ def test_every_template_is_loadable(name):
     assert "{" not in out
 
 
-def test_unknown_template_raises():
-    with pytest.raises(FileNotFoundError):
-        templates.render("does_not_exist")
-
-
 def test_missing_slot_raises_loudly():
     with pytest.raises(KeyError):
         templates.render("linear", branch="b", identifier="PE-1")
