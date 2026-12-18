@@ -158,8 +158,10 @@ def main(argv: list[str] | None = None) -> int:
         # the hook on a fresh brew install.
         if rest[:1] == ["stop"]:
             # The script's python runs with -I and cannot import cockpit, so the
-            # bg-tasks cell is written here and the payload piped through.
-            import subprocess
+            # bg-tasks cell is written here. The payload is replayed on stdin from
+            # an unlinked file so bash still replaces this process: a child would
+            # outlive a hook timeout and write `idle=` late.
+            import tempfile
 
             from cockpit.lib.claude import stash_bg_tasks
 
@@ -168,11 +170,10 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 payload = b""
             stash_bg_tasks(payload)
-            return subprocess.run(
-                ["bash", str(script), *rest],
-                input=payload,
-                check=False,
-            ).returncode
+            with tempfile.TemporaryFile() as replay:
+                replay.write(payload)
+                replay.seek(0)
+                os.dup2(replay.fileno(), 0)
         os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
         return 0  # type: ignore[unreachable]  # execvp replaces the process
 

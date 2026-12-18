@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -288,23 +289,35 @@ def test_stash_bg_tasks_ignores_malformed_payload(cache_dir):
 
 
 @pytest.mark.covers("cache.bg-tasks-count~1")
-def test_idle_pill_stop_writes_cell_and_pipes_payload(cache_dir, monkeypatch):
+def test_idle_pill_stop_writes_cell_and_execs_with_payload_on_stdin(
+    cache_dir, monkeypatch
+):
     import io
-    import subprocess
+    import os
     import sys
 
     from cockpit import cli
 
     blob = _stop_blob([{"type": "subagent", "status": "running"}])
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(blob)))
-    seen = {}
+    seen: dict[str, Any] = {}
+    real_dup2 = os.dup2
 
-    def fake_run(argv, input, check):
-        seen["argv"], seen["input"] = argv, input
-        return subprocess.CompletedProcess(argv, 3)
+    def fake_dup2(src, dst):
+        if dst != 0:
+            return real_dup2(src, dst)
+        seen["stdin"] = os.pread(src, len(blob) + 1, 0)
+        seen["dst"] = dst
+        return dst
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert cli.main(["idle-pill", "stop"]) == 3
-    assert seen["input"] == blob
-    assert seen["argv"][-1] == "stop"
+    def fake_execvp(file, args):
+        seen["args"] = args
+
+    monkeypatch.setattr(os, "dup2", fake_dup2)
+    monkeypatch.setattr(os, "execvp", fake_execvp)
+    cli.main(["idle-pill", "stop"])
+    assert seen["dst"] == 0
+    assert seen["stdin"] == blob
+    assert seen["args"][0] == "bash"
+    assert seen["args"][-1] == "stop"
     assert _bg_cell() == "1 0 0"
