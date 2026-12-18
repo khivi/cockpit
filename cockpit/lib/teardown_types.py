@@ -1,3 +1,5 @@
+"""In lib/, not orchestrators/, so lib.daemon_signal can import it without a lib -> orchestrators dependency."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

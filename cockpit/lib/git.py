@@ -155,7 +155,8 @@ def commits_only_local(wt_path: Path, branch: str) -> int:
 def count_unlanded(wt_path: Path, branch: str | None) -> int:
     """Commits that are both patch-unmerged into origin's default branch and on no other remote
     ref (origin/<branch> itself is spared, so pushing does not clear it). 0 when the default
-    branch is unresolvable; -1 when git fails."""
+    branch is unresolvable; -1 when git fails. Blind to squash-merges: teardown checks the MERGED
+    state and autoclose `is_ancestor` instead."""
     default = origin_head_branch(wt_path)
     if default is None:
         return 0
@@ -295,7 +296,9 @@ def fetch_missing_commit(repo: Path, sha: str) -> None:
 
 
 def is_ancestor(wt_path: Path, sha: str) -> bool:
-    """Anything but a clean exit 0 is False, so an unknown sha never triggers a teardown."""
+    """Anything but a clean exit 0 is False, so an unknown sha never triggers a teardown.
+    Autoclose's signal, not a commit count: reaps a merged head with main pulled on top, keeps a
+    reused branch name on new lineage."""
     return _ok(wt_path, "merge-base", "--is-ancestor", sha, "HEAD")
 
 
