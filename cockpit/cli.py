@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import importlib
-import os
+import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -110,9 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
             return 0
         # via bash: wheels do not reliably keep the exec bit
-        # cast: execvp is NoReturn, but the `return 0` below is live when it is stubbed
-        cast("Callable[..., object]", os.execvp)("bash", ["bash", str(script), *rest])
-        return 0
+        return subprocess.run(["bash", str(script), *rest], check=False).returncode
     if sub in _MODULES:
         return cast("int", importlib.import_module(_MODULES[sub]).main(rest))
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import COCKPIT_RUNTIME_DIR
 
 STATE_DIR = COCKPIT_RUNTIME_DIR / "seed-requests"
+# Short on purpose: a stale seed typed into a session the user is driving is worse than dropped.
 STALE_SECONDS = 300
 
 
@@ -21,6 +22,7 @@ class SeedRequest:
 
 
 # Defaults resolve at call time so patching STATE_DIR still redirects every call.
+# Fails open: runs on a failure path, so a write error must not fail the spawn.
 def enqueue(req: SeedRequest, *, state_dir: Path | None = None) -> Path | None:
     root = state_dir or STATE_DIR
     try:

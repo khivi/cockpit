@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -656,7 +656,7 @@ def _transition_merged_tickets(ctx: RepoCycle) -> None:
         writer(ctx)
 
 
-def _merged_candidates(ctx: RepoCycle):
+def _merged_candidates(ctx: RepoCycle) -> Iterator[tuple[Worktree, str, str]]:
     """Yield (worktree, ticket id, marker) for unevaluated delivered tickets of merged worktrees."""
     for wt in ctx.wts:
         if wt.is_primary or wt.branch in MAIN_BRANCHES:
@@ -671,7 +671,11 @@ def _merged_candidates(ctx: RepoCycle):
                 yield wt, tid, marker
 
 
-def _merge_writer(ctx: RepoCycle, name: str, viewer_of, evaluate) -> None:
+def _merge_writer(
+    ctx: RepoCycle,
+    viewer_of: Callable[[], str | None],
+    evaluate: Callable[[str, str, Worktree, str], tuple[bool, str, str] | None],
+) -> None:
     """Shared done-on-merge loop. `viewer_of()` resolves my identity lazily (falsy: write nothing,
     no marker, retry next tick); `evaluate(tid, viewer, wt)` returns None to skip, else
     (ok, success line, failure line) after attempting the write."""
@@ -731,7 +735,7 @@ def _transition_merged_linear(ctx: RepoCycle) -> None:
             f"  {verb('linear', color=yellow)} {dim(tid)}: transition to {target!r} failed — will retry",
         )
 
-    _merge_writer(ctx, "linear", lambda: _cached_viewer_id(ctx, api_key), evaluate)
+    _merge_writer(ctx, lambda: _cached_viewer_id(ctx, api_key), evaluate)
 
 
 def _transition_merged_github(ctx: RepoCycle) -> None:
@@ -756,7 +760,7 @@ def _transition_merged_github(ctx: RepoCycle) -> None:
             f"  {verb('github', color=yellow)} {dim(ref)}: close failed — will retry",
         )
 
-    _merge_writer(ctx, "github", lambda: _cached_github_viewer(ctx), evaluate)
+    _merge_writer(ctx, lambda: _cached_github_viewer(ctx), evaluate)
 
 
 def _transition_merged_jira(ctx: RepoCycle) -> None:
@@ -785,9 +789,7 @@ def _transition_merged_jira(ctx: RepoCycle) -> None:
             f"  {verb('jira', color=yellow)} {dim(key)}: transition to {target!r} failed — will retry",
         )
 
-    _merge_writer(
-        ctx, "jira", lambda: _cached_jira_viewer(ctx, site, email, token), evaluate
-    )
+    _merge_writer(ctx, lambda: _cached_jira_viewer(ctx, site, email, token), evaluate)
 
 
 def _transition_merged_trello(ctx: RepoCycle) -> None:
@@ -815,9 +817,7 @@ def _transition_merged_trello(ctx: RepoCycle) -> None:
             f"  {verb('trello', color=yellow)} {dim(ref)}: move to {target!r} failed — will retry",
         )
 
-    _merge_writer(
-        ctx, "trello", lambda: _cached_trello_viewer(ctx, api_key, api_token), evaluate
-    )
+    _merge_writer(ctx, lambda: _cached_trello_viewer(ctx, api_key, api_token), evaluate)
 
 
 def _maybe_autoclose(
