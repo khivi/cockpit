@@ -1,14 +1,3 @@
-"""Turn off cmux's native sidebar PR row from `cockpit setup`; undo it on teardown.
-
-cmux resolves a branch to a PR by name alone, so its row double-renders beside
-cockpit's `pr` pill and shows a stale PR on a reused branch. No `cmux config set`
-key covers it, so this edits `~/.config/cmux/cmux.json` as text: the file is
-JSONC, and a `json` round-trip would drop every comment in it.
-
-Ownership is the trailing `MARKER` comment on the one line written, so teardown
-needs no stored state and never touches a setting the user wrote themselves.
-"""
-
 from __future__ import annotations
 
 import json
@@ -70,6 +59,7 @@ def _show_pull_requests(data: dict) -> object:
 
 
 def _with_row_off(text: str, data: dict) -> str | None:
+    # Line edit rather than a json round-trip, which would drop the file's comments.
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
         if m := _KEY_TRUE_RE.match(line.rstrip("\n")):
@@ -111,12 +101,6 @@ def _reload() -> None:
 
 
 def disable_native_pr_row(path: Path | None = None) -> bool:
-    """Set `sidebar.showPullRequests: false`. Returns True iff the file changed.
-
-    A file that already has it off is left alone and stays the user's: no marker
-    is written, so teardown will not turn it back on. Any shape the line edit
-    cannot prove correct is reported and skipped rather than guessed at.
-    """
     path = path or cmux_config_path()
     manual = f'set "sidebar": {{"showPullRequests": false}} in {path} by hand'
     text = path.read_text() if path.exists() else "{\n}\n"
@@ -139,7 +123,6 @@ def disable_native_pr_row(path: Path | None = None) -> bool:
 
 
 def restore_native_pr_row(path: Path | None = None) -> bool:
-    """Inverse of `disable_native_pr_row`: undo only the line it marked."""
     path = path or cmux_config_path()
     if not path.exists():
         return False

@@ -1,27 +1,3 @@
-"""CLI → daemon signaling: SIGUSR1 kick, SIGTERM stop, and the close-request queue.
-
-This is the *caller-side* IPC channel — the TUI (`cockpit/tui/app.py`, e.g. its
-`c`/`C` close actions) and `cockpit/spawn.py` use it to talk *to* the daemon.
-The daemon-side runtime (pidfile + watch loop) lives in `lib/daemon.py`.
-
-Two channels live here because they're two halves of the same conversation:
-
-  - **Signal**: `kick_running` (SIGUSR1 to wake).
-  - **Queue**: `enqueue` / `iter_pending` / `pop` / `prune_stale` — durable
-    JSON markers under `$COCKPIT_RUNTIME_DIR/close-requests/<repo>/<ref>.json`.
-    A git `owner/name` repo nests a folder deeper, so unscoped reads walk the tree.
-    Machine-local, NOT under `$COCKPIT_HOME`: a marker's `ref` is a cmux
-    workspace id, so a synced queue lets one machine tear down another's
-    workspace. See `config.COCKPIT_RUNTIME_DIR`.
-    The TUI's close action writes a marker when the daemon is up; the daemon
-    drains them each cycle through `orchestrators.teardown.teardown`. Markers older
-    than `STALE_SECONDS` are pruned (the drain logs each one) — long enough for a
-    brief daemon outage, short enough that a reboot doesn't auto-close worktrees
-    the user has stopped caring about.
-  - **Verdict**: `record_result` / `await_verdict` — the drain's outcome per
-    marker under `close-results/`, so `cockpit close` can report a refusal.
-"""
-
 from __future__ import annotations
 
 import json
@@ -31,24 +7,17 @@ import sys
 import time
 from pathlib import Path
 
-from .config import COCKPIT_RUNTIME_DIR, PID_FILE
+from .config import COCKPIT_RUNTIME_DIR, PID_FILE, _atomic_write_text
 from .teardown_types import TeardownRequest
+
+STATE_DIR = COCKPIT_RUNTIME_DIR / "close-requests"
+RESULT_DIR = COCKPIT_RUNTIME_DIR / "close-results"
+STALE_SECONDS = 3600
+VERDICT_WAIT_SECONDS = 90.0
 
 
 def kick_running(*, quiet: bool = False) -> bool:
-    """SIGUSR1 a running watcher. True if signalled, False otherwise.
-
-    Differentiates failure modes so transient signal errors don't masquerade
-    as "no daemon":
-
-      - No pidfile → return False quietly.
-      - Stale pidfile (ProcessLookupError) → unlink, return False quietly.
-      - Corrupt pidfile (ValueError) → warn to stderr, return False.
-      - Other OSError (e.g. EPERM) → surface the cause to stderr, return False.
-
-    `quiet=True` suppresses the success print so callers (e.g. spawn.py) can
-    keep their own stdout clean.
-    """
+    """SIGUSR1 the daemon; False (never raises) when it can't be signalled."""
     if not PID_FILE.exists():
         return False
     raw = PID_FILE.read_text().strip()
@@ -70,12 +39,6 @@ def kick_running(*, quiet: bool = False) -> bool:
     return True
 
 
-STATE_DIR = COCKPIT_RUNTIME_DIR / "close-requests"
-RESULT_DIR = COCKPIT_RUNTIME_DIR / "close-results"
-STALE_SECONDS = 3600
-VERDICT_WAIT_SECONDS = 90.0
-
-
 def _repo_dir(repo_name: str | None) -> Path:
     return STATE_DIR / (repo_name or "_global")
 
@@ -85,7 +48,7 @@ def _safe_filename(ref: str) -> str:
 
 
 def _markers() -> list[Path]:
-    # A file directly in STATE_DIR was never a marker; keep ignoring it.
+    # A file directly in STATE_DIR was never a marker; `owner/name` repos nest one level deeper.
     return sorted(p for p in STATE_DIR.rglob("*.json") if p.parent != STATE_DIR)
 
 
@@ -98,8 +61,7 @@ def _result_path(req: TeardownRequest) -> Path:
 
 
 def enqueue(req: TeardownRequest) -> Path:
-    """Atomically write a close-request marker; returns the path written."""
-    # A verdict left by an earlier close of this ref would answer this one.
+    # A stale verdict from an earlier close of this ref would answer this one.
     _result_path(req).unlink(missing_ok=True)
     dest = _repo_dir(req.repo_name)
     dest.mkdir(parents=True, exist_ok=True)
@@ -116,9 +78,7 @@ def enqueue(req: TeardownRequest) -> Path:
         "is_mine": req.is_mine,
         "requested_at": time.time(),
     }
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(payload, indent=2))
-    tmp.replace(path)
+    _atomic_write_text(path, json.dumps(payload, indent=2))
     return path
 
 
@@ -131,8 +91,7 @@ def _read_marker(path: Path) -> TeardownRequest | None:
             file=sys.stderr,
         )
         return None
-    wt_path = data.get("worktree_path")
-    repo_path = data.get("repo_path")
+    wt_path, repo_path = data.get("worktree_path"), data.get("repo_path")
     return TeardownRequest(
         ref=data["ref"],
         name=data.get("name", ""),
@@ -147,32 +106,26 @@ def _read_marker(path: Path) -> TeardownRequest | None:
 
 
 def iter_pending(repo_name: str | None = None) -> list[tuple[Path, TeardownRequest]]:
-    """List pending markers; with `repo_name`, scope to that repo's subdir."""
     if not STATE_DIR.is_dir():
         return []
-    if repo_name is not None:
-        paths = sorted(_repo_dir(repo_name).glob("*.json"))
-    else:
-        paths = _markers()
-    out: list[tuple[Path, TeardownRequest]] = []
-    for path in paths:
-        req = _read_marker(path)
-        if req is not None:
-            out.append((path, req))
-    return out
+    paths = (
+        sorted(_repo_dir(repo_name).glob("*.json"))
+        if repo_name is not None
+        else _markers()
+    )
+    pairs = ((p, _read_marker(p)) for p in paths)
+    return [(p, r) for p, r in pairs if r is not None]
 
 
 def pop(path: Path) -> None:
-    """Delete a processed marker. Safe if already gone."""
     path.unlink(missing_ok=True)
 
 
 def prune_stale(*, now: float | None = None) -> list[Path]:
-    """Delete markers older than `STALE_SECONDS`; returns paths pruned."""
     cutoff = (now if now is not None else time.time()) - STALE_SECONDS
     pruned: list[Path] = []
     if RESULT_DIR.is_dir():
-        # Verdicts nobody collected: the TUI's `c`, or a CLI that stopped waiting.
+        # Uncollected verdicts (TUI `c`, or a CLI that stopped waiting).
         for path in RESULT_DIR.rglob("*.json"):
             try:
                 if path.stat().st_mtime < cutoff:
@@ -193,27 +146,18 @@ def prune_stale(*, now: float | None = None) -> list[Path]:
 
 
 def record_result(req: TeardownRequest, *, ok: bool, blockers: list[str]) -> None:
-    """Write the drain's verdict for `req`. Call before `pop`: the marker's
-    absence is what tells `await_verdict` to read this."""
+    """Call before `pop`: the marker's absence is what tells `await_verdict` to read this."""
     path = _result_path(req)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"ok": ok, "blockers": blockers, "at": time.time()}
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(payload))
-    tmp.replace(path)
+    _atomic_write_text(
+        path, json.dumps({"ok": ok, "blockers": blockers, "at": time.time()})
+    )
 
 
 def await_verdict(
-    req: TeardownRequest,
-    *,
-    timeout: float = VERDICT_WAIT_SECONDS,
-    poll: float = 0.5,
+    req: TeardownRequest, *, timeout: float = VERDICT_WAIT_SECONDS, poll: float = 0.5
 ) -> dict | None:
-    """Wait for the daemon to drain `req`'s marker, then take its verdict.
-
-    `{"ok": bool, "blockers": [...]}`, or None when the marker is still queued
-    at `timeout`, or was drained with no verdict (pruned, or an older daemon).
-    """
+    """{"ok", "blockers"}; None when still queued at timeout or drained without a verdict."""
     marker = _marker_path(req)
     deadline = time.monotonic() + timeout
     while marker.exists():

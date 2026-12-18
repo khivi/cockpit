@@ -1,30 +1,23 @@
-"""starship dispatcher: field printers + warm.
-
-Invoked from `cockpit/defaults/starship.toml`'s `[custom.*]` blocks for
-each render (one subprocess per module per render). The `warm` subcommand
-prewarms the PR-side flat cells synchronously (see `warm_all`).
+"""starship field printers; every command exits 0 and prints nothing on failure.
 
 Subcommands:
-  context              — Claude Code context window usage
-  session-time         — current session duration
-  rate-limit           — rolling 5h usage %
-  model                — Claude model display name
-  cost                 — running session spend in USD
-  permission-mode      — current permission mode (hidden when default)
-  repo                 — owning repo name (hidden when unset)
-  branch-identity      — current branch + ahead-of-origin + ahead-of-base
-  worktree-status      — staged/unstaged/untracked + behind-origin + base-staleness
-  ticket               — ticket ID from branch name
-  pr-state             — PR state (OPEN / DRAFT / APPROVED / ...)
-  pr-num               — "#<n>" for the current branch's PR
-  pr-comments          — 💬 N/T review threads (red unaddressed, dim all-handled)
-  pr-checks            — CI glyph (✓ / • / ✗)
+  context              — context window usage
+  session-time         — session duration
+  rate-limit           — 5h usage
+  model                — model name
+  cost                 — session spend
+  permission-mode      — permission mode
+  repo                 — repo name
+  branch-identity      — branch and ahead counts
+  worktree-status      — worktree dirtiness and staleness
+  ticket               — ticket id
+  pr-state             — PR state
+  pr-num               — PR number
+  pr-comments          — review threads
+  pr-checks            — CI glyph
   pr-title             — PR title
-  pr-muted             — 🔇 muted[: cats] when nudges are silenced
-  warm                 — synchronous prewarm (PR data + checks + transcript seed)
-
-Every subcommand exits 0 even on error and prints nothing on failure —
-the statusline must never crash Claude Code.
+  pr-muted             — muted nudges
+  warm                 — prewarm caches
 """
 
 from __future__ import annotations
@@ -64,8 +57,6 @@ def main(argv: list[str]) -> int:
         return 0
     cmd = argv[1]
     try:
-        # A field the user hid via `statusline_hide` renders empty (warm is not
-        # a field, so it's never gated).
         if cmd != "warm" and cmd in statusline_hidden():
             return 0
         if cmd == "context":
@@ -102,7 +93,6 @@ def main(argv: list[str]) -> int:
             return _emit(print_pr_muted())
         if cmd == "warm":
             warm_all()
-            return 0
     except Exception:
         # statusline must never crash Claude Code
         return 0

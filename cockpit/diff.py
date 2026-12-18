@@ -57,22 +57,11 @@ from cockpit.lib.git import (
     worktree_root,
 )
 
-# cmux's own git sources, exposed one flag each so `cockpit diff --branch` reads
-# the way `cmux diff --branch` does. `--source X` is what actually goes over.
 _SOURCES = ("branch", "staged", "unstaged", "last-turn")
 
 
 def _pr_patch(root: Path) -> tuple[str, str]:
-    """`gh pr diff` for the PR on this worktree's branch → `(patch, error)`.
-
-    Plain `gh pr diff`, NOT `--color always`: the viewer does its own syntax
-    highlighting and ANSI would only get in its way. Bare, with no number —
-    `gh` resolves the branch's PR itself, which is authoritative where the
-    cockpit cache may be stale or absent (no daemon running).
-
-    `errors="replace"` because a diff can carry a non-UTF-8 byte and decoding
-    strictly would raise where the user just wanted to read the patch.
-    """
+    """`(patch, error)` from bare `gh pr diff`: no color (the viewer highlights), no number (gh resolves the PR)."""
     try:
         res = subprocess.run(
             ["gh", "pr", "diff"],
@@ -90,22 +79,11 @@ def _pr_patch(root: Path) -> tuple[str, str]:
 
 
 def _pending(root: Path) -> list:
-    """This worktree's undelivered diff-viewer notes.
-
-    Offers both the worktree root and the checkout it was cut from as candidate
-    keys: which of the two cmux files a worktree under is undocumented, both are
-    cheap to offer, and the cost of guessing wrong is a lookup that silently
-    returns nothing.
-    """
+    # Which of the two checkouts cmux files a worktree under is undocumented.
     return diff_comments.pending([root, main_worktree_path(root)])
 
 
 def _format_comment(c: diff_comments.Comment) -> str:
-    """One note, with the side its line number belongs to and its anchor text.
-
-    Printed bare, a `deletions` number sent the reader to that line of the
-    *current* file, which is a different line. See `Comment` for the rest.
-    """
     span = f"{c.line}-{c.end_line}" if c.end_line > c.line else f"{c.line}"
     side = {"additions": " (new side)", "deletions": " (old side)"}.get(c.side, "")
     head = f"{c.file}:{span}{side} — {c.message}"
@@ -113,14 +91,7 @@ def _format_comment(c: diff_comments.Comment) -> str:
 
 
 def _show_comments(root: Path) -> int:
-    """`--comments`: print the pending notes and mark **nothing**.
-
-    Reading is not addressing, and this is the half that must be repeatable.
-    The reader here is the agent standing in the worktree, so acknowledging on
-    *print* would mean a turn that dies between reading a remark and acting on
-    it loses it with nothing left to re-surface it — review feedback that exists
-    in no other place. Marking is `--ack`'s job, run once the work is done.
-    """
+    """Marks nothing: reading must stay repeatable until `--ack`."""
     pend = _pending(root)
     if not pend:
         print("cockpit diff: no pending diff comments for this worktree")
@@ -135,18 +106,6 @@ def _show_comments(root: Path) -> int:
 
 
 def _ack_comments(root: Path) -> int:
-    """`--ack`: mark every pending note delivered, having acted on it.
-
-    Deliberately a separate gesture rather than a flag on `--comments`, so the
-    ledger records *addressed*, not *displayed*. Re-running with nothing pending
-    is a no-op that says so, since the honest answer to "did I already ack?" is
-    worth more than a silent success.
-
-    It also puts the diff away (`close_diff_viewers`), since notes that have been
-    addressed are the last thing the viewer was open for. Only on the acking
-    path: a run with nothing pending closes nothing, because a diff open with no
-    notes on it is one somebody is still reading.
-    """
     pend = _pending(root)
     if not pend:
         print("cockpit diff: nothing to acknowledge")
@@ -155,8 +114,7 @@ def _ack_comments(root: Path) -> int:
     for c in pend:
         print(f"acked {c.file}:{c.line}")
     print(f"\n{len(pend)} comment(s) marked delivered.")
-    closed = close_diff_viewers()
-    if closed:
+    if closed := close_diff_viewers():
         print(f"closed {closed} diff tab(s).")
     return 0
 
@@ -197,14 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = build_parser()
-    args = p.parse_args(argv)
-
+    args = build_parser().parse_args(argv)
     root = worktree_root()
     if root is None:
         print("cockpit diff: not in a git repo", file=sys.stderr)
         return 2
-
     if args.comments:
         return _show_comments(root)
     if args.ack:
@@ -213,30 +168,20 @@ def main(argv: list[str] | None = None) -> int:
     branch = current_branch(root)
     label = branch_label(branch) or root.name
     source, patch = args.source, None
-
     if source is None:
         patch, err = _pr_patch(root)
         if err:
-            # No PR is the ordinary case on a fresh branch, not a failure worth
-            # exiting on: fall back so the command always shows you something,
-            # and say which one you got. On a trunk branch `--branch` resolves
-            # its merge base against origin/HEAD, i.e. itself, so it can only
-            # ever show unpushed commits — never the pending edits that are the
-            # whole of the work in a repo committed to directly.
+            # Trunk: a branch diff against origin/HEAD would only show unpushed commits.
             source = "unstaged" if branch in MAIN_BRANCHES else "branch"
             patch = None
             print(f"cockpit diff: no PR diff ({err}) — showing --{source} instead")
         else:
             num = (find_pr_payload_for_cwd(root, branch) or {}).get("number")
             label = f"PR #{num} — {label}" if num else f"PR — {label}"
-
     if source is not None:
         label = f"{source} — {label}"
 
-    # Nothing here names a workspace or a surface: running inside the one we
-    # target is exactly what makes cmux's own `$CMUX_WORKSPACE_ID` /
-    # `$CMUX_SURFACE_ID` defaults correct, and it is the property that made the
-    # dashboard's `d` key unworkable (see `render_diff`).
+    # No workspace/surface named: cmux's own env defaults are right when run inside the target.
     err = render_diff(patch, source=source, base=args.base, cwd=root, title=label)
     if err:
         print(f"cockpit diff: {err}", file=sys.stderr)

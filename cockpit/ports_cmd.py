@@ -1,23 +1,11 @@
-"""`cockpit ports` — who holds the TCP ports a repo declares it needs.
-
-Read-only and on demand: one lsof pass, one `docker ps`, no daemon. A holder is
-named as a docker container, a worktree of any configured repo, or a bare
-process (an ssh tunnel shows as `ssh (pid N)`).
-
-Exits 0 when every declared port is free, 1 when any is held, and 2 when the
-answer is unknown: no configured repo here, no ports declared, or lsof could not
-be asked. "Couldn't ask" is never reported as free.
-"""
-
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
 
-from cockpit.broadcast import _repo_label
 from cockpit.lib import ports
-from cockpit.lib.config import discover_repo, load_config
+from cockpit.lib.config import discover_repo, load_config, repo_label
 from cockpit.lib.git import worktrees_basic
 
 
@@ -35,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _worktree_labels(repos: list[dict]) -> dict[Path, str]:
     labels: dict[Path, str] = {}
     for repo in repos:
-        name = _repo_label(repo)
+        name = repo_label(repo)
         try:
             wts = worktrees_basic(
                 Path(repo["path"]).expanduser(), repo.get("branch_prefix", ""), name
@@ -56,7 +44,7 @@ def render(
     lines: list[str] = []
     held = False
     for repo in targets:
-        lines.append(_repo_label(repo))
+        lines.append(repo_label(repo))
         for port in repo.get("ports", []):
             found = ports.holders(port, listeners, worktrees, docker)
             held |= bool(found)

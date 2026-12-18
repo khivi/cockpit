@@ -1,48 +1,20 @@
-"""Claude Code-side: parse statusLine stdin JSON, write session caches.
-
-Cockpit's statusLine command (`cockpit/statusline.py`) reads Claude Code's
-JSON blob from stdin once per render and calls `stash_from_stdin` here.
-Six session-scoped caches get populated:
-
-  - `context[-$sid]`         : "<pct> <limit>"
-  - `transcript-path[-$sid]` : path to the current session JSONL
-  - `rate-limit-5h[-$sid]`   : "<pct5> <resets5> [<pct7> <resets7>]", "-" for a missing window
-  - `model[-$sid]`           : display name with trailing "( ... )" stripped
-  - `permission-mode[-$sid]` : raw mode string (default / plan / acceptEdits / bypassPermissions)
-  - `cost[-$sid]`            : "<usd>" — running session spend in USD
-
-These caches are the *only* place those Claude Code-side values can be
-captured — `gh` doesn't know rate limits, the daemon can't see the
-transcript path. So this module is the sole writer for the session-scoped
-slice of the cship cache; the cship/PR-side writers live in `lib.cship`.
-
-No cship binary invocation lives here. The statusline entry-point
-(`cockpit/statusline.py`) handles the hand-off to cship after this returns.
-"""
-
 from __future__ import annotations
 
 import calendar
 import json
 import re
 import time
+from typing import TypeGuard
 
 from .cache import atomic_write, session_cache
 
 
+def _num(v: object) -> TypeGuard[int | float]:
+    return isinstance(v, int | float)
+
+
 def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
-    """Parse Claude Code's statusLine stdin JSON, populate session caches,
-    return `(mutated_blob, session_id)`.
-
-    Mutations on the JSON before it's handed downstream:
-      - strip trailing " (...)" suffix from `model.display_name`
-        (e.g. "Opus 4.7 (1M context)" → "Opus 4.7") so cship's display
-        module shows the bare model name.
-
-    Returns the original bytes when nothing was mutated, so callers that
-    pipe to cship don't pay a re-encode cost per render. Never raises —
-    malformed input yields `(blob, None)` and writes no caches.
-    """
+    """Never raises; returns the original bytes unless the JSON was mutated."""
     if not blob:
         return blob, None
     try:
@@ -54,38 +26,37 @@ def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
 
     sid = data.get("session_id") if isinstance(data.get("session_id"), str) else None
 
+    def put(kind: str, value: str) -> None:
+        atomic_write(session_cache(kind, sid), value)
+
     mutated = False
     model = data.get("model")
-    if isinstance(model, dict):
-        name = model.get("display_name")
-        if isinstance(name, str):
-            stripped = re.sub(r"\s*\([^)]*\)\s*$", "", name)
-            if stripped != name:
-                model["display_name"] = stripped
-                mutated = True
-            if stripped:
-                atomic_write(session_cache("model", sid), stripped)
+    if isinstance(model, dict) and isinstance(name := model.get("display_name"), str):
+        stripped = re.sub(r"\s*\([^)]*\)\s*$", "", name)
+        if stripped != name:
+            model["display_name"] = stripped
+            mutated = True
+        if stripped:
+            put("model", stripped)
 
-    mode = data.get("permission_mode")
-    if isinstance(mode, str) and mode:
-        atomic_write(session_cache("permission-mode", sid), mode)
-
-    transcript = data.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        atomic_write(session_cache("transcript-path", sid), transcript)
+    for key, kind in (
+        ("permission_mode", "permission-mode"),
+        ("transcript_path", "transcript-path"),
+    ):
+        if isinstance(v := data.get(key), str) and v:
+            put(kind, v)
 
     ctx = data.get("context_window")
     if isinstance(ctx, dict):
-        pct = ctx.get("used_percentage")
-        limit = ctx.get("context_window_size")
-        if isinstance(pct, int | float) and isinstance(limit, int) and limit > 0:
-            atomic_write(session_cache("context", sid), f"{int(pct)} {int(limit)}")
+        pct, limit = ctx.get("used_percentage"), ctx.get("context_window_size")
+        if _num(pct) and isinstance(limit, int) and limit > 0:
+            put("context", f"{int(pct)} {int(limit)}")
 
     cost = data.get("cost")
     if isinstance(cost, dict):
         usd = cost.get("total_cost_usd")
-        if isinstance(usd, int | float) and usd >= 0:
-            atomic_write(session_cache("cost", sid), f"{float(usd):.4f}")
+        if _num(usd) and usd >= 0:
+            put("cost", f"{float(usd):.4f}")
 
     rate_limits = data.get("rate_limits")
     if isinstance(rate_limits, dict):
@@ -94,37 +65,23 @@ def stash_from_stdin(blob: bytes) -> tuple[bytes, str | None]:
             w = rate_limits.get(window)
             pct = w.get("used_percentage") if isinstance(w, dict) else None
             resets = w.get("resets_at") if isinstance(w, dict) else None
-            if isinstance(pct, int | float) and resets not in (None, ""):
+            if _num(pct) and resets not in (None, ""):
                 fields += [str(int(round(pct))), str(resets)]
             else:
                 fields += ["-", "-"]
-            # cship 1.7.x parses Claude Code's JSON itself and rejects the
-            # WHOLE render (blank stdout, error to stderr) if any field
-            # type-mismatches its expectations — e.g. `resets_at` as an
-            # ISO string when it expects u64. Coerce ISO → epoch in the
-            # outgoing blob so cship can't blackout the footer.
+            # cship rejects the whole render on an ISO-string resets_at; send epoch.
             if isinstance(w, dict) and isinstance(resets, str):
                 epoch = iso_to_epoch(resets)
                 if epoch is not None:
                     w["resets_at"] = epoch
                     mutated = True
         if fields[:2] != ["-", "-"] or fields[2:] != ["-", "-"]:
-            value = " ".join(fields if fields[2] != "-" else fields[:2])
-            atomic_write(session_cache("rate-limit-5h", sid), value)
+            put("rate-limit-5h", " ".join(fields if fields[2] != "-" else fields[:2]))
 
-    if not mutated:
-        return blob, sid
-    return json.dumps(data).encode("utf-8"), sid
+    return (json.dumps(data).encode("utf-8"), sid) if mutated else (blob, sid)
 
 
 def iso_to_epoch(ts: str) -> int | None:
-    """Parse `2026-05-22T15:00:00Z` (with optional fractional seconds) to a UTC
-    epoch int. Returns None on any parse failure.
-
-    Strips fractional seconds and trailing 'Z' so `time.strptime` accepts both
-    `...05Z` and `...05.123Z`, and `calendar.timegm` (inverse of `time.gmtime`)
-    fixes the result as UTC regardless of the host timezone.
-    """
     clean = ts.split(".", 1)[0].rstrip("Z")
     try:
         return calendar.timegm(time.strptime(clean, "%Y-%m-%dT%H:%M:%S"))
