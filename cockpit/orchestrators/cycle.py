@@ -252,29 +252,28 @@ def _provider(ctx: RepoCycle) -> TicketProvider | None:
 
 
 def _provider_call(
-    ctx: RepoCycle, method: str, ids: list[str]
+    ctx: RepoCycle,
+    method: Callable[[TicketProvider], Callable[..., dict[str, str | None]]],
+    ids: list[str],
 ) -> dict[str, str | None]:
     provider = _provider(ctx)
     if provider is None:
         return {}
-    return cast(
-        "dict[str, str | None]",
-        getattr(provider, method)(
-            ids,
-            repo_nwo=f"{ctx.owner}/{ctx.name}",
-            repo_dir=str(ctx.repo_path),
-            cfg=ctx.cfg,
-            repo_entry=ctx.repo_entry,
-        ),
+    return method(provider)(
+        ids,
+        repo_nwo=f"{ctx.owner}/{ctx.name}",
+        repo_dir=str(ctx.repo_path),
+        cfg=ctx.cfg,
+        repo_entry=ctx.repo_entry,
     )
 
 
 def _fetch_ticket_states(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
-    return _provider_call(ctx, "fetch_states", ids)
+    return _provider_call(ctx, lambda p: p.fetch_states, ids)
 
 
 def _fetch_ticket_titles(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
-    return _provider_call(ctx, "fetch_titles", ids)
+    return _provider_call(ctx, lambda p: p.fetch_titles, ids)
 
 
 def _ticket_footer_ids(ctx: RepoCycle, pr: PR) -> list[str]:
@@ -677,7 +676,7 @@ def _merge_writer(
     evaluate: Callable[[str, str, Worktree, str], tuple[bool, str, str] | None],
 ) -> None:
     """Shared done-on-merge loop. `viewer_of()` resolves my identity lazily (falsy: write nothing,
-    no marker, retry next tick); `evaluate(tid, viewer, wt)` returns None to skip, else
+    no marker, retry next tick); `evaluate(tid, viewer, wt, marker)` returns None to skip, else
     (ok, success line, failure line) after attempting the write."""
     viewer = None
     resolved = False

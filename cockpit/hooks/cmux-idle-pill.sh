@@ -98,15 +98,15 @@ sys.exit(0 if {"ScheduleWakeup", "CronCreate"} & set(last) else 1)
 no_turn_builtin() {
   py '
 import json, sys
-B = {"/compact", "/model", "/clear", "/config", "/cost", "/status", "/help", "/context",
+BUILTINS = {"/compact", "/model", "/clear", "/config", "/cost", "/status", "/help", "/context",
      "/permissions", "/hooks", "/mcp", "/memory", "/usage", "/doctor", "/resume", "/rewind",
      "/export", "/theme", "/vim", "/agents", "/add-dir", "/ide", "/statusline",
      "/release-notes", "/fast", "/output-style", "/login", "/logout"}
 try:
-    w = json.loads(sys.argv[1]).get("prompt", "").split()
+    words = json.loads(sys.argv[1]).get("prompt", "").split()
 except Exception:
     sys.exit(1)
-sys.exit(0 if w and w[0] in B else 1)
+sys.exit(0 if words and words[0] in BUILTINS else 1)
 ' "$1"
 }
 
@@ -114,10 +114,10 @@ blocked_reason() {
   py '
 import json, sys
 try:
-    t = json.loads(sys.argv[1]).get("tool_name")
+    tool = json.loads(sys.argv[1]).get("tool_name")
 except Exception:
-    t = None
-print({"AskUserQuestion": "question", "ExitPlanMode": "plan"}.get(t, "permission"))
+    tool = None
+print({"AskUserQuestion": "question", "ExitPlanMode": "plan"}.get(tool, "permission"))
 ' "$1" || echo permission
 }
 

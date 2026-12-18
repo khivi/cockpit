@@ -807,7 +807,12 @@ def _graphql(query: str, variables: dict[str, str], host: str) -> dict:
     args = ["api", "graphql", "-f", f"query={query}"]
     for k, v in variables.items():
         args.extend(["-f", f"{k}={v}"])
-    return gh_json(args, host=host)  # type: ignore[return-value]
+    data = gh_json(args, host=host)
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f"gh api graphql returned {type(data).__name__}, not an object"
+        )
+    return data
 
 
 def _collect_nodes(data: dict, n_branches: int) -> list[dict]:

@@ -451,6 +451,26 @@ def test_blank_cells_are_never_linked(cache_dir, monkeypatch):
         assert _links(cells[label]) == set()
 
 
+def test_ticket_url_without_ticket_columns_still_renders(cache_dir, monkeypatch):
+    wt = _wt(branch="khivi/linked")
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.find_pr_payload",
+        lambda branch, repo: {
+            "url": _PR_URL,
+            "ticket": {
+                "provider": "linear",
+                "tickets": [{"id": "ENG-1", "url": "https://linear.app/x/ENG-1"}],
+            },
+        },
+    )
+    cache_mod.cwd_cache("pr-num", wt.path).write_text("435")
+    cache_mod.cwd_cache("pr-state", wt.path).write_text("OPEN")
+    labels = column_labels(show_tickets=False)
+    cells = worktree_cells(wt, "r", None, "linear", show_tickets=False)
+    assert len(cells) == len(labels)
+    assert _links(cells[labels.index("PR")]) == {_PR_URL}
+
+
 def test_no_pr_no_links(cache_dir, monkeypatch):
     """With no cached PR there is nothing to point at — not even a stale one.
 
