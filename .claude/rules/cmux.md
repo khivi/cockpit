@@ -75,7 +75,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 
 - `--repo` and `--worktree` filter the one loop. **Never** make either a second scope.
 - Only `--worktree` queues a ref refused as busy (`cmux.rest_pending`) in `ask_queue` (how one agent hands a line to a sibling's session): the queue holds one marker per ref, so a wider fan-out would overwrite a pending `a` line.
-- `--repo` matches workspace cwds against the repo's own `worktrees()` via `_repo_paths`. Name the repo by `_repo_label`, casefolded. An unknown name exits 2 and lists the repos. **Do not** accept the path basename, which is `.bare` for every bare clone.
+- `--repo` matches workspace cwds against the repo's own `worktrees()` via `_repo_paths`. Name the repo by `repo_label`, casefolded. An unknown name exits 2 and lists the repos. **Do not** accept the path basename, which is `.bare` for every bare clone.
 - `--worktree` is an exact cwd match, not a prefix and not a single ref, since a `use_worktree: false` repo hosts several sessions at one cwd. A non-directory exits 2, and it excludes `--repo`. Neither scope, nor the unscoped path, reads config, because broadcast reaches unmanaged workspaces.
 
 ## Nudge prefs are keyed per repo — a PR number alone is not an identity

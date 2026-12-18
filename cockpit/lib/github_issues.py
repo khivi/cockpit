@@ -5,7 +5,7 @@ import re
 import subprocess
 from typing import cast
 
-from .gh import gh_env
+from .gh import _gh, gh_env
 from .git import origin_host
 
 CONFIG_FIELDS: tuple[tuple[str, str], ...] = (
@@ -64,14 +64,7 @@ def parse_github_issue_refs(body: str, repo_nwo: str | None) -> list[str]:
 
 def _run(args: list[str], repo_dir: str | None, env=None):
     try:
-        return subprocess.run(
-            ["gh", *args],
-            capture_output=True,
-            text=True,
-            cwd=repo_dir,
-            timeout=_TIMEOUT,
-            env=env,
-        )
+        return _gh(args, repo_dir, env, timeout=_TIMEOUT)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return None
 

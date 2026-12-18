@@ -465,7 +465,9 @@ def row_capabilities(
     return frozenset(caps)
 
 
-def _cell_links(payload: dict | None, author: str) -> dict[str, str]:
+def _cell_links(
+    payload: dict | None, author: str, *, show_tickets: bool
+) -> dict[str, str]:
     """Column label -> OSC 8 hyperlink target; nothing here may shell out."""
     links: dict[str, str] = {}
     if pr_url := str((payload or {}).get("url") or ""):
@@ -473,7 +475,7 @@ def _cell_links(payload: dict | None, author: str) -> dict[str, str]:
         links["CI"] = f"{pr_url}/checks"
     if author:
         links["Author"] = f"https://github.com/{author}"
-    tickets = _tickets_of(payload)
+    tickets = _tickets_of(payload) if show_tickets else []
     # Ticket URL is author-controlled (PR body footer): an ESC would end the OSC 8 early.
     if ticket_url := strip_control(
         str((tickets[0].get("url") if tickets else "") or "")
@@ -540,7 +542,7 @@ def worktree_cells(
     ]
     if show_cost:
         cells.append(_cost_cell(wt))
-    links = _cell_links(payload, author)
+    links = _cell_links(payload, author, show_tickets=show_tickets)
     for i, label in enumerate(
         column_labels(show_tickets=show_tickets, show_cost=show_cost)
     ):
@@ -666,7 +668,9 @@ def row_tooltips(
         total = read_worktree_cost(wt.path)
         tips.append(f"${total:.2f} across all sessions here" if total > 0 else None)
     labels = column_labels(show_tickets=show_tickets, show_cost=show_cost)
-    for label, url in _cell_links(payload, cell("pr-author")).items():
+    for label, url in _cell_links(
+        payload, cell("pr-author"), show_tickets=show_tickets
+    ).items():
         i = labels.index(label)
         tips[i] = f"{tips[i]} — {url}" if tips[i] else url
     return tips

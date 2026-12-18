@@ -53,8 +53,21 @@ def gh_json(args: list[str], *, host: str = "") -> dict | list:
     return cast("dict | list", json.loads(run(["gh", *args], env=gh_env(host))))
 
 
+def gh_json_obj(args: list[str], *, host: str = "") -> dict:
+    data = gh_json(args, host=host)
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f"gh {args[0]} returned {type(data).__name__}, not an object"
+        )
+    return data
+
+
 def _gh(
-    args: list[str], cwd: str | Path | None = None, env: dict | None = None
+    args: list[str],
+    cwd: str | Path | None = None,
+    env: dict | None = None,
+    *,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["gh", *args],
@@ -62,6 +75,7 @@ def _gh(
         text=True,
         cwd=str(cwd) if cwd else None,
         env=env,
+        timeout=timeout,
     )
 
 
@@ -311,7 +325,7 @@ def fetch_pr_info(pr_num: str, repo_dir: Path | None = None) -> dict:
         if result.returncode != 0:
             raise RuntimeError(f"gh pr view failed: {result.stderr.strip()}")
         return cast("dict", json.loads(result.stdout))
-    return gh_json(["pr", "view", pr_num, "--json", fields])  # type: ignore[return-value]
+    return gh_json_obj(["pr", "view", pr_num, "--json", fields])
 
 
 def fetch_run_info(
@@ -807,12 +821,7 @@ def _graphql(query: str, variables: dict[str, str], host: str) -> dict:
     args = ["api", "graphql", "-f", f"query={query}"]
     for k, v in variables.items():
         args.extend(["-f", f"{k}={v}"])
-    data = gh_json(args, host=host)
-    if not isinstance(data, dict):
-        raise RuntimeError(
-            f"gh api graphql returned {type(data).__name__}, not an object"
-        )
-    return data
+    return gh_json_obj(args, host=host)
 
 
 def _collect_nodes(data: dict, n_branches: int) -> list[dict]:

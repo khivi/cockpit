@@ -4,9 +4,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from cockpit.broadcast import _repo_label
 from cockpit.lib import ports
-from cockpit.lib.config import discover_repo, load_config
+from cockpit.lib.config import discover_repo, load_config, repo_label
 from cockpit.lib.git import worktrees_basic
 
 
@@ -24,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _worktree_labels(repos: list[dict]) -> dict[Path, str]:
     labels: dict[Path, str] = {}
     for repo in repos:
-        name = _repo_label(repo)
+        name = repo_label(repo)
         try:
             wts = worktrees_basic(
                 Path(repo["path"]).expanduser(), repo.get("branch_prefix", ""), name
@@ -40,7 +39,7 @@ def render(targets, listeners, worktrees, docker) -> tuple[list[str], bool]:
     lines: list[str] = []
     held = False
     for repo in targets:
-        lines.append(_repo_label(repo))
+        lines.append(repo_label(repo))
         for port in repo.get("ports", []):
             found = ports.holders(port, listeners, worktrees, docker)
             held |= bool(found)

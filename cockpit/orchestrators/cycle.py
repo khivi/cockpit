@@ -268,14 +268,6 @@ def _provider_call(
     )
 
 
-def _fetch_ticket_states(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
-    return _provider_call(ctx, lambda p: p.fetch_states, ids)
-
-
-def _fetch_ticket_titles(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
-    return _provider_call(ctx, lambda p: p.fetch_titles, ids)
-
-
 def _ticket_footer_ids(ctx: RepoCycle, pr: PR) -> list[str]:
     provider = _provider(ctx)
     if provider is None:
@@ -315,8 +307,12 @@ def _prefetch_linear_blocks(ctx: RepoCycle) -> None:
         else:
             ctx.linear_blocks[pr.branch] = None
     if builds:
-        states = _fetch_ticket_states(ctx, sorted(due)) if due else {}
-        titles = _fetch_ticket_titles(ctx, sorted(due)) if due else {}
+        states = (
+            _provider_call(ctx, lambda p: p.fetch_states, sorted(due)) if due else {}
+        )
+        titles = (
+            _provider_call(ctx, lambda p: p.fetch_titles, sorted(due)) if due else {}
+        )
         provider = _provider(ctx)
         for branch, ids in builds:
             ctx.linear_blocks[branch] = {

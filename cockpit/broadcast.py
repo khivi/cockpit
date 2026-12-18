@@ -61,24 +61,19 @@ from cockpit.lib.cmux import (
     skip_summary,
     workspace_cwds,
 )
-from cockpit.lib.config import load_config
+from cockpit.lib.config import load_config, repo_label
 from cockpit.lib.git import repo_worktree_paths, worktrees
-
-
-def _repo_label(repo: dict) -> str:
-    # One axis only: under bare clones every basename is `.bare`.
-    return repo.get("name") or Path(os.path.expanduser(repo["path"])).name
 
 
 def _repo_paths(name: str) -> set[Path]:
     repos = load_config().get("repos", [])
     for repo in repos:
-        if _repo_label(repo).casefold() == name.casefold():
+        if repo_label(repo).casefold() == name.casefold():
             path = Path(os.path.expanduser(repo["path"]))
             return repo_worktree_paths(
                 path, worktrees(path, repo.get("branch_prefix", ""))
             )
-    known = ", ".join(sorted(_repo_label(r) for r in repos))
+    known = ", ".join(sorted(repo_label(r) for r in repos))
     raise LookupError(f"unknown repo {name!r}; configured: {known or '(none)'}")
 
 

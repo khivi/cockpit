@@ -469,6 +469,9 @@ def test_ticket_url_without_ticket_columns_still_renders(cache_dir, monkeypatch)
     cells = worktree_cells(wt, "r", None, "linear", show_tickets=False)
     assert len(cells) == len(labels)
     assert _links(cells[labels.index("PR")]) == {_PR_URL}
+    tips = row_tooltips(wt, "r", "linear", show_tickets=False)
+    assert len(tips) == len(labels)
+    assert tips[labels.index("PR")] == _PR_URL
 
 
 def test_no_pr_no_links(cache_dir, monkeypatch):

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import ticket_mcp_server
+from .config import repo_label, ticket_mcp_server
 from .mcp import list_mcp_servers
 from .tickets import provider_for
 
@@ -34,14 +34,10 @@ def all_buckets(cfg: dict) -> list[str]:
     return sorted({_bucket_key(r) for r in cfg.get("repos", []) or []} - {""})
 
 
-def _repo_label(repo: dict) -> str:
-    return str(repo.get("name") or Path(os.path.expanduser(repo["path"])).name)
-
-
 def check_repo(
     cfg: dict, repo: dict, *, mcp_cache: dict[str, dict[str, str] | None] | None = None
 ) -> RepoCheck:
-    label = _repo_label(repo)
+    label = repo_label(repo)
     provider = provider_for(cfg, repo)
     if provider is None:
         return RepoCheck(repo=label)
@@ -84,7 +80,7 @@ def check_bucket(
     checks = []
     for repo in bucket_repos(cfg, bucket):
         if on_repo is not None:
-            on_repo(_repo_label(repo))
+            on_repo(repo_label(repo))
         checks.append(check_repo(cfg, repo, mcp_cache=cache))
     return checks
 
