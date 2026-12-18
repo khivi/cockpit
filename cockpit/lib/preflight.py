@@ -463,7 +463,8 @@ def validate_config(cfg: dict) -> None:
     _validate_sidebar_colors(cfg)
     for key in (
         "review_prs",
-        "use_worktree", "auto_prompt",
+        "use_worktree",
+        "auto_prompt",
         "dependabot",
         "review_external",
         "update_stale_branches",

@@ -48,9 +48,7 @@ def _resolve_pr(verb: str) -> tuple[int, str, str]:
     try:
         pr = _infer_pr_number()
     except RuntimeError as e:
-        print(
-            f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr
-        )
+        print(f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr)
         sys.exit(2)
     if pr is None:
         print(

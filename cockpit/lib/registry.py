@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import cast
 
 from . import config
 from .config import ensure_state_dirs
@@ -51,11 +50,11 @@ def register_cwd(use_worktree: bool = True) -> dict:
             "fast_poll_interval_seconds": 30,
         }
 
-    repos = cfg.setdefault("repos", [])
+    repos: list[dict] = cfg.setdefault("repos", [])
     for r in repos:
         if Path(r["path"]).expanduser().resolve() == repo:
             print(f"already managed: {repo}")
-            return cast(dict, r)
+            return r
 
     default_prefix = f"{gh_user}/" if gh_user else ""
     prefix = _prompt_branch_prefix(default_prefix) if use_worktree else default_prefix

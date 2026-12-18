@@ -1050,8 +1050,10 @@ def find_cockpit_workspaces(
         wt = wt_by_path.get(cwds[ref].resolve()) if ref in cwds else None
         if wt is None:
             wt = wt_by_name.get(names.get(ref, ""))
-        pr = pr_by_branch.get(wt.branch) if wt is not None else None
-        if pr is not None and wt is not None:
+        if wt is None:
+            continue
+        pr = pr_by_branch.get(wt.branch)
+        if pr is not None:
             out[ref] = (pr, wt)
     return out
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .config import CACHE_DIR
@@ -24,7 +24,7 @@ class NudgePref:
     wake_head: str = ""  # empty means "no baseline" and never wakes
 
     def to_json(self) -> dict:
-        return dict(self.__dict__)
+        return asdict(self)
 
     @classmethod
     def from_json(cls, data: dict) -> NudgePref:

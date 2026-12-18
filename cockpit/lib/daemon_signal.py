@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import COCKPIT_RUNTIME_DIR, PID_FILE
+from .config import COCKPIT_RUNTIME_DIR, PID_FILE, _atomic_write_text
 from .teardown_types import TeardownRequest
 
 STATE_DIR = COCKPIT_RUNTIME_DIR / "close-requests"
@@ -60,12 +60,6 @@ def _result_path(req: TeardownRequest) -> Path:
     return RESULT_DIR / (req.repo_name or "_global") / _safe_filename(req.ref)
 
 
-def _atomic_json(path: Path, payload: dict, **kw) -> None:
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(payload, **kw))
-    tmp.replace(path)
-
-
 def enqueue(req: TeardownRequest) -> Path:
     # A stale verdict from an earlier close of this ref would answer this one.
     _result_path(req).unlink(missing_ok=True)
@@ -84,7 +78,7 @@ def enqueue(req: TeardownRequest) -> Path:
         "is_mine": req.is_mine,
         "requested_at": time.time(),
     }
-    _atomic_json(path, payload, indent=2)
+    _atomic_write_text(path, json.dumps(payload, indent=2))
     return path
 
 
@@ -155,7 +149,9 @@ def record_result(req: TeardownRequest, *, ok: bool, blockers: list[str]) -> Non
     """Call before `pop`: the marker's absence is what tells `await_verdict` to read this."""
     path = _result_path(req)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_json(path, {"ok": ok, "blockers": blockers, "at": time.time()})
+    _atomic_write_text(
+        path, json.dumps({"ok": ok, "blockers": blockers, "at": time.time()})
+    )
 
 
 def await_verdict(

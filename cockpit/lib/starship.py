@@ -140,11 +140,7 @@ def _cell(stem: str, branch: str | None = None) -> str:
 
 
 def print_context(sid: str | None = None) -> str:
-    parts = read_text(session_cache("context", _sid(sid))).split()
-    try:
-        pct, limit = (int(p) for p in parts) if len(parts) == 2 else (0, 0)
-    except ValueError:
-        return ""
+    pct, limit = _ints(read_text(session_cache("context", _sid(sid))), 2)
     if limit <= 0:
         return ""
     ceiling = (

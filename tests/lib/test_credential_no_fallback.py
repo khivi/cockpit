@@ -20,7 +20,7 @@ def test_jira_empty_token_does_not_fall_back_to_default(monkeypatch):
         }
     }
     with patch("urllib.request.urlopen") as urlopen:
-        out = tickets._jira_fetch_states(
+        out = tickets.JIRA.fetch_states(
             ["ABC-1"], repo_nwo="", repo_dir="", cfg=cfg, repo_entry={}
         )
     urlopen.assert_not_called()

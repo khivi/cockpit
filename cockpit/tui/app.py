@@ -66,6 +66,7 @@ from cockpit.lib.config import (
     deny_tools,
     ensure_state_dirs,
     load_config,
+    repo_label,
     repo_tickets,
     repos_grouped_by_org,
     reset_config_cache,
@@ -205,10 +206,6 @@ class _QueueWriter(io.TextIOBase):
 
     def flush(self) -> None:
         pass
-
-
-def _display_name(repo: dict) -> str:
-    return repo.get("name") or Path(os.path.expanduser(repo["path"])).name
 
 
 class CockpitApp(App[None]):
@@ -532,7 +529,7 @@ class CockpitApp(App[None]):
                 wts = [wt for wt in wts if wt.path.resolve() in ws]
             out.append(
                 (
-                    _display_name(repo),
+                    repo_label(repo),
                     self._cache_repo_name(repo),
                     repo.get("sidebar_color"),
                     repo_tickets(cfg, repo),
@@ -557,7 +554,7 @@ class CockpitApp(App[None]):
     def _hidden_names() -> set[str]:
         hidden = load_hidden()
         return {
-            _display_name(repo)
+            repo_label(repo)
             for repo in load_config().get("repos", []) or []
             if str(Path(os.path.expanduser(repo["path"])).resolve()) in hidden
         }
@@ -592,7 +589,7 @@ class CockpitApp(App[None]):
         repos: list[dict] = load_config().get("repos", []) or []
         if name is not None:
             for repo in repos:
-                if _display_name(repo) == name:
+                if repo_label(repo) == name:
                     return repo
         return repos[0] if len(repos) == 1 else None
 
@@ -912,7 +909,7 @@ class CockpitApp(App[None]):
             self.notify("no repo under the cursor", severity="warning")
             return
         path = Path(os.path.expanduser(repo["path"]))
-        name = repo.get("name") or path.name
+        name = repo_label(repo)
         parked = toggle_hidden(path)
         self.notify(
             f"{name} hidden — h on the ▸ hidden row to reveal"
@@ -991,7 +988,7 @@ class CockpitApp(App[None]):
             path = Path(os.path.expanduser(repo["path"]))
             if not path.is_dir() or str(path.resolve()) in hidden:
                 continue
-            name = _display_name(repo)
+            name = repo_label(repo)
             try:
                 wts = worktrees(path, repo.get("branch_prefix", ""))
             except (RuntimeError, OSError):
@@ -1023,8 +1020,8 @@ class CockpitApp(App[None]):
             if p.get("cwd"):
                 links[key] = f"focus:{p['cwd']}"
         for key, p in brief.needs_you(payloads):
-            repo_label, number = brief.repo_and_number(key)
-            subject = f"{repo_label}#{number} {p.get('title') or ''}"
+            repo_name, number = brief.repo_and_number(key)
+            subject = f"{repo_name}#{number} {p.get('title') or ''}"
             if p.get("cwd"):
                 links[subject] = f"focus:{p['cwd']}"
             start.append(("pr", subject, str(p.get("nudge"))))
@@ -1222,8 +1219,7 @@ class CockpitApp(App[None]):
             return
         cfg_repos = load_config().get("repos", []) or []
         repos = [
-            (_display_name(r), str(Path(os.path.expanduser(r["path"]))))
-            for r in cfg_repos
+            (repo_label(r), str(Path(os.path.expanduser(r["path"])))) for r in cfg_repos
         ]
         live = self._live_workspace_paths()
         parked = load_hidden()
@@ -1348,7 +1344,7 @@ class CockpitApp(App[None]):
         # A `use_worktree: false` repo's checkout hosts many sessions at one cwd: prefer the one named after the repo.
         ref = None
         if not repo.get("use_worktree", True):
-            ref = self._workspace_ref_by_name(_display_name(repo))
+            ref = self._workspace_ref_by_name(repo_label(repo))
         if ref is None:
             ref = self._workspace_ref(wt)
         if ref is None and (host := read_text(cwd_cache("held-by", wt.path))):
@@ -1613,7 +1609,7 @@ class CockpitApp(App[None]):
         # Ask the table rather than predict: the fold takes whole chains, so snoozing a stack member below the tip folds nothing.
         table = self.query_one(WorktreeTable)
         if table.move_cursor_to_key(str(wt.path)) or table.move_cursor_to_key(
-            snoozed_row_key(_display_name(repo))
+            snoozed_row_key(repo_label(repo))
         ):
             self._refresh_footer_caps()
 

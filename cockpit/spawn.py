@@ -1085,9 +1085,15 @@ def _run(args: argparse.Namespace) -> int:
     elif prompt:
         # a failed delivery still exits 0: the attach succeeded and the daemon queues the body
         if deliver_followup(existing_ref, prompt, cwd=wt):
-            print(f"note: delivered prompt to existing workspace {ws_name}", file=sys.stderr)
+            print(
+                f"note: delivered prompt to existing workspace {ws_name}",
+                file=sys.stderr,
+            )
         else:
-            print(f"warn: prompt not delivered to existing workspace {ws_name}", file=sys.stderr)
+            print(
+                f"warn: prompt not delivered to existing workspace {ws_name}",
+                file=sys.stderr,
+            )
 
     lead = (
         f"attached existing workspace {ws_name} at {wt}"

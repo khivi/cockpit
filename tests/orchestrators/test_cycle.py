@@ -3835,7 +3835,7 @@ def _prefetch_one(ctx, pr):
 def test_prefetch_linear_blocks_none_when_not_configured(tmp_path):
     ctx = _devdone_ctx(tmp_path, linear_keys=None)
     pr = _devdone_pr(FOOTER)
-    with patch("cockpit.lib.tickets.fetch_ticket_states") as fetch:
+    with patch("cockpit.lib.linear.fetch_ticket_states") as fetch:
         block = _prefetch_one(ctx, pr)
     assert block is None
     fetch.assert_not_called()
@@ -3845,11 +3845,11 @@ def test_prefetch_linear_blocks_fetches_when_no_prior(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     with (
         patch(
-            "cockpit.lib.tickets.fetch_ticket_states",
+            "cockpit.lib.linear.fetch_ticket_states",
             return_value={"PE-1234": "Dev Done"},
         ) as fetch,
         patch(
-            "cockpit.lib.tickets.fetch_ticket_titles",
+            "cockpit.lib.linear.fetch_ticket_titles",
             return_value={"PE-1234": "Fix the login flow"},
         ) as fetch_titles,
         patch.object(cycle.time, "time", return_value=1000.0),
@@ -3884,7 +3884,7 @@ def test_prefetch_linear_blocks_carries_forward_when_unchanged_and_fresh(tmp_pat
     pr = _devdone_pr(FOOTER)
     ctx.pr_payloads = {pr.branch: {"ticket": prior}}
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_states") as fetch,
+        patch("cockpit.lib.linear.fetch_ticket_states") as fetch,
         patch.object(cycle.time, "time", return_value=1000.0),  # 100s < 900s TTL
     ):
         block = _prefetch_one(ctx, pr)
@@ -3907,10 +3907,10 @@ def test_prefetch_linear_blocks_rebuilds_provider_less_prior(tmp_path):
     ctx.pr_payloads = {pr.branch: {"ticket": prior}}
     with (
         patch(
-            "cockpit.lib.tickets.fetch_ticket_states",
+            "cockpit.lib.linear.fetch_ticket_states",
             return_value={"PE-1234": "Dev Done"},
         ) as fetch,
-        patch("cockpit.lib.tickets.fetch_ticket_titles", return_value={}),
+        patch("cockpit.lib.linear.fetch_ticket_titles", return_value={}),
         patch.object(cycle.time, "time", return_value=1000.0),  # 100s < 900s TTL
     ):
         block = _prefetch_one(ctx, pr)
@@ -3933,11 +3933,11 @@ def test_prefetch_linear_blocks_refetches_when_footer_changed(tmp_path):
     }
     with (
         patch(
-            "cockpit.lib.tickets.fetch_ticket_states",
+            "cockpit.lib.linear.fetch_ticket_states",
             return_value={"PE-1234": "In Progress"},
         ) as fetch,
         patch(
-            "cockpit.lib.tickets.fetch_ticket_titles",
+            "cockpit.lib.linear.fetch_ticket_titles",
             return_value={"PE-1234": "Fix the login flow"},
         ),
         patch.object(cycle.time, "time", return_value=1000.0),  # fresh, but ids differ
@@ -3970,7 +3970,7 @@ def test_prefetch_linear_blocks_refetches_when_stale(tmp_path):
     }
     with (
         patch(
-            "cockpit.lib.tickets.fetch_ticket_states",
+            "cockpit.lib.linear.fetch_ticket_states",
             return_value={"PE-1234": "Dev Done"},
         ) as fetch,
         patch.object(cycle.time, "time", return_value=10_000.0),  # way past TTL
@@ -3994,9 +3994,9 @@ def test_prefetch_linear_blocks_batches_across_prs_one_call(tmp_path):
     states = {"PE-1": "Dev Done", "PE-2": "In Progress", "ENG-3": "Dev Done"}
     titles = {"PE-1": "A", "PE-2": "B", "ENG-3": "C"}
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_states", return_value=states) as fetch,
+        patch("cockpit.lib.linear.fetch_ticket_states", return_value=states) as fetch,
         patch(
-            "cockpit.lib.tickets.fetch_ticket_titles", return_value=titles
+            "cockpit.lib.linear.fetch_ticket_titles", return_value=titles
         ) as fetch_titles,
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
@@ -4049,7 +4049,7 @@ def test_ticket_url_is_stamped_onto_a_carried_block(tmp_path):
     pr = _devdone_pr(FOOTER)
     ctx.pr_payloads = {pr.branch: {"ticket": prior}}
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_states") as fetch,
+        patch("cockpit.lib.linear.fetch_ticket_states") as fetch,
         patch.object(cycle.time, "time", return_value=1000.0),  # fresh → carry
     ):
         block = _prefetch_one(ctx, pr)
@@ -4075,7 +4075,7 @@ def test_ticket_url_stamp_overwrites_a_stale_link(tmp_path):
     pr = _devdone_pr(FOOTER)  # same id, different link
     ctx.pr_payloads = {pr.branch: {"ticket": prior}}
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_states") as fetch,
+        patch("cockpit.lib.linear.fetch_ticket_states") as fetch,
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
         block = _prefetch_one(ctx, pr)
@@ -4093,10 +4093,10 @@ def test_ticket_url_stamp_never_fetches_the_pr_body(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     with (
         patch(
-            "cockpit.lib.tickets.fetch_ticket_states",
+            "cockpit.lib.linear.fetch_ticket_states",
             return_value={"PE-1234": "Dev Done"},
         ),
-        patch("cockpit.lib.tickets.fetch_ticket_titles", return_value={}),
+        patch("cockpit.lib.linear.fetch_ticket_titles", return_value={}),
         patch("cockpit.lib.tickets.pr_body") as body,
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
@@ -4112,7 +4112,7 @@ def test_prefetch_linear_blocks_no_footers_no_fetch(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     pr = _devdone_pr("no footer here")
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_states") as fetch,
+        patch("cockpit.lib.linear.fetch_ticket_states") as fetch,
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
         block = _prefetch_one(ctx, pr)
@@ -5142,7 +5142,7 @@ def test_github_prefetch_maps_label_to_devdone(tmp_path):
         "#5": {"labels": ["ready for review"], "state": "open", "title": "Fix login"}
     }
     with (
-        patch("cockpit.lib.tickets.fetch_issues", return_value=issues),
+        patch("cockpit.lib.github_issues.fetch_issues", return_value=issues),
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
         block = _prefetch_one(ctx, pr)
@@ -5168,7 +5168,7 @@ def test_github_prefetch_unlabeled_issue_keeps_state(tmp_path):
     pr = _devdone_pr("Closes #5", branch="khivi/issue-5")
     issues = {"#5": {"labels": ["bug"], "state": "open", "title": "Fix login"}}
     with (
-        patch("cockpit.lib.tickets.fetch_issues", return_value=issues),
+        patch("cockpit.lib.github_issues.fetch_issues", return_value=issues),
         patch.object(cycle.time, "time", return_value=1000.0),
     ):
         block = _prefetch_one(ctx, pr)

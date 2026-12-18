@@ -171,6 +171,11 @@ def apply_org_defaults(cfg: dict) -> dict:
     return cfg
 
 
+# Path basename is the fallback: under bare clones every basename is `.bare`.
+def repo_label(repo: dict) -> str:
+    return str(repo.get("name") or Path(os.path.expanduser(repo["path"])).name)
+
+
 REPO_TAG_TOKEN = "{repo}"  # noqa: S105
 
 
@@ -218,9 +223,10 @@ def discover_repo() -> dict | None:
     main = main_worktree_path()
     if main is None:
         return None
-    for repo in load_config().get("repos", []):
+    repos: list[dict] = load_config().get("repos", [])
+    for repo in repos:
         if Path(repo["path"]).expanduser().resolve() == main:
-            return cast("dict", repo)
+            return repo
     return None
 
 
@@ -246,7 +252,8 @@ def find_repos_by_ticket_key(identifier: str) -> list[dict]:
 def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
     target = nwo.lower().removesuffix(".git")
     pat = re.compile(r"(?:^|[:/])([^/:]+/[^/]+?)(?:\.git)?/?$")
-    for r in load_config().get("repos", []):
+    repos: list[dict] = load_config().get("repos", [])
+    for r in repos:
         path = Path(r["path"]).expanduser()
         if not path.exists():
             continue
@@ -260,7 +267,7 @@ def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
         url = res.stdout.strip()
         m = pat.search(url)
         if m and m.group(1).lower() == target and url_host(url) == host:
-            return cast("dict", r)
+            return r
     return None
 
 
