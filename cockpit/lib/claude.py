@@ -130,3 +130,40 @@ def iso_to_epoch(ts: str) -> int | None:
         return calendar.timegm(time.strptime(clean, "%Y-%m-%dT%H:%M:%S"))
     except (ValueError, TypeError):
         return None
+
+
+_BG_TASK_KINDS = {"subagent": 0, "workflow": 0, "shell": 1, "monitor": 2}
+
+
+def stash_bg_tasks(blob: bytes) -> None:
+    """Write `bg-tasks-<sid>` = "<agents> <shells> <monitors>" from a Stop payload.
+
+    `background_tasks` exists only on the Stop hook input, never on the
+    statusLine stdin. An absent array means the task registry was unreachable,
+    so the cell is removed rather than reporting a guess. Never raises.
+    """
+    try:
+        data = json.loads(blob)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return
+    if not isinstance(data, dict):
+        return
+    sid = data.get("session_id")
+    if not isinstance(sid, str) or not sid:
+        return
+    tasks = data.get("background_tasks")
+    counts = [0, 0, 0]
+    if isinstance(tasks, list):
+        for t in tasks:
+            if isinstance(t, dict) and t.get("status") == "running":
+                slot = _BG_TASK_KINDS.get(str(t.get("type")))
+                if slot is not None:
+                    counts[slot] += 1
+    try:
+        path = session_cache("bg-tasks", sid)
+        if any(counts):
+            atomic_write(path, " ".join(map(str, counts)))
+        else:
+            path.unlink(missing_ok=True)
+    except OSError:
+        return

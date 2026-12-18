@@ -779,3 +779,42 @@ def test_stash_to_context_roundtrip(cache_dir, monkeypatch):
     monkeypatch.setenv("CSHIP_SESSION_ID", "sess99")
     assert "🧠 4%/1M" in starship.print_context()
     assert "⌛ 12%/5h" in starship.print_rate_limit()
+
+
+# ── print_bg_tasks ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        ("2 1 1", "2 agents · 1 shell · 1 monitor"),
+        ("1 0 0", "1 agent"),
+        ("0 3 0", "3 shells"),
+        ("0 0 2", "2 monitors"),
+        ("0 0 0", ""),
+        ("garbage", ""),
+        ("1 2", ""),
+    ],
+)
+def test_print_bg_tasks_formats_cell(cache_dir, cell, expected):
+    from cockpit.lib.cache import atomic_write, session_cache
+
+    atomic_write(session_cache("bg-tasks", "s1"), cell)
+    assert starship.print_bg_tasks("s1") == expected
+
+
+def test_print_bg_tasks_reads_sid_from_env(cache_dir, monkeypatch):
+    from cockpit.lib.cache import atomic_write, session_cache
+
+    atomic_write(session_cache("bg-tasks", "s1"), "1 0 0")
+    monkeypatch.setenv("CSHIP_SESSION_ID", "s1")
+    assert starship.print_bg_tasks() == "1 agent"
+
+
+@pytest.mark.covers("cache.bg-tasks-no-sid~1")
+def test_print_bg_tasks_without_sid_ignores_unkeyed_cell(cache_dir, monkeypatch):
+    from cockpit.lib.cache import atomic_write, session_cache
+
+    atomic_write(session_cache("bg-tasks", None), "1 0 0")
+    monkeypatch.delenv("CSHIP_SESSION_ID", raising=False)
+    assert starship.print_bg_tasks() == ""

@@ -156,6 +156,23 @@ def main(argv: list[str] | None = None) -> int:
         # Run via `bash` rather than execv'ing the script directly: a wheel does
         # not reliably preserve the file's exec bit, so relying on it would break
         # the hook on a fresh brew install.
+        if rest[:1] == ["stop"]:
+            # The script's python runs with -I and cannot import cockpit, so the
+            # bg-tasks cell is written here and the payload piped through.
+            import subprocess
+
+            from cockpit.lib.claude import stash_bg_tasks
+
+            try:
+                payload = sys.stdin.buffer.read()
+            except OSError:
+                payload = b""
+            stash_bg_tasks(payload)
+            return subprocess.run(
+                ["bash", str(script), *rest],
+                input=payload,
+                check=False,
+            ).returncode
         os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
         return 0  # type: ignore[unreachable]  # execvp replaces the process
 

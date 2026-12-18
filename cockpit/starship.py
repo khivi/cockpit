@@ -7,6 +7,7 @@ prewarms the PR-side flat cells synchronously (see `warm_all`).
 Subcommands:
   context              — Claude Code context window usage
   session-time         — current session duration
+  bg-tasks             — running background agents / shells / monitors
   rate-limit           — rolling 5h usage %
   model                — Claude model display name
   cost                 — running session spend in USD
@@ -34,6 +35,7 @@ import sys
 from cockpit.lib.cache import warm_all
 from cockpit.lib.config import statusline_hidden
 from cockpit.lib.starship import (
+    print_bg_tasks,
     print_branch_identity,
     print_context,
     print_cost,
@@ -72,6 +74,8 @@ def main(argv: list[str]) -> int:
             return _emit(print_context())
         if cmd == "session-time":
             return _emit(print_session_time())
+        if cmd == "bg-tasks":
+            return _emit(print_bg_tasks())
         if cmd == "rate-limit":
             return _emit(print_rate_limit())
         if cmd == "model":

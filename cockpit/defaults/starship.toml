@@ -15,7 +15,7 @@
 # re-run --setup.
 
 # Explicit two-line layout:
-#   line 1 = session state (model / context / rate / branch / session time)
+#   line 1 = session state (model / context / rate / branch / session time / bg tasks)
 #   line 2 = PR/Linear identity (ticket / state / num / checks / title)
 #
 # Line 2 collapses entirely when there's no Linear ticket and no PR for the
@@ -24,12 +24,12 @@
 #
 # Claude Code renders at most two statusLine lines — a third collapses the
 # whole footer back to one (anthropics/claude-code#35176), so the break between
-# session_time and ticket is the only one this format may carry.
+# bg_tasks and ticket is the only one this format may carry.
 #
 # `${custom.<name>}` (braces required) is starship's syntax for referencing
 # a specific [custom.*] block. Bare `$custom` would expand to every custom
 # module concatenated in arbitrary order; the dotted form is what lets us
-# pin the line break between session_time and ticket.
+# pin the line break between bg_tasks and ticket.
 format = """\
 ${custom.model}\
 ${custom.context}\
@@ -39,7 +39,8 @@ ${custom.branch_identity}\
 ${custom.worktree_status}\
 ${custom.permission_mode}\
 ${custom.cost}\
-${custom.session_time}
+${custom.session_time}\
+${custom.bg_tasks}
 ${custom.ticket}\
 ${custom.pr_state}\
 ${custom.pr_num}\
@@ -52,7 +53,7 @@ add_newline = false
 
 # Per-`[custom.*]` command budget, in ms. MUST stay well above starship's own
 # 500ms default: every module below spawns a fresh Python interpreter, and this
-# format lists sixteen of them, which starship runs concurrently. A module that
+# format lists seventeen of them, which starship runs concurrently. A module that
 # overruns is dropped SILENTLY — starship still exits 0 and just renders that
 # pill empty (it logs "timed out" to its session log and nothing else), so the
 # footer degrades into missing pills with no error anywhere.
@@ -179,6 +180,14 @@ when        = "true"
 format      = "(   [⏱ $output]($style))"
 style       = "fg:text_muted"
 description = "Claude Code session duration"
+
+# Running background agents / shells / monitors, from the Stop hook's snapshot.
+[custom.bg_tasks]
+command     = "__COCKPIT_STARSHIP__ bg-tasks"
+when        = "true"
+format      = "(   [⧗ $output]($style))"
+style       = "fg:text_muted"
+description = "Claude Code background tasks"
 
 # Ticket ID extracted from current branch (e.g. "PRO-123"). Hidden if branch has none.
 [custom.ticket]
