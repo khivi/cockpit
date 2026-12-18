@@ -946,7 +946,8 @@ def _run(args: argparse.Namespace) -> int:
             wt = Path(cwd).expanduser().resolve()
         short = short or slugify(skill)
         sidebar_tag = (_repo_entry_or_none(args.repo) or {}).get("sidebar_tag", "")
-        prompt = prompt or skill_prompt
+        if prompt is None:
+            prompt = skill_prompt
         attached_wt, branch_display = True, None
         untrusted = _foreign_tree(wt)
     elif cwd and not branch and not pr_num:

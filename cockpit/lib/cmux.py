@@ -497,7 +497,12 @@ def apply_devdone_pill(ref: str, ticket: str | None) -> None:
 
 
 def list_workspaces() -> list[str]:
-    return re.findall(r"(workspace:[\w-]+)", cmux("list-workspaces", check=False))
+    out = cmux("list-workspaces", check=False)
+    return [
+        m.group(1)
+        for line in out.splitlines()
+        if (m := re.search(r"(workspace:[\w-]+)", line))
+    ]
 
 
 def wait_for_new_workspace_ref(

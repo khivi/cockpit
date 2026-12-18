@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -69,6 +68,12 @@ def parsers() -> dict[str, argparse.ArgumentParser | None]:
     return table
 
 
+# `-> None`, not NoReturn: tests stub execvp, so main's `return 0` after it is live.
+def _exec_bash(script: Path, rest: list[str]) -> None:
+    # via bash: wheels do not reliably keep the exec bit
+    os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in ("-h", "--help"):
@@ -109,7 +114,6 @@ def main(argv: list[str] | None = None) -> int:
         if not script.exists():
             print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
             return 0
-        # via bash: wheels do not reliably keep the exec bit
         if rest[:1] == ["stop"]:
             # The script's python runs with -I and cannot import cockpit, so the
             # bg-tasks cell is written here. Replay the payload on stdin so bash
@@ -131,8 +135,7 @@ def main(argv: list[str] | None = None) -> int:
                     os.dup2(replay.fileno(), 0)
             except OSError:
                 pass
-        # cast: execvp is NoReturn, but the `return 0` below is live when it is stubbed
-        cast("Callable[..., object]", os.execvp)("bash", ["bash", str(script), *rest])
+        _exec_bash(script, rest)
         return 0
     if sub in _MODULES:
         return cast("int", importlib.import_module(_MODULES[sub]).main(rest))

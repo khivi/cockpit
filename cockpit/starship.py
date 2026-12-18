@@ -65,6 +65,8 @@ def main(argv: list[str]) -> int:
             return _emit(print_context())
         if cmd == "session-time":
             return _emit(print_session_time())
+        if cmd == "bg-tasks":
+            return _emit(print_bg_tasks())
         if cmd == "rate-limit":
             return _emit(print_rate_limit())
         if cmd == "model":
