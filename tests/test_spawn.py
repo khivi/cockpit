@@ -410,6 +410,10 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
 
     monkeypatch.setattr(spawn, "spawn_workspace", fake_spawn_workspace)
     monkeypatch.setattr(spawn, "deliver_followup", fake_deliver_followup)
+    color_calls: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        spawn, "set_session_color", lambda ref, c: color_calls.append((ref, c))
+    )
     monkeypatch.setattr(spawn, "workspace_names", lambda: {})
     monkeypatch.setattr(spawn, "workspace_cwds", lambda *, include_self=False: {})
     monkeypatch.setattr(spawn, "kick_running", lambda *a, **kw: None)
@@ -435,6 +439,7 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
 
     _run.cmux_calls = cmux_calls  # type: ignore[attr-defined]
     _run.followup_calls = followup_calls  # type: ignore[attr-defined]
+    _run.color_calls = color_calls  # type: ignore[attr-defined]
     return _run
 
 
@@ -1756,6 +1761,18 @@ def test_blank_spawn_still_applies_prompt_prefix(spawn_main, cockpit_repo, monke
     cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
     assert "/session-coordination" in cmd
     assert "PLAN ONLY" not in cmd  # prefix only, no plan guidance
+
+
+def test_new_workspace_gets_the_repo_sidebar_color(spawn_main, cockpit_repo):
+    cfg_path = cockpit_repo.cockpit_home / "config.json"
+    data = json.loads(cfg_path.read_text())
+    data["repos"][0]["sidebar_color"] = "Green"
+    cfg_path.write_text(json.dumps(data))
+
+    code, _out, _err = spawn_main(["fresh-feat", "--repo", "testrepo"])
+
+    assert code == 0
+    assert spawn_main.color_calls == [("ws:test", "Green")]
 
 
 def test_prefix_and_body_split_into_two_sends(spawn_main, cockpit_repo, monkeypatch):

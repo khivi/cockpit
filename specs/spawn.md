@@ -61,6 +61,10 @@
 - [spawn.seed-id~1] Given an id that `seed_bodies.write` did not mint,
   `cockpit seed` reads no file. A miss prints a reason, never an empty turn. A
   read never deletes the body.
+- [spawn.session-color~1] Given a repo with a `sidebar_color` that has a
+  Claude Code hue, a new session is sent `/color <hue>` before its task body.
+  The command is typed, never wrapped in a `/cockpit-seed` token. A colour
+  with no hue (Charcoal, or unset) sends nothing.
 - [spawn.ticket-prompt~1] Given a repo that declares a Linear team key and no
   global `tickets` block at all, its bare ticket id still routes to it. The
   routing gate asks the matched candidates about their provider. It never asks
