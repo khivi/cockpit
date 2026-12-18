@@ -71,7 +71,7 @@ def test_main_emits_field_and_swallows(capsys):
         rc = main(["starship", "cost"])
         out = capsys.readouterr().out
         assert rc == 0
-        assert plain(out) in ("💰 $3.00", "")  # empty if user hid the field
+        assert plain(out) == "💰 $3.00"
         assert main(["starship"]) == 0
     finally:
         del os.environ["CSHIP_SESSION_ID"]
