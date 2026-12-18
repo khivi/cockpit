@@ -50,11 +50,15 @@ def _ticket_field(
     return out
 
 
-def ticket_states(inboxes, payloads) -> dict[str, str]:
+def ticket_states(
+    inboxes: dict[str, list[dict]], payloads: dict[str, dict]
+) -> dict[str, str]:
     return _ticket_field(inboxes, payloads, "state")
 
 
-def ticket_titles(inboxes, payloads) -> dict[str, str]:
+def ticket_titles(
+    inboxes: dict[str, list[dict]], payloads: dict[str, dict]
+) -> dict[str, str]:
     return _ticket_field(inboxes, payloads, "title")
 
 

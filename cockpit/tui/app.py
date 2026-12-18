@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import IO, ClassVar, cast
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -1669,7 +1669,7 @@ class CockpitApp(App[None]):
             logfile = _SPAWN_LOG.open("ab")
         except OSError:
             logfile = None
-        sink = logfile if logfile is not None else subprocess.DEVNULL
+        sink: IO[bytes] | int = logfile if logfile is not None else subprocess.DEVNULL
         fd, result_path = tempfile.mkstemp(prefix="cockpit-spawn-", suffix=".txt")
         os.close(fd)
         result = Path(result_path)

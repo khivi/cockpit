@@ -4,19 +4,14 @@ import argparse
 import json
 import os
 import sys
-from pathlib import Path
 from typing import cast
 
-from cockpit.lib.config import discover_repo, load_config, ticket_mcp_server
+from cockpit.lib.config import discover_repo, load_config, repo_label, ticket_mcp_server
 from cockpit.lib.tickets import provider_for
 
 
-def _label(repo: dict) -> str:
-    return repo.get("name") or Path(os.path.expanduser(repo["path"])).name
-
-
 def _known(cfg: dict) -> str:
-    return ", ".join(sorted(_label(r) for r in cfg.get("repos", []))) or "(none)"
+    return ", ".join(sorted(repo_label(r) for r in cfg.get("repos", []))) or "(none)"
 
 
 def _print_credentials(cfg: dict, repo: dict) -> None:
@@ -34,7 +29,7 @@ def _print_credentials(cfg: dict, repo: dict) -> None:
 
 def _by_name(cfg: dict, name: str, verb: str) -> dict | None:
     for repo in cfg.get("repos", []):
-        if _label(repo).casefold() == name.casefold():
+        if repo_label(repo).casefold() == name.casefold():
             return cast("dict", repo)
     print(
         f"cockpit config {verb}: unknown repo {name!r}; configured: {_known(cfg)}",
@@ -78,7 +73,7 @@ def _cmd_tickets(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-    print(f"repo: {_label(repo)}")
+    print(f"repo: {repo_label(repo)}")
     provider = provider_for(cfg, repo)
     print(f"provider: {provider.name if provider else 'none'}")
     if provider is None:
