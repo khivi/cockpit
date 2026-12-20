@@ -72,6 +72,7 @@ def test_starship_toml_declares_expected_pills():
     for name in (
         "[custom.context]",
         "[custom.session_time]",
+        "[custom.bg_tasks]",
         "[custom.ratelimit]",
         "[custom.model]",
         "[custom.permission_mode]",
@@ -133,7 +134,7 @@ def test_starship_toml_pr_identity_on_line_two():
 
 def test_starship_toml_raises_command_timeout_above_starship_default():
     """Every `[custom.*]` module spawns a fresh Python interpreter, and the
-    format lists sixteen of them. starship's own 500ms default is not enough
+    format lists seventeen of them. starship's own 500ms default is not enough
     headroom under concurrency: a module that overruns is dropped SILENTLY
     (starship exits 0 and renders that pill empty), so the footer degrades to
     missing pills with no error. Measured: 1-7 of every 12 concurrent renders

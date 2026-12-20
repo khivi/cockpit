@@ -506,3 +506,30 @@ def test_hook_never_imports_a_json_module_from_the_cwd(
         payload = json.dumps({"transcript_path": str(transcript)})
     subprocess.run([str(HOOK), phase], input=payload, text=True, cwd=tree, check=True)
     assert not marker.exists()
+
+
+@pytest.mark.real_backend
+def test_cli_stop_replays_payload_to_the_execed_script(fake_cmux, tmp_path):
+    # Through the real `cockpit idle-pill stop` exec: the payload the CLI
+    # consumed must still reach the script, or a running subagent reads as idle.
+    import sys
+
+    transcript = _transcript_with(tmp_path, ["Agent"])
+    payload = json.dumps(
+        {
+            "session_id": "s1",
+            "transcript_path": str(transcript),
+            "background_tasks": [{"type": "subagent", "status": "running"}],
+        }
+    )
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    subprocess.run(
+        [sys.executable, "-m", "cockpit.cli", "idle-pill", "stop"],
+        input=payload,
+        text=True,
+        check=True,
+        env=env,
+    )
+    calls = _poll_lines(fake_cmux, expected=4)
+    assert any("clear-status idle" in c for c in calls), calls
+    assert not any("set-status idle" in c for c in calls), calls

@@ -424,13 +424,22 @@ def test_close_workspace_is_only_called_by_the_self_close_funnel() -> None:
 
 # ── cache.session-cells ──────────────────────────────
 
-# Every stem `claude.py::stash_from_stdin` writes. The daemon may still READ
+# Every stem `claude.py::stash_from_stdin` writes, plus `bg-tasks` from
+# `claude.py::stash_bg_tasks` (the idle-pill Stop hook). The daemon may still READ
 # "cost" (it derives wt-cost from it) — this set is checked only against
 # atomic_write(session_cache(...)) call pairs, never against read_text(...)
 # ones, so that exception falls out of the call shape rather than needing an
 # explicit carve-out.
 _SESSION_CELL_STEMS = frozenset(
-    {"context", "rate-limit-5h", "model", "permission-mode", "transcript-path", "cost"}
+    {
+        "context",
+        "rate-limit-5h",
+        "model",
+        "permission-mode",
+        "transcript-path",
+        "cost",
+        "bg-tasks",
+    }
 )
 
 

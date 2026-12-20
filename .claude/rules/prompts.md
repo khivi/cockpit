@@ -19,7 +19,7 @@ Prompts render via `templates.render(name, **slots)`. Templates hold static pros
 
 ## The one cache exception: session-scoped cells (written outside the daemon)
 
-`lib.claude.stash_from_stdin` writes `context-<sid>`, `rate-limit-5h-<sid>`, `model-<sid>`, `permission-mode-<sid>`, `transcript-path-<sid>` and `cost-<sid>` from the statusLine stdin. The daemon never reads them, except `cost-<sid>` to derive `wt-cost`. **Do not** extend this to a new cell. The daemon must never write one.
+`lib.claude.stash_from_stdin` writes `context-<sid>`, `rate-limit-5h-<sid>`, `model-<sid>`, `permission-mode-<sid>`, `transcript-path-<sid>` and `cost-<sid>` from the statusLine stdin. The daemon never reads them, except `cost-<sid>` to derive `wt-cost`. The one addition is `bg-tasks-<sid>`, written only by `cockpit idle-pill stop` (`cli.py`) through `claude.py::stash_bg_tasks` from the `Stop` payload. **Do not** extend this to any other new cell. The daemon must never write one.
 
 ## `wt-cost` — session cost folded onto a worktree
 

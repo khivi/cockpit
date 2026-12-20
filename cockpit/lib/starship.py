@@ -358,6 +358,30 @@ def print_cost(sid: str | None = None) -> str:
     return _cost_tier(usd)(f"{ICON_COST} ${usd:.2f}")
 
 
+def print_bg_tasks(sid: str | None = None) -> str:
+    """`2 agents · 1 shell · 1 monitor` from the Stop hook's `bg-tasks` cell.
+
+    No sid renders nothing: `session_cache` without one is an unkeyed path
+    every session shares.
+    """
+    sid = sid or os.environ.get("CSHIP_SESSION_ID") or None
+    if not sid:
+        return ""
+    raw = read_text(session_cache("bg-tasks", sid))
+    try:
+        counts = [int(n) for n in raw.split()]
+    except ValueError:
+        return ""
+    if len(counts) != 3:
+        return ""
+    parts = [
+        f"{n} {noun}{'s' if n != 1 else ''}"
+        for n, noun in zip(counts, ("agent", "shell", "monitor"), strict=True)
+        if n > 0
+    ]
+    return " · ".join(parts)
+
+
 def print_permission_mode(sid: str | None = None) -> str:
     sid = sid or os.environ.get("CSHIP_SESSION_ID") or None
     raw = _read_session_or_fallback("permission-mode", sid)

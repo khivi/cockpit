@@ -533,10 +533,15 @@ TICKET-123   APPROVED   #9999   ✓   Add login flow
 ```
 
 Model, context used, rate-limit budget (5-hour and 7-day windows, whichever your plan reports), session cost, repo, branch, uncommitted state,
-permission mode, ticket, review state, PR number, comments, CI, and title. Hide any of them
+permission mode, background work, ticket, review state, PR number, comments, CI, and title. Hide any of them
 with `statusline_hide`. Turn it on with `use_cship: true`, or accept the prompt in
 `cockpit setup`. The repo segment uses the repo's `sidebar_tag` as its icon, so it matches
 the sidebar.
+
+Background work shows as `⧗ 2 agents · 1 shell · 1 monitor`: subagents, workflows,
+background shells and monitors still running. The count updates each time Claude ends a
+turn, and a finished task wakes Claude, so it corrects itself. Upgrading? Re-run
+`cockpit setup` to add the segment to your footer.
 
 ---
 

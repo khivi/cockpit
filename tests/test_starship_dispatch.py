@@ -41,7 +41,7 @@ def test_warm_never_gated(monkeypatch):
 
 # ── field dispatch table, read out of the source ────────────────────────────
 #
-# 16 of `main`'s 17 dispatch arms (every field but `warm`) are near-identical
+# 17 of `main`'s 18 dispatch arms (every field but `warm`) are near-identical
 # `if cmd == "<field>": return _emit(print_x())` statements. Hand-listing them
 # here would silently drift from the real dispatch the moment a field is
 # added, renamed, or fat-fingered; parsing them out of the source instead
@@ -101,6 +101,7 @@ def _dispatch_arms() -> list[tuple[str, str]]:
 _EXPECTED_FIELDS = [
     "context",
     "session-time",
+    "bg-tasks",
     "rate-limit",
     "model",
     "cost",
@@ -121,7 +122,7 @@ _DISPATCH_ARMS = _dispatch_arms()
 
 
 def test_dispatch_arms_cover_every_documented_field():
-    """Pins the dispatch table's shape: 16 `cmd == "<field>": return
+    """Pins the dispatch table's shape: 17 `cmd == "<field>": return
     _emit(print_x())` arms, one per field the module docstring documents. A
     missing, renamed, or reordered arm here means a field silently stopped
     dispatching to its printer.
