@@ -159,3 +159,18 @@ def test_cmux_color_ansi_respects_no_color(tmp_path, monkeypatch):
     c = importlib.reload(colors_mod)
     # NO_COLOR makes every colorizer the identity — no escape codes emitted.
     assert c.CMUX_COLOR_ANSI["Teal"]("repo") == "repo"
+
+
+def test_every_sidebar_color_maps_to_a_claude_color_or_none():
+    claude_colors = {
+        "red",
+        "blue",
+        "green",
+        "yellow",
+        "purple",
+        "orange",
+        "pink",
+        "cyan",
+    }
+    assert set(colors_mod.CMUX_TO_CLAUDE_COLOR) == set(colors_mod.CMUX_COLOR_ANSI)
+    assert set(colors_mod.CMUX_TO_CLAUDE_COLOR.values()) - {None} <= claude_colors

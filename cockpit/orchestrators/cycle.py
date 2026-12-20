@@ -74,6 +74,7 @@ from cockpit.lib.cmux import (
     rename_workspace_group,
     rename_workspace_if_needed,
     rest_skip_reason,
+    set_session_color,
     set_workspace_color,
     spawn_orphan_workspace,
     spawn_pr_workspace,
@@ -2475,6 +2476,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 dry=ctx.dry,
                 strip_env=credential_env_names(ctx.cfg),
                 deny=deny_tools(ctx.cfg, repo_entry),
+                sidebar_color=repo_entry.get("sidebar_color"),
             )
     if ctx.review_candidates:
         # Dependabot PRs are coworker-authored, so they'd flow through the
@@ -2547,6 +2549,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
             # The prefix test above is a name the PR author chose; a fork head
             # named `<login>/x` is dropped from ctx.prs, so ask who owns it.
             review=head_is_foreign(wt.branch, ctx.repo_path, ctx.self_user),
+            sidebar_color=repo_entry.get("sidebar_color"),
         )
 
 
@@ -2627,6 +2630,8 @@ def _run_repo_skills(
         ref = spawn_workspace(
             ws_name, repo_path, claude_command(initial, strip_env=strip_env, deny=deny)
         )
+        if ref is not None:
+            set_session_color(ref, repo_entry.get("sidebar_color"))
         if ref is not None and followup:
             deliver_followup(ref, followup, cwd=repo_path)
 

@@ -114,6 +114,7 @@ from cockpit.lib import action_log, spawn_results
 from cockpit.lib.cmux import (
     deliver_followup,
     require_workspace_binary,
+    set_session_color,
     spawn_workspace,
     workspace_cwds,
     workspace_names,
@@ -1479,6 +1480,9 @@ def _run(args: argparse.Namespace) -> int:
                 cwd=str(wt),
                 detail={"name": ws_name, "branch": branch_display},
             )
+        if new_ref is not None:
+            repo_entry = _repo_entry_or_none(args.repo) or {}
+            set_session_color(new_ref, repo_entry.get("sidebar_color"))
         if new_ref is not None and followup:
             deliver_followup(new_ref, followup, cwd=wt)
     elif prompt:
