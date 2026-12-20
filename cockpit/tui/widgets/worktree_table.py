@@ -46,6 +46,7 @@ _DIFF_COMMENT_ICON = "📝"
 _WAIT_ICON = "✋"
 
 # (needle, icon, style): first case-insensitive substring match wins, so specific names precede bare ones.
+# Shares no glyph with the PR-state column (`_STATE`), so a ticket state never reads as a PR state.
 _LINEAR_STATUS_ICONS: tuple[tuple[str, str, str], ...] = (
     ("cancel", "🚫", "red"),
     ("duplicate", "🚫", "red"),
@@ -89,6 +90,7 @@ Inventory = list[tuple[str, str, str | None, str, list[Worktree]]]
 # NUL-led row keys can never collide with worktree paths (absolute).
 HEADER_KEY_PREFIX = "\x00hdr:"
 HIDDEN_ROW_KEY = f"{HEADER_KEY_PREFIX}\x00hidden"
+# Not under HEADER_KEY_PREFIX: the cursor-skip loop must stop on it (it is where `z` lands the cursor).
 SNOOZED_KEY_PREFIX = "\x00snz:"
 
 
@@ -101,6 +103,7 @@ HEADER_CAP = "header"
 HIDDEN_CAP = "hiddenrow"
 EXPANDED_CAP = "expanded"
 PARKED_CAP = "parked"
+# Never paired with HEADER_CAP, which would hide `z` and advertise `h` (park the whole repo).
 SNOOZED_CAP = "snoozedrow"
 FOLD_CAP = "snoozedfold"  # repo header / snoozed row of a repo that has a fold
 
@@ -135,7 +138,9 @@ _ANSWER_READ = "○"
 ROW_INDENT = "   "
 _STACK_INDENT = "  "
 _STATUS_SLOT = 3  # cells: widest glyph (2) + space; every row pays it so labels align
-_RULE_WIDTH = 29  # covers a typical widest row, deliberately not a stacked one
+# Covers a typical widest row, deliberately not a stacked one; pinned by
+# `test_a_typical_widest_row_fits_the_header_rule`.
+_RULE_WIDTH = 29
 _LABEL_MAX = 22
 _TICKET_MAX = 18
 _BAND_SNOOZED = 2

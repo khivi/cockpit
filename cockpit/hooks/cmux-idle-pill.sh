@@ -2,7 +2,11 @@
 # Claude Code hook -> cmux pills. stop|prompt|resume|blocked. Must print nothing:
 # PermissionRequest reads stdout as a decision.
 #   idle=idle        parked at the prompt; only the key's presence is read (cmux wants a non-empty value)
-#   blocked=<why>    a permission/question/plan dialog is up
+#   blocked=<why>    a permission/question/plan dialog is up; Esc/deny leaves it till the next prompt
+# Wiring (_COCKPIT_HOOKS):  Stop, StopFailure -> stop   UserPromptSubmit -> prompt
+#                           PostToolUse(+Failure) -> resume   PermissionRequest -> blocked
+# idle= is set at Stop, not PreToolUse: withholding it on a Stop that armed a /loop wakeup is the
+# only /loop suppression, and no event fires when the model decides not to reschedule.
 set -eu
 
 [ -z "${CMUX_WORKSPACE_ID:-}" ] && exit 0
@@ -16,6 +20,7 @@ if live=$(command cmux workspace list --json 2>/dev/null); then
   esac
 fi
 
+# Mirrors config.py's COCKPIT_HOME default.
 LOG="${COCKPIT_HOME:-$HOME/.config/cockpit}/cmux-idle-pill.err"
 LOCKDIR="$LOG.lock.d"
 mkdir -p "$(dirname "$LOG")" 2>/dev/null || exit 0
@@ -39,7 +44,8 @@ has_pill() {
   command cmux list-status --workspace "$CMUX_WORKSPACE_ID" 2>/dev/null | grep -qE "^[[:space:]]*$1="
 }
 
-# verify set|clear KEY [VALUE COLOR]: write then read back, retrying; detached so the hook returns at once.
+# verify set|clear KEY [VALUE COLOR]: write then read back, retrying, since cmux drops writes under
+# contention; detached so the hook returns at once.
 verify() {
   mode="$1"; key="$2"; value="${3:-}"; color="${4:-}"
   (
@@ -140,7 +146,8 @@ case "${1:-}" in
     verify clear blocked
     ;;
   resume)
-    # fires on every tool call: skip when no dialog pill is up
+    # fires on every tool call: skip when no dialog pill is up. A parallel tool may clear another
+    # call's dialog pill; the gate still refuses, as idle= stays cleared and native is not Idle.
     has_pill blocked || exit 0
     verify clear blocked
     ;;

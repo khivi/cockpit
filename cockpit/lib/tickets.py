@@ -245,6 +245,7 @@ def _trello_my_open(
     repo_entry: dict | None = None,
     states: list[str] | None = None,
 ) -> list[dict[str, str]] | None:
+    # No board declared: [] (feature off), not "ask about every board on the account".
     if not scopes:
         return []
     cards = T.fetch_my_open(scopes, **_trello_creds(cfg, repo_entry))

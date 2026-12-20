@@ -17,6 +17,7 @@ CSHIP_BINARIES = ("cship", "starship")
 _ORG_FORBIDDEN_KEYS = ("name", "path", "org")  # identify one repo: never an org default
 _UPDATE_BRANCH_METHODS = ("rebase", "merge")
 _SKILL_FIELDS = ("session", "review", "plan", "actions")
+# Only these two: other spellings look like ordinary filenames, and a false alarm trains users to ignore it.
 _CONFLICT_MARKERS = ("conflicted copy", ".sync-conflict-")
 
 

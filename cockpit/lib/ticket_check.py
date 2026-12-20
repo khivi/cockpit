@@ -44,6 +44,7 @@ def check_repo(
     creds = {n: bool(os.environ.get(n)) for n in provider.credential_envs(cfg, repo)}
     scopes = list(provider.inbox_scopes(cfg, repo))
     repo_dir = str(Path(os.path.expanduser(repo["path"])))
+    # whoami first: an unauthenticated scope answer reads as "tracker knows none of these".
     connected = provider.whoami(cfg, repo, repo_dir) is not None
     known = (
         provider.verify_scopes(scopes, cfg=cfg, repo_entry=repo) if connected else None

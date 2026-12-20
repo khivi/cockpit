@@ -179,7 +179,7 @@ _OPEN_PR_HEADS_QUERY = (
     "}"
 )
 
-# The login spelling differs by API surface.
+# Login per API: GraphQL `dependabot`, REST `app/dependabot`, older payloads `dependabot[bot]`.
 _DEPENDABOT_LOGINS = {"dependabot", "dependabot[bot]", "app/dependabot"}
 
 
@@ -198,6 +198,7 @@ class OpenPRHead:
     number: int
     branch: str
     author: str
+    # "" when GitHub omits it, which the `review_prs` gate treats as external.
     author_association: str = ""
 
 
@@ -208,6 +209,7 @@ def list_open_pr_heads(
     search = f"repo:{owner}/{name} is:pr is:open"
     out: list[OpenPRHead] = []
     cursor: str | None = None
+    # No page ceiling: GitHub search caps any query at 1000 results.
     while True:
         variables = {"search": search, **({"cursor": cursor} if cursor else {})}
         data = _graphql(_OPEN_PR_HEADS_QUERY, variables, host)
@@ -272,8 +274,10 @@ def pr_for_branch(branch: str, repo_dir: Path, self_user: str) -> dict | None:
 
 def head_is_foreign(branch: str, repo_dir: Path, self_user: str) -> bool:
     """Fails closed: unknown login, failed lookup or detached head count as foreign."""
+    # `pr_worktree_branch` renames trunk-headed PRs, so a local trunk is always the user's.
     if branch in MAIN_BRANCHES:
         return False
+    # `--head ""` would match every PR.
     if not self_user or not branch:
         return True
     rows = _rows(
@@ -472,7 +476,10 @@ def update_pull_request_branch(
 
 
 def repo_identity(repo_dir: Path) -> tuple[str, str, str]:
-    """(owner, name, host) from one `gh repo view`; host "" for github.com."""
+    """(owner, name, host) from one `gh repo view`; host "" for github.com.
+
+    One resolver for all three: gh maps an ssh-config alias to its tenant; `origin_host` cannot.
+    """
     out = _gh(["repo", "view", "--json", "owner,name,url"], repo_dir)
     if out.returncode != 0:
         raise RuntimeError(f"gh repo view failed in {repo_dir}: {out.stderr.strip()}")
@@ -490,6 +497,7 @@ def repo_nwo(repo_dir: Path) -> tuple[str, str]:
     return owner, name
 
 
+# `display_issue` categories that warrant a nudge; `cycle` must import, not copy, this set.
 ACTIONABLE_ISSUES = frozenset({"ci", "comments", "conflicts"})
 
 
@@ -517,7 +525,7 @@ class PR:
     )
     node_id: str = ""
     merge_state: str = ""
-    can_update_branch: bool = False
+    can_update_branch: bool = False  # a hand-built PR is never auto-updated
     dismisses_stale_reviews: bool = False
 
     @property
@@ -648,6 +656,7 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
     """(unresolved, total) review threads plus each reviewer's latest bodied summary review."""
     total = unresolved = 0
     for t in pr_node["reviewThreads"]["nodes"]:
+        # Drop untrusted comments first, so a stranger's reply cannot read as the answer.
         authors = [
             c.get("author")
             for c in t["comments"]["nodes"]
@@ -873,6 +882,7 @@ def _hydrate_stale(
     cache: dict[int, tuple[PR, str]],
     host: str = "",
 ) -> None:
+    # Numbers are ints from a prior GraphQL response, safe to interpolate.
     aliases = " ".join(
         f"pr{i}: pullRequest(number: {n}) {{ {_PR_FIELDS} }}"
         for i, n in enumerate(stale)

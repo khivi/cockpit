@@ -34,8 +34,8 @@ COCKPIT_HOME = Path(os.environ.get("COCKPIT_HOME", Path.home() / ".config" / "co
 CONFIG_PATH = COCKPIT_HOME / "config.json"
 CACHE_DIR = COCKPIT_HOME / "cache"
 
-# Machine-local (never under the possibly-synced COCKPIT_HOME); an empty override
-# must fall back, not become Path("").
+# Machine-local: see AGENTS.md runtime-dir rule. `or`, not a .get default: an empty override
+# would become Path(".") and put the pidfile in each process's cwd.
 COCKPIT_RUNTIME_DIR = Path(
     os.environ.get("COCKPIT_RUNTIME_DIR")
     or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -63,6 +63,7 @@ STARSHIP_CMD = f"{stable_python()} -P -m cockpit.cli starship"
 STARSHIP_PLACEHOLDER = "__COCKPIT_STARSHIP__"
 STARSHIP_THEME_PLACEHOLDER = "__COCKPIT_THEME__"
 VALID_THEMES = ("dark", "light")
+# One per `[custom.*]` module in defaults/starship.toml; test_statusline_fields_match_toml_modules.
 STATUSLINE_FIELDS = frozenset(
     {
         "model",
@@ -84,6 +85,7 @@ STATUSLINE_FIELDS = frozenset(
         "pr-muted",
     }
 )
+# Textual's own default, so an unset `tui_theme` changes nothing.
 TUI_THEME_DEFAULT = "textual-dark"
 
 
@@ -157,6 +159,7 @@ def apply_org_defaults(cfg: dict) -> dict:
         return cfg
     for repo in cfg.get("repos", []):
         org = repo.get("org")
+        # Load runs before preflight, so an unhashable org must not reach the lookup.
         defaults = orgs.get(org) if isinstance(org, str) else None
         if not isinstance(defaults, dict):
             continue
@@ -185,6 +188,7 @@ def expand_sidebar_tags(cfg: dict) -> dict:
         if not isinstance(tag, str) or REPO_TAG_TOKEN not in tag:
             continue
         name = repo.get("name") or Path(os.path.expanduser(repo.get("path", ""))).name
+        # Not str.format: a tag with an unrelated `{` or `}` would raise.
         repo["sidebar_tag"] = tag.replace(REPO_TAG_TOKEN, name)
     return cfg
 
@@ -216,6 +220,7 @@ def ensure_state_dirs() -> None:
     for p in (COCKPIT_HOME, CACHE_DIR, COCKPIT_RUNTIME_DIR):
         p.mkdir(parents=True, exist_ok=True)
     if not CONFIG_PATH.exists():
+        # Never copy config.example.json: its placeholder repo paths would error every tick.
         CONFIG_PATH.write_text(json.dumps({"repos": []}, indent=2) + "\n")
 
 
@@ -421,7 +426,7 @@ def auto_prompt(cfg: dict, repo_entry: dict | None = None) -> bool:
 
 
 def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
-    """Global and repo lists are unioned: a deny is a floor."""
+    """Global and repo lists are unioned: a deny is a floor, a repo list never replaces the global one."""
     cfg = cfg if cfg is not None else load_config()
     rules: list[str] = []
     for src in (cfg, repo_entry or {}):
@@ -540,7 +545,10 @@ _DEFAULT_CREDENTIAL_ENVS = frozenset(
 
 
 def credential_env_names(cfg: dict | None = None) -> set[str]:
-    """Names only (never values) of every ticket credential env var the config can resolve to."""
+    """Names only (never values) of every ticket credential env var the config can resolve to.
+
+    Stripped from every spawned session's env: narrowing this set leaks tracker tokens to agents.
+    """
     cfg = cfg if cfg is not None else load_config()
     sources: list[dict | None] = [None]
     sources += [r for r in cfg.get("repos", []) if isinstance(r, dict)]
@@ -600,6 +608,7 @@ def _hook(arg: str) -> list[dict]:
     ]
 
 
+# No `Stop` -> statusline hook: a Stop payload carries no model, context or cost.
 _COCKPIT_HOOKS: dict[str, list[dict]] = {
     "Stop": _hook("stop"),
     "StopFailure": _hook("stop"),
@@ -873,6 +882,7 @@ def _cship_user_config_path() -> Path:
     return _xdg_config_path("cship.toml")
 
 
+# Public: `lib.cship` points STARSHIP_CONFIG here, so the seed and cship's discovery cannot drift.
 def starship_user_config_path() -> Path:
     return _xdg_config_path("starship.toml")
 

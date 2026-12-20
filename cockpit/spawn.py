@@ -400,6 +400,7 @@ def detect_source(value: str) -> tuple[str, str, str | None]:
 
 
 def _pr_author(pr_info: dict) -> str:
+    # `gh` sends `author: null` for a deleted account.
     return str((pr_info.get("author") or {}).get("login", "unknown"))
 
 
@@ -412,7 +413,8 @@ def _foreign_tree(wt: Path) -> bool:
 
 
 def _untrusted_head(pr_info: dict | None, me: str) -> bool:
-    """Fails closed: an unresolvable login counts as untrusted."""
+    """Untrusted: the head's project `.claude/` settings and hooks must not load. Fails closed,
+    since a wrong "mine" would run the head's hooks with the user's credentials."""
     return pr_info is not None and (
         not me or _pr_author(pr_info).casefold() != me.casefold()
     )
@@ -995,6 +997,7 @@ def _run(args: argparse.Namespace) -> int:
         elif pr_info is not None:
             untrusted = _untrusted_head(pr_info, me)
         elif actions_run_info is None:
+            # `pr_for_branch` answers None for no PR and for a gh failure, so ask about every PR.
             untrusted = head_is_foreign(branch, wt, me)
 
         if actions_run_info is not None:

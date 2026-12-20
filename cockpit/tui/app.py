@@ -330,6 +330,7 @@ class CockpitApp(App[None]):
         if name in self.available_themes:
             self.theme = name
         # Subscribe after setting so the initial apply doesn't echo back to disk.
+        # Subscribing needs a running app node; a theme that can't persist must not crash startup.
         with contextlib.suppress(Exception):
             self.theme_changed_signal.subscribe(self, self._persist_theme)
 
@@ -428,6 +429,7 @@ class CockpitApp(App[None]):
 
     @work(thread=True, group="prime", exit_on_error=False)
     def _prime_table(self) -> None:
+        # Lock-free on purpose: it writes no cell, so it must not wait behind the first slow tick.
         try:
             self._publish_inventory()
         except Exception as e:
@@ -443,6 +445,7 @@ class CockpitApp(App[None]):
             print(f"fast-tick error: {e}")
         finally:
             self._fast_phase = "idle"
+            # Guarded separately so a failed publish can't swallow the owed doorbell kick below.
             try:
                 self._publish_inventory()
             except Exception as e:
@@ -1325,7 +1328,7 @@ class CockpitApp(App[None]):
     def _notify(
         self, message: str, *, severity: str = "information", timeout: float = 4.0
     ) -> None:
-        # Safe from worker threads; the log pane is gone so a toast is the only cue.
+        # Worker threads only: `call_from_thread` raises on the UI thread, which calls `self.notify`.
         self.call_from_thread(self.notify, message, severity=severity, timeout=timeout)
 
     @work(thread=True, group="focus", exit_on_error=False)
@@ -1606,6 +1609,7 @@ class CockpitApp(App[None]):
         self.call_from_thread(self._kick_slow)
 
     def _follow_snoozed_row(self, repo: dict, wt: Worktree) -> None:
+        # `update_inventory` restores the cursor by index, which would land on an unrelated row after a fold.
         # Ask the table rather than predict: the fold takes whole chains, so snoozing a stack member below the tip folds nothing.
         table = self.query_one(WorktreeTable)
         if table.move_cursor_to_key(str(wt.path)) or table.move_cursor_to_key(

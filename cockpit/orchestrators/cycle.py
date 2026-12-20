@@ -200,14 +200,14 @@ from cockpit.orchestrators.ticket_inbox import TicketInbox
 from cockpit.orchestrators.ticket_inbox import active_ids as active_ticket_ids
 from cockpit.orchestrators.ticket_inbox import publish as publish_ticket_inbox
 
-_DEEP_MERGED_CUTOFF_DAYS = (
-    36500  # effectively unbounded; the PR page cap still bounds the query
-)
+# Effectively unbounded: `fetch_merged_branches` clamps it to the epoch and caps the pages.
+_DEEP_MERGED_CUTOFF_DAYS = 36500
 _DEVDONE_TITLE_MAX = (
     15  # max chars of the single-ticket devdone= pill label, "…" included
 )
 
-# keys must cover gh.ACTIONABLE_ISSUES
+# Author-mode text, safe because `PR.nudge_issue` limits nudges to my own PRs.
+# Keys must cover gh.ACTIONABLE_ISSUES (`test_nudge_desc_covers_every_actionable_issue`).
 _NUDGE_DESC = {
     "comments": lambda pr: f"{pr.unaddressed} unresolved review thread(s) — reply or push fixes",
     "ci": lambda pr: f"CI is failing ({pr.ci}) — run `gh pr checks {pr.number}` and address it",
@@ -1127,6 +1127,7 @@ def _prepare_cycle(
     if host:
         self_user = self_user_for_host(host) or self_user
 
+    # before listing, so teardown never acts on a worktree dir deleted out-of-band
     prune_worktrees(repo_path)
 
     headless = _cache_only(cfg)
@@ -1297,6 +1298,7 @@ def _write_pr_caches(ctx: RepoCycle) -> None:
         )
     drop_bare_name_pr_caches(ctx.owner, ctx.name)
     prune_superseded_pr_caches(ctx.key)
+    # reload: downstream needs this tick's `reusedBranch` flags and the post-prune winners
     ctx.pr_payloads = load_pr_payloads_by_branch(ctx.key)
 
 
@@ -1697,6 +1699,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
             dry=ctx.dry,
             strip_env=credential_env_names(ctx.cfg),
             deny=deny_tools(ctx.cfg, repo_entry),
+            # the prefix is author-chosen: a fork head named `<login>/x` is not mine
             review=head_is_foreign(wt.branch, ctx.repo_path, ctx.self_user),
             sidebar_color=repo_entry.get("sidebar_color"),
             seed=auto_prompt(ctx.cfg, repo_entry),

@@ -23,6 +23,7 @@ def record(
     session: str | None = None,
     detail: Any = None,
 ) -> None:
+    # Never raises: a log failure must not break the action.
     key = (actor, ref)
     if action == "skip":
         if _last_skip.get(key) == detail:

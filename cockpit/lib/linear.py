@@ -38,6 +38,7 @@ _TICKET_STATES_BATCH_QUERY = _BY_TEAM % "state{name}"
 _TICKET_TITLES_BATCH_QUERY = _BY_TEAM % "title"
 
 _ONE = "query($team:String!,$number:Float!){issues(filter:{team:{key:{eq:$team}},number:{eq:$number}}){nodes{%s}}}"
+# state `type` tells canceled from done (both `completed`): never resurrect a canceled ticket.
 _TICKET_META_QUERY = _ONE % "id identifier state{name type} assignee{id} team{id}"
 _TICKET_PROJECT_QUERY = _ONE % "project{name}"
 

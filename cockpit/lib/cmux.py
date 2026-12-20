@@ -37,6 +37,7 @@ GREY = "#6b7280"
 YELLOW = "#facc15"
 PURPLE = "#8957e5"
 
+# Names only, though cmux also takes #RRGGBB: cmux maps each name per theme.
 WORKSPACE_COLORS = frozenset(CMUX_COLOR_ANSI)
 
 # Legacy pill key; apply_pills clears it every cycle.
@@ -77,6 +78,7 @@ ACTIONABLE_KEYS = (
 )
 
 # Verbs the limux fork lacks; they no-op there instead of erroring.
+# `tree`, `move-surface` and `close-surface` only serve the `diff` viewer, which limux can't open.
 _CMUX_ONLY_VERBS = frozenset(
     {
         "set-status",
@@ -670,6 +672,7 @@ def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:
         landed = transcript.submitted_body(cwd, prefix)
         if landed is None:
             continue
+        # rstrip: a template expansion may add or drop a trailing newline.
         if landed.rstrip() != text.rstrip():
             print(
                 f"  warn: followup body reached {ref} garbled — sent "
@@ -869,6 +872,7 @@ def workspace_cwds(*, include_self: bool = False) -> dict[str, Path]:
         data = json.loads(out)
     except json.JSONDecodeError as e:
         raise CmuxUnavailable(f"{label} returned non-JSON: {e}") from e
+    # `CMUX_WORKSPACE_ID` holds the workspace UUID (`id`), not its `ref`.
     self_id = None if include_self else os.environ.get("CMUX_WORKSPACE_ID")
     cwds: dict[str, Path] = {}
     for ws in data.get("workspaces", []):
@@ -1026,6 +1030,8 @@ def blocked_reasons(cwds: Mapping[str, Path]) -> dict[str, str]:
             BLOCKED_KEY,
         )
 
+    # shortcut: a second list-status per ref beside reassert_idle_pills'; share one read if
+    # the fast tick's cmux time starts to matter.
     with ThreadPoolExecutor(max_workers=min(8, len(cwds))) as pool:
         return {ref: v for ref, v in pool.map(_one, cwds) if v}
 
