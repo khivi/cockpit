@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.19.0](https://github.com/khivi/cockpit/compare/v4.18.2...v4.19.0) (2026-12-20)
+
+
+### Features
+
+* **spawn:** match the session's /color to the repo's sidebar tint ([#727](https://github.com/khivi/cockpit/issues/727)) ([7e6b11c](https://github.com/khivi/cockpit/commit/7e6b11cf5ebf98f8e3a30d8690c8f2ee3718f772))
+
 ## [4.18.2](https://github.com/khivi/cockpit/compare/v4.18.1...v4.18.2) (2026-12-17)
 
 
