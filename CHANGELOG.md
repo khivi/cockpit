@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.20.0](https://github.com/khivi/cockpit/compare/v4.19.0...v4.20.0) (2026-12-20)
+
+
+### Features
+
+* **statusline:** show running background agents, shells and monitors ([#726](https://github.com/khivi/cockpit/issues/726)) ([bebd6c2](https://github.com/khivi/cockpit/commit/bebd6c25081939f486c2af8efb0c976053b515d3))
+
 ## [4.19.0](https://github.com/khivi/cockpit/compare/v4.18.2...v4.19.0) (2026-12-20)
 
 
