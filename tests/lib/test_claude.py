@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -262,10 +263,10 @@ def test_stash_bg_tasks_counts_running_by_kind(cache_dir):
     assert _bg_cell() == "2 1 1"
 
 
-@pytest.mark.covers("cache.bg-tasks-empty~1")
+@pytest.mark.covers("cache.bg-tasks-empty~2")
 @pytest.mark.parametrize(
     "tasks",
-    [[], None, [{"id": "b1", "type": "shell", "status": "completed"}]],
+    [[], [{"id": "b1", "type": "shell", "status": "completed"}]],
 )
 def test_stash_bg_tasks_removes_cell_when_nothing_runs(cache_dir, tasks):
     claude_mod.stash_bg_tasks(_stop_blob([{"type": "shell", "status": "running"}]))
@@ -344,3 +345,57 @@ def test_stash_bg_tasks_known_types_log_nothing(cache_dir, tmp_path, monkeypatch
     monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
     claude_mod.stash_bg_tasks(_stop_blob([{"type": "monitor", "status": "running"}]))
     assert not (tmp_path / "cmux-idle-pill.err").exists()
+
+
+@pytest.mark.covers("cache.bg-tasks-empty~2")
+def test_stash_bg_tasks_stopfailure_leaves_cell_unchanged(cache_dir):
+    claude_mod.stash_bg_tasks(_stop_blob([{"type": "subagent", "status": "running"}]))
+    stop_failure = {
+        "session_id": "abc",
+        "hook_event_name": "StopFailure",
+        "error": "rate_limit",
+    }
+    claude_mod.stash_bg_tasks(json.dumps(stop_failure).encode())
+    assert _bg_cell() == "1 0 0"
+
+
+def test_stash_bg_tasks_skips_entries_without_a_type(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    claude_mod.stash_bg_tasks(
+        _stop_blob([{"status": "running"}, {"type": "shell", "status": "running"}])
+    )
+    assert _bg_cell() == "0 1 0"
+    assert not (tmp_path / "cmux-idle-pill.err").exists()
+
+
+def test_unknown_type_log_creates_dir_and_matches_shell_format(
+    cache_dir, tmp_path, monkeypatch
+):
+    home = tmp_path / "fresh"
+    monkeypatch.setenv("COCKPIT_HOME", str(home))
+    monkeypatch.setenv("CMUX_WORKSPACE_ID", "WS-1")
+    claude_mod.stash_bg_tasks(_stop_blob([{"type": "agent", "status": "running"}]))
+    line = (home / "cmux-idle-pill.err").read_text()
+    assert re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[WS-1\] bg-tasks: ", line)
+
+
+def test_idle_pill_stop_still_execs_when_replay_fails(cache_dir, monkeypatch):
+    import io
+    import os
+    import sys
+    import tempfile
+
+    from cockpit import cli
+
+    blob = _stop_blob([{"type": "shell", "status": "running"}])
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(blob)))
+
+    def no_tmp(*a, **k):
+        raise OSError("disk full")
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(tempfile, "TemporaryFile", no_tmp)
+    monkeypatch.setattr(os, "execvp", lambda f, args: seen.setdefault("args", args))
+    cli.main(["idle-pill", "stop"])
+    assert seen["args"][-1] == "stop"
+    assert _bg_cell() == "0 1 0"

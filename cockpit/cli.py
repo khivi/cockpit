@@ -170,10 +170,14 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 payload = b""
             stash_bg_tasks(payload)
-            with tempfile.TemporaryFile() as replay:
-                replay.write(payload)
-                replay.seek(0)
-                os.dup2(replay.fileno(), 0)
+            # A failed replay still execs: the script falls back on empty stdin.
+            try:
+                with tempfile.TemporaryFile() as replay:
+                    replay.write(payload)
+                    replay.seek(0)
+                    os.dup2(replay.fileno(), 0)
+            except OSError:
+                pass
         os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
         return 0  # type: ignore[unreachable]  # execvp replaces the process
 

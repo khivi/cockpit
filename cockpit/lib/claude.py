@@ -11,6 +11,9 @@ Six session-scoped caches get populated:
   - `permission-mode[-$sid]` : raw mode string (default / plan / acceptEdits / bypassPermissions)
   - `cost[-$sid]`            : "<usd>" — running session spend in USD
 
+`stash_bg_tasks` writes `bg-tasks[-$sid]` ("<agents> <shells> <monitors>") from
+the Stop hook payload, called by `cockpit idle-pill stop`.
+
 These caches are the *only* place those Claude Code-side values can be
 captured — `gh` doesn't know rate limits, the daemon can't see the
 transcript path. So this module is the sole writer for the session-scoped
@@ -146,17 +149,20 @@ def _log_unknown_bg_types(types: set[str]) -> None:
     log = (
         Path(home) if home else Path.home() / ".config" / "cockpit"
     ) / "cmux-idle-pill.err"
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
-    with contextlib.suppress(OSError), log.open("a") as f:
-        f.write(f"{stamp} bg-tasks: unknown task type(s) {sorted(types)}\n")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    ws = os.environ.get("CMUX_WORKSPACE_ID", "")
+    with contextlib.suppress(OSError):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as f:
+            f.write(f"{stamp} [{ws}] bg-tasks: unknown task type(s) {sorted(types)}\n")
 
 
 def stash_bg_tasks(blob: bytes) -> None:
     """Write `bg-tasks-<sid>` = "<agents> <shells> <monitors>" from a Stop payload.
 
     `background_tasks` exists only on the Stop hook input, never on the
-    statusLine stdin. An absent array means the task registry was unreachable,
-    so the cell is removed rather than reporting a guess. Never raises.
+    statusLine stdin. An absent array (`StopFailure` carries none; an
+    unreachable task registry omits it) leaves the cell as it was. Never raises.
     """
     try:
         data = json.loads(blob)
@@ -168,17 +174,18 @@ def stash_bg_tasks(blob: bytes) -> None:
     if not isinstance(sid, str) or not sid:
         return
     tasks = data.get("background_tasks")
+    if not isinstance(tasks, list):
+        return
     counts = [0, 0, 0]
     unknown: set[str] = set()
-    if isinstance(tasks, list):
-        for t in tasks:
-            if not isinstance(t, dict):
-                continue
-            kind = str(t.get("type"))
-            if kind not in _BG_TASK_KINDS and kind not in _BG_TASK_IGNORED:
-                unknown.add(kind)
-            if t.get("status") == "running" and kind in _BG_TASK_KINDS:
-                counts[_BG_TASK_KINDS[kind]] += 1
+    for t in tasks:
+        if not isinstance(t, dict) or not isinstance(t.get("type"), str):
+            continue
+        kind = t["type"]
+        if kind not in _BG_TASK_KINDS and kind not in _BG_TASK_IGNORED:
+            unknown.add(kind)
+        if t.get("status") == "running" and kind in _BG_TASK_KINDS:
+            counts[_BG_TASK_KINDS[kind]] += 1
     if unknown:
         _log_unknown_bg_types(unknown)
     try:

@@ -65,8 +65,9 @@ and the rationale behind each rule.
 
 - [cache.bg-tasks-count~1] Given a `Stop` payload, the idle-pill hook writes
   the running agent, shell and monitor counts to the session's `bg-tasks` cell.
-- [cache.bg-tasks-empty~1] Given no running task or no `background_tasks` key,
-  the hook removes the cell. The footer shows nothing, never a stale count.
+- [cache.bg-tasks-empty~2] Given an empty `background_tasks` array or no
+  running task, the hook removes the cell. Given no array (a `StopFailure`), it
+  leaves the cell unchanged.
 - [cache.bg-tasks-no-sid~1] Given no session id, the hook writes no cell and
   the printer renders empty. No unkeyed cell is shared across sessions.
 

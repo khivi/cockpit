@@ -440,8 +440,9 @@ hook (`cmux-idle-pill.sh`) clears it instead of setting it while a `/loop`
 wakeup is armed or `background_tasks` lists a running subagent or workflow, since
 the session is still waiting on that work. A running shell task still counts as
 at rest. On `stop` only, `cli.py` reads the payload first and writes the
-`bg-tasks-<sid>` cell (running agent, shell and monitor counts) before piping it
-to the script. The fast tick's `reassert_idle_pills` only ever *writes* the pill, for
+`bg-tasks-<sid>` cell (running agent, shell and monitor counts), then replays it
+on stdin and execs the script. `StopFailure` carries no `background_tasks`, so it
+leaves the cell as it was. The fast tick's `reassert_idle_pills` only ever *writes* the pill, for
 a ref at native `Idle`; for a ref with no native state it falls back to
 `_screen_signals_idle` (transcript says no turn is in flight, screen shows no
 pending-choice marker and an empty composer). That fallback never gates a send.
