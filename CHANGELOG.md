@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.20.1](https://github.com/khivi/cockpit/compare/v4.20.0...v4.20.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **spawn:** report a failed prompt delivery on attach ([#730](https://github.com/khivi/cockpit/issues/730)) ([04fc61f](https://github.com/khivi/cockpit/commit/04fc61fdbf2f174938a793bfd9be61f48e8985c2))
+
 ## [4.20.0](https://github.com/khivi/cockpit/compare/v4.19.0...v4.20.0) (2026-12-20)
 
 
