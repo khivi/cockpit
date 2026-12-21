@@ -1932,6 +1932,30 @@ def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
     assert "delivered prompt to existing workspace attach-only" in err
 
 
+@pytest.mark.covers("spawn.attach-delivery-reported~1")
+def test_attach_reports_a_failed_delivery(spawn_main, monkeypatch):
+    """A refused or unconfirmed send must not be reported as delivered."""
+    import cockpit.spawn as spawn
+
+    monkeypatch.setattr(
+        spawn, "workspace_names", lambda: {"workspace:7": "attach-only"}
+    )
+    _workspace_at_worktree(monkeypatch, "workspace:7")
+    attempts = []
+
+    def refused(ref, text, *, cwd=None):
+        attempts.append(ref)
+        return False
+
+    monkeypatch.setattr(spawn, "deliver_followup", refused)
+    code, out, err = spawn_main(["attach-only", "--repo", "testrepo", "--", "do X"])
+    assert attempts == ["workspace:7"]
+    assert code == 0
+    assert "delivered prompt" not in err
+    assert "warn: prompt not delivered to existing workspace attach-only" in err
+    assert "workspace attach-only" in out
+
+
 def test_blank_attach_delivers_nothing(spawn_main, monkeypatch):
     """Re-spawning a blank `<name> --repo` onto an existing workspace has no
     seeded prompt to deliver — the running session is left untouched (no

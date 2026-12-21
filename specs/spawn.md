@@ -96,6 +96,9 @@
   workspace by name only when that workspace sits at the target worktree. A
   same-named workspace elsewhere gets no prompt, and a fresh one is spawned. An
   unreadable workspace list counts as elsewhere.
+- [spawn.attach-delivery-reported~1] Given an attach whose prompt delivery
+  fails, queued or not, `cockpit new` warns that the prompt was not delivered
+  and never prints the delivered note. The attach still exits 0.
 - [spawn.related-pr-not-foreign~1] A spawn without `--pr` attaches an open
   PR found by head name only when that PR is not someone else's fork PR. A
   stranger's fork PR never seeds the session's prompt. An unknown login counts

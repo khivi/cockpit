@@ -1496,11 +1496,18 @@ def _run(args: argparse.Namespace) -> int:
         # that a multi-line prompt submits its first fragment as a truncated
         # instruction of its own. It also brings the readiness wait and the
         # logged-not-raised send failure this call site had neither of.
-        deliver_followup(existing_ref, prompt, cwd=wt)
-        print(
-            f"note: delivered prompt to existing workspace {ws_name}",
-            file=sys.stderr,
-        )
+        # A failed delivery still exits 0: the attach succeeded, and two of
+        # `deliver_followup`'s three failures queue the body for the daemon.
+        if deliver_followup(existing_ref, prompt, cwd=wt):
+            print(
+                f"note: delivered prompt to existing workspace {ws_name}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"warn: prompt not delivered to existing workspace {ws_name}",
+                file=sys.stderr,
+            )
 
     if attached_wt and attached_ws:
         prefix = f"attached existing workspace {ws_name} at {wt}"
