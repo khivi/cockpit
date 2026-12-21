@@ -552,7 +552,7 @@ flowchart LR
 
   SLOW --> DISK[("PR JSON<br/>on disk")]
   DISK -.republish.-> FAST
-  KEY["TUI m / z keypress"] -.restamp_pref: mute+snooze only.-> DISK
+  KEY["TUI m / z keypress<br/>cockpit nudge mute·unmute·snooze·wake"] -.restamp_pref: mute+snooze only.-> DISK
 
   TRK["ticket trackers<br/>Linear · Jira · GitHub · Trello"] --> SLOW
   SLOW --> INBOX[("ticket inbox<br/>&lt;org&gt;__tickets.json")]
@@ -583,7 +583,8 @@ teardown's trailing close — are filtered first by the `cmux.was_self_closed`
 ledger; without it, park (workspace-only by definition) would tear down every
 worktree in the parked repo. See the doorbell invariant in `.claude/rules/cmux.md`.
 
-The dotted `KEY → DISK` edge is the one write a row action makes. `pr-muted` and
+The dotted `KEY → DISK` edge is the one write a row action makes, and the
+`cockpit nudge` pref commands make the same write for the current branch's PR. `pr-muted` and
 `pr-snoozed` are the only cells the daemon does not derive — it reads them back
 out of the pref file the `m`/`z` keypress just wrote — so waiting for the kicked
 cycle to republish them was pure lag, and it read as a dropped keypress (`z`

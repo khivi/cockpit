@@ -186,8 +186,9 @@ def restamp_pref(
     """Re-stamp one PR snapshot's `muted`/`snoozed` fields from `pref` and
     republish its flat cells, without the `gh` round-trip `write_pr_cache` needs.
 
-    The TUI's `m`/`z` keys are the only writers of a state the daemon does not
-    derive — it reads it back out of the pref file — so they are the one case
+    The TUI's `m`/`z` keys and `cockpit nudge mute|unmute|snooze|wake` are the
+    only writers of a state the daemon does not derive — it reads it back out of
+    the pref file — so they are the one case
     where waiting for the next reconcile is pure lag: pressing `z` left the row
     unfolded, unbanded and the footer still reading "Snooze" until the kicked
     cycle had fetched every repo, which reads as a dropped keypress.
@@ -909,7 +910,7 @@ def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
     """Write one PR snapshot's flat cells (`pr-*` minus `pr-checks`) for `cwd`.
 
     The shared tail of every republish path — `refresh_pr_data`,
-    `republish_pr_caches_from_disk` and the TUI's `restamp_pref` — so the three
+    `republish_pr_caches_from_disk` and `restamp_pref` — so the three
     can't drift on which fields a cell is derived from.
     """
     _write_pr_flat_cells(

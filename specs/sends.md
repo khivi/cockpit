@@ -110,6 +110,9 @@
 - [nudge-cli.split-chain~1] Given a bare `cockpit nudge snooze` on a branch
   stacked below an unsnoozed tip, the write stays per-PR. The warning names the
   tip that has to agree before the row moves.
+- [nudge-cli.repaint~1] `cockpit nudge mute` and `unmute` re-stamp the current
+  branch's PR snapshot for its worktree root and kick the daemon, as `snooze`
+  and `wake` do. An `unmute` of an unmuted PR still re-stamps and kicks.
 
 - [actions.log~1] Given a send, a gate refusal, a teardown or a spawn, one JSON
   line lands in `actions.jsonl` under the runtime dir. The line names the actor

@@ -276,10 +276,11 @@ It is safe to leave on:
   `A` on the snoozed pile sends one line to every session in it; the rows stay snoozed.
 
 From a shell, `cockpit nudge mute | unmute | snooze | wake | list | status | forget` does
-the same for one PR, so a session can quiet its own PR. In a stack, the row only moves
+the same for the current branch's PR, so a session can quiet its own PR. It takes no PR
+number: quiet another PR from its own worktree or the dashboard. In a stack, the row only moves
 when the stack's tip is snoozed; the command tells you which PR that is. Use `z` on the
-dashboard to snooze the whole chain. Running `snooze` again refreshes the row if the
-screen looks out of date.
+dashboard to snooze the whole chain. Running `mute`, `unmute`, `snooze` or
+`wake` again refreshes the row if the screen looks out of date.
 
 `cockpit status` lists what cockpit remembers beyond mutes: parked repos, undelivered
 seed prompts, queued asks and queued close requests, each with its age. It only reads;
@@ -517,7 +518,7 @@ your own local commits block it.
 
 **Merged PRs clean up on their own.** When a PR merges, its worktree and terminal close,
 with the same checks. A session that is mid-turn or waiting on a permission prompt is
-left alone until it stops. Mute the PR (`m`, or `cockpit nudge mute <N>`) to keep it; snoozing
+left alone until it stops. Mute the PR (`m`, or `cockpit nudge mute` in its worktree) to keep it; snoozing
 does not.
 
 ---

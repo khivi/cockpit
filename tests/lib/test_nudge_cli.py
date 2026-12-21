@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import subprocess
 from argparse import Namespace
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -65,30 +66,15 @@ def test_infer_pr_number_non_int_stdout_is_none():
         assert nudge_cli._infer_pr_number() is None
 
 
-# ── _resolve_pr — explicit arg bypasses gh; fallback exits 2 on failure ─────
+# ── _resolve_pr — infers the branch's PR via gh; exits 2 on failure ─────────
 
 
-def test_resolve_pr_explicit_arg_skips_gh_pr_view():
-    # The number is given, but the *repo* still has to be resolved — a pref key
-    # is per-repo, so `gh repo view` runs either way.
-    with (
-        patch("subprocess.run") as run,
-        patch.object(nudge_cli, "repo_nwo", return_value=("acme-org", "acme")),
-    ):
-        assert nudge_cli._resolve_pr(42, "mute") == (
-            42,
-            "acme-org/acme",
-            "acme-org_acme__42",
-        )
-    run.assert_not_called()
-
-
-def test_resolve_pr_falls_back_to_gh_when_no_arg():
+def test_resolve_pr_infers_the_branch_pr_and_repo():
     with (
         patch("subprocess.run", return_value=_completed(stdout="55\n")),
         patch.object(nudge_cli, "repo_nwo", return_value=("acme-org", "acme")),
     ):
-        assert nudge_cli._resolve_pr(None, "snooze") == (
+        assert nudge_cli._resolve_pr("snooze") == (
             55,
             "acme-org/acme",
             "acme-org_acme__55",
@@ -99,10 +85,11 @@ def test_resolve_pr_exits_2_when_the_repo_cannot_be_resolved(capsys):
     # Off-GitHub / outside a checkout: there is no repo to scope the pref to, and
     # falling back to a bare number would silently re-share it across repos.
     with (
+        patch("subprocess.run", return_value=_completed(stdout="42\n")),
         patch.object(nudge_cli, "repo_nwo", side_effect=RuntimeError("gh failed")),
         pytest.raises(SystemExit) as exc,
     ):
-        nudge_cli._resolve_pr(42, "mute")
+        nudge_cli._resolve_pr("mute")
     assert exc.value.code == 2
     assert "keyed per repo" in capsys.readouterr().err
 
@@ -114,11 +101,11 @@ def test_resolve_pr_exits_2_when_gh_fails_and_no_pr_given(capsys):
         ),
         pytest.raises(SystemExit) as exc,
     ):
-        nudge_cli._resolve_pr(None, "snooze")
+        nudge_cli._resolve_pr("snooze")
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "could not ask gh" in err and "timeout" in err
-    assert "`cockpit nudge snooze 12345`" in err
+    assert "run it from the PR's worktree" in err
 
 
 def test_resolve_pr_exits_2_when_gh_returns_no_pr(capsys):
@@ -126,22 +113,92 @@ def test_resolve_pr_exits_2_when_gh_returns_no_pr(capsys):
         patch("subprocess.run", return_value=_completed(returncode=1, stderr=_NO_PR)),
         pytest.raises(SystemExit) as exc,
     ):
-        nudge_cli._resolve_pr(None, "snooze")
+        nudge_cli._resolve_pr("snooze")
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "has no PR, so there is nothing to snooze" in err
-    assert "`cockpit nudge snooze 12345`" in err
+    assert "run it from the PR's worktree" in err
 
 
 # ── mute --until parse errors ────────────────────────────────────────────
 
 
 def test_mute_rejects_invalid_duration(capsys):
-    # An explicit PR number is given, so this never touches gh or on-disk
-    # nudge storage — the parse error short-circuits first.
-    rc = nudge_cli.main(["mute", "10", "--until", "bogus"])
+    # The parse error short-circuits before gh, the pref file or a repaint.
+    with (
+        patch.object(nudge_cli, "_resolve_pr") as resolve_pr,
+        patch.object(nudge_cli, "restamp_pref") as restamp_pref,
+        patch.object(nudge_cli, "kick_running") as kick_running,
+    ):
+        rc = nudge_cli.main(["mute", "--until", "bogus"])
     assert rc == 2
     assert "invalid duration" in capsys.readouterr().err
+    resolve_pr.assert_not_called()
+    restamp_pref.assert_not_called()
+    kick_running.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "verb", ["mute", "unmute", "snooze", "wake", "status", "forget"]
+)
+def test_per_pr_commands_take_no_pr_number(verb, capsys):
+    with pytest.raises(SystemExit) as exc:
+        nudge_cli.main([verb, "9"])
+    assert exc.value.code == 2
+    assert "unrecognized arguments: 9" in capsys.readouterr().err
+
+
+# ── mute / unmute — repaint and kick like snooze / wake ──────────────────────
+
+
+_WT = Path("/wt/feature")
+
+
+def _patched_mute_collaborators(pref: NudgePref) -> dict:
+    return {
+        "_resolve_pr": lambda verb: (7, "acme", "acme__7"),
+        "load_pref": lambda key: pref,
+        "_worktree_cwd": lambda: _WT,
+    }
+
+
+@pytest.mark.covers("nudge-cli.repaint~1")
+def test_mute_restamps_the_worktree_and_kicks_daemon():
+    with (
+        patch.multiple(nudge_cli, **_patched_mute_collaborators(NudgePref())),
+        patch.object(nudge_cli, "save_pref") as save_pref,
+        patch.object(nudge_cli, "restamp_pref") as restamp_pref,
+        patch.object(nudge_cli, "kick_running") as kick_running,
+    ):
+        rc = nudge_cli.main(["mute", "--reason", "copilot"])
+    assert rc == 0
+    saved = save_pref.call_args[0][1]
+    assert saved.muted is True
+    assert saved.reason == "copilot"
+    restamp_pref.assert_called_once_with("acme", 7, _WT, saved)
+    kick_running.assert_called_once_with(quiet=True)
+
+
+@pytest.mark.covers("nudge-cli.repaint~1")
+@pytest.mark.parametrize(
+    ("muted", "message"), [(True, "unmuted PR #7"), (False, "not muted — re-stamped")]
+)
+def test_unmute_restamps_and_kicks_even_when_not_muted(muted, message, capsys):
+    pref = NudgePref(muted=muted, reason="copilot" if muted else "")
+    with (
+        patch.multiple(nudge_cli, **_patched_mute_collaborators(pref)),
+        patch.object(nudge_cli, "save_pref") as save_pref,
+        patch.object(nudge_cli, "restamp_pref") as restamp_pref,
+        patch.object(nudge_cli, "kick_running") as kick_running,
+    ):
+        rc = nudge_cli.main(["unmute"])
+    assert rc == 0
+    assert message in capsys.readouterr().out
+    saved = save_pref.call_args[0][1]
+    assert saved.muted is False
+    assert saved.reason == ""
+    restamp_pref.assert_called_once_with("acme", 7, _WT, saved)
+    kick_running.assert_called_once_with(quiet=True)
 
 
 # ── snooze / wake — mirror the TUI's `z`, mocked at the collaborator boundary ─
@@ -149,7 +206,7 @@ def test_mute_rejects_invalid_duration(capsys):
 
 def _patched_snooze_collaborators(**overrides):
     defaults = {
-        "_resolve_pr": lambda arg, verb: (7, "acme", "acme__7"),
+        "_resolve_pr": lambda verb: (7, "acme", "acme__7"),
         "load_pref": lambda key: NudgePref(),
         "current_branch": lambda cwd: "feature",
         "find_pr_payload_for_cwd": lambda cwd, branch: {
@@ -173,7 +230,7 @@ def test_snooze_stamps_wake_signature_and_kicks_daemon():
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running") as kick_running,
     ):
-        rc = nudge_cli._cmd_snooze(Namespace(pr=None))
+        rc = nudge_cli._cmd_snooze(Namespace())
     assert rc == 0
     saved_key, saved_pref = save_pref.call_args[0]
     assert saved_key == "acme__7"
@@ -197,7 +254,7 @@ def test_snooze_clears_an_existing_mute():
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     saved_pref = save_pref.call_args[0][1]
     assert saved_pref.muted is False
     assert saved_pref.reason == ""
@@ -218,7 +275,7 @@ def test_snooze_again_re_stamps_and_kicks(capsys):
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running") as kick_running,
     ):
-        rc = nudge_cli._cmd_snooze(Namespace(pr=None))
+        rc = nudge_cli._cmd_snooze(Namespace())
     assert rc == 0
     assert "re-snoozed PR #7" in capsys.readouterr().out
     assert save_pref.call_args[0][1].wake_on == "3|APPROVED"
@@ -243,7 +300,7 @@ def test_re_snooze_keeps_its_wake_snapshots_when_no_payload_is_cached():
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     saved_pref = save_pref.call_args[0][1]
     assert saved_pref.wake_on == "3|APPROVED"
     assert saved_pref.wake_nudge == "ci"
@@ -266,7 +323,7 @@ def test_wake_clears_snooze_fields():
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running") as kick_running,
     ):
-        rc = nudge_cli._cmd_wake(Namespace(pr=None))
+        rc = nudge_cli._cmd_wake(Namespace())
     assert rc == 0
     saved_pref = save_pref.call_args[0][1]
     assert saved_pref.snoozed is False
@@ -286,7 +343,7 @@ def test_wake_when_already_awake_still_re_stamps(capsys):
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running") as kick_running,
     ):
-        rc = nudge_cli._cmd_wake(Namespace(pr=None))
+        rc = nudge_cli._cmd_wake(Namespace())
     assert rc == 0
     assert "already awake" in capsys.readouterr().out
     assert save_pref.call_args[0][1].snoozed is False
@@ -323,10 +380,10 @@ def test_snooze_below_an_unsnoozed_tip_names_the_pr_that_has_to_agree(capsys):
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     out = capsys.readouterr().out
     assert "stacked under #8 (tip), which is not snoozed" in out
-    assert "cockpit nudge snooze 8" in out
+    assert "`cockpit nudge snooze` in tip's worktree" in out
 
 
 def test_no_warning_when_the_tip_already_agrees(capsys):
@@ -342,7 +399,7 @@ def test_no_warning_when_the_tip_already_agrees(capsys):
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     assert "stacked under" not in capsys.readouterr().out
 
 
@@ -351,7 +408,7 @@ def test_no_warning_on_the_tip_itself(capsys):
         patch.multiple(
             nudge_cli,
             **_patched_snooze_collaborators(
-                _resolve_pr=lambda arg, verb: (8, "acme", "acme__8"),
+                _resolve_pr=lambda verb: (8, "acme", "acme__8"),
                 current_branch=lambda cwd: "tip",
                 load_pr_payloads_by_branch=_stacked_payloads,
                 load_pref=_prefs(),
@@ -361,7 +418,7 @@ def test_no_warning_on_the_tip_itself(capsys):
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     assert "stacked under" not in capsys.readouterr().out
 
 
@@ -378,10 +435,10 @@ def test_wake_below_a_still_snoozed_tip_warns_the_row_stays_folded(capsys):
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_wake(Namespace(pr=None))
+        nudge_cli._cmd_wake(Namespace())
     out = capsys.readouterr().out
     assert "stacked under #8 (tip), which is still snoozed" in out
-    assert "cockpit nudge wake 8" in out
+    assert "`cockpit nudge wake` in tip's worktree" in out
 
 
 def test_a_merged_parent_is_not_a_chain(capsys):
@@ -402,7 +459,7 @@ def test_a_merged_parent_is_not_a_chain(capsys):
         patch.object(nudge_cli, "restamp_pref"),
         patch.object(nudge_cli, "kick_running"),
     ):
-        nudge_cli._cmd_snooze(Namespace(pr=None))
+        nudge_cli._cmd_snooze(Namespace())
     assert "stacked under" not in capsys.readouterr().out
 
 
@@ -412,13 +469,13 @@ def test_a_merged_parent_is_not_a_chain(capsys):
 @pytest.mark.parametrize(
     "argv,func_name",
     [
-        (["mute", "1"], "_cmd_mute"),
-        (["unmute", "1"], "_cmd_unmute"),
-        (["snooze", "1"], "_cmd_snooze"),
-        (["wake", "1"], "_cmd_wake"),
+        (["mute"], "_cmd_mute"),
+        (["unmute"], "_cmd_unmute"),
+        (["snooze"], "_cmd_snooze"),
+        (["wake"], "_cmd_wake"),
         (["list"], "_cmd_list"),
-        (["status", "1"], "_cmd_status"),
-        (["forget", "1"], "_cmd_forget"),
+        (["status"], "_cmd_status"),
+        (["forget"], "_cmd_forget"),
     ],
 )
 def test_subcommand_routes_to_expected_handler(argv, func_name, monkeypatch):
@@ -475,7 +532,7 @@ def stamped_subdir(cockpit_repo, tmp_path, monkeypatch):
 def test_snooze_from_a_subdirectory_arms_from_the_worktree_snapshot(stamped_subdir):
     with (
         patch.object(
-            nudge_cli, "_resolve_pr", lambda arg, verb: (7, "testrepo", "testrepo__7")
+            nudge_cli, "_resolve_pr", lambda verb: (7, "testrepo", "testrepo__7")
         ),
         patch.object(nudge_cli, "load_pref", lambda key: NudgePref()),
         patch.object(nudge_cli, "load_pr_payloads_by_branch", lambda repo: {}),
@@ -483,7 +540,7 @@ def test_snooze_from_a_subdirectory_arms_from_the_worktree_snapshot(stamped_subd
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running"),
     ):
-        assert nudge_cli._cmd_snooze(Namespace(pr=None)) == 0
+        assert nudge_cli._cmd_snooze(Namespace()) == 0
     saved = save_pref.call_args[0][1]
     assert saved.wake_on == "3|APPROVED"
     assert saved.wake_head == "cafe"
@@ -494,7 +551,7 @@ def test_snooze_from_a_subdirectory_arms_from_the_worktree_snapshot(stamped_subd
 def test_wake_from_a_subdirectory_restamps_the_worktree_root(stamped_subdir):
     with (
         patch.object(
-            nudge_cli, "_resolve_pr", lambda arg, verb: (7, "testrepo", "testrepo__7")
+            nudge_cli, "_resolve_pr", lambda verb: (7, "testrepo", "testrepo__7")
         ),
         patch.object(nudge_cli, "load_pref", lambda key: NudgePref(snoozed=True)),
         patch.object(nudge_cli, "load_pr_payloads_by_branch", lambda repo: {}),
@@ -502,7 +559,7 @@ def test_wake_from_a_subdirectory_restamps_the_worktree_root(stamped_subdir):
         patch.object(nudge_cli, "restamp_pref") as restamp_pref,
         patch.object(nudge_cli, "kick_running"),
     ):
-        assert nudge_cli._cmd_wake(Namespace(pr=None)) == 0
+        assert nudge_cli._cmd_wake(Namespace()) == 0
     assert restamp_pref.call_args[0][2] == stamped_subdir
 
 
