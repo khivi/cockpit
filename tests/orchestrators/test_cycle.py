@@ -9,6 +9,7 @@ Sections:
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import json
 import os
@@ -535,6 +536,66 @@ def test_autoclose_skips_branch_reused_for_an_open_pr(tmp_path):
 
     close_mock.assert_not_called()
     remove_mock.assert_not_called()
+
+
+def _git_out(repo: Path, *args: str) -> str:
+    import subprocess
+
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout.strip()
+
+
+def _commit(repo: Path, name: str) -> str:
+    (repo / name).write_text(name)
+    _git_out(repo, "add", name)
+    _git_out(repo, "commit", "-q", "-m", name)
+    return _git_out(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.covers("teardown.autoclose-behind~1")
+def test_post_merge_stale_when_worktree_is_behind_merged_head(cockpit_repo):
+    """A coworker review worktree that never pulled the author's later pushes
+    is behind the merge head; it must still read as merged so autoclose runs."""
+    repo = cockpit_repo.repo
+    _git_out(repo, "checkout", "-q", "-b", "dev/feat")
+    behind = _commit(repo, "first")
+    merge_head = _commit(repo, "pushed-later")
+    _git_out(repo, "reset", "-q", "--hard", behind)
+    wt = Worktree(path=repo, branch="dev/feat", dirty_count=0)
+
+    assert cycle._is_post_merge_stale(wt, {"dev/feat": merge_head}) is True
+    assert (
+        cycle._is_reused_branch_merge(
+            wt, dataclasses.replace(_pr("dev/feat"), head_oid=merge_head)
+        )
+        is False
+    )
+
+
+@pytest.mark.covers("teardown.autoclose-behind~1")
+def test_post_merge_stale_false_for_branch_reused_on_new_commits(cockpit_repo):
+    repo = cockpit_repo.repo
+    _git_out(repo, "checkout", "-q", "-b", "dev/feat")
+    merge_head = _commit(repo, "merged-work")
+    _git_out(repo, "checkout", "-q", "main")
+    _git_out(repo, "branch", "-D", "dev/feat")
+    _git_out(repo, "checkout", "-q", "-b", "dev/feat")
+    _commit(repo, "new-work")
+    wt = Worktree(path=repo, branch="dev/feat", dirty_count=0)
+
+    assert cycle._is_post_merge_stale(wt, {"dev/feat": merge_head}) is False
 
 
 def test_autoclose_fires_when_no_pr_in_list(tmp_path):

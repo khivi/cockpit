@@ -485,6 +485,16 @@ def is_ancestor(wt_path: Path, sha: str) -> bool:
     return _git(wt_path, "merge-base", "--is-ancestor", sha, "HEAD").returncode == 0
 
 
+def head_contained_in(wt_path: Path, sha: str) -> bool:
+    """True if HEAD is reachable from `sha`: the worktree is at or behind it.
+
+    The inverse of `is_ancestor`. A review worktree that never pulled the
+    author's later pushes sits behind the PR's merge head, so every commit it
+    holds is part of the merge. False on an unknown `sha`, like `is_ancestor`.
+    """
+    return _git(wt_path, "merge-base", "--is-ancestor", "HEAD", sha).returncode == 0
+
+
 def local_commits_past(wt_path: Path, sha: str) -> int | None:
     """Non-merge commits on HEAD past `sha` that no remote ref holds. None on a
     git error.

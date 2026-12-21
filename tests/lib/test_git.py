@@ -34,6 +34,7 @@ from cockpit.lib.git import (
     delete_local_branch,
     exclude_plan_file,
     has_remote_branch,
+    head_contained_in,
     is_ancestor,
     list_local_branches,
     main_worktree_path,
@@ -1820,3 +1821,54 @@ def test_worktrees_basic_reports_lock_state(cockpit_repo) -> None:
     )
     assert gitlib.is_locked(reasoned) is False
     assert gitlib.is_locked(plain) is False
+
+
+def test_head_contained_in_true_when_head_is_behind(cockpit_repo) -> None:
+    """A review worktree that never pulled the author's later pushes: HEAD is
+    behind the merge head, which `is_ancestor` alone misreads."""
+    repo = cockpit_repo.repo
+    env = _committer_env()
+    behind = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    (repo / "later").write_text("later")
+    subprocess.run(["git", "-C", str(repo), "add", "later"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "later"], check=True, env=env
+    )
+    merge_head = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    subprocess.run(
+        ["git", "-C", str(repo), "reset", "-q", "--hard", behind], check=True, env=env
+    )
+    assert is_ancestor(repo, merge_head) is False
+    assert head_contained_in(repo, merge_head) is True
+
+
+def test_head_contained_in_false_for_divergent_lineage_and_unknown_sha(
+    cockpit_repo,
+) -> None:
+    repo = cockpit_repo.repo
+    env = _committer_env()
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "-b", "side"], check=True, env=env
+    )
+    (repo / "side").write_text("side")
+    subprocess.run(["git", "-C", str(repo), "add", "side"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "side"], check=True, env=env
+    )
+    side_head = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "main"], check=True, env=env
+    )
+    (repo / "fresh").write_text("fresh")
+    subprocess.run(["git", "-C", str(repo), "add", "fresh"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-q", "-m", "fresh"], check=True, env=env
+    )
+    assert head_contained_in(repo, side_head) is False
+    assert head_contained_in(repo, "deadbeef" * 5) is False
