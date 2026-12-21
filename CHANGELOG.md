@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.20.2](https://github.com/khivi/cockpit/compare/v4.20.1...v4.20.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **autoclose:** reap merged worktrees that are behind the PR head ([#732](https://github.com/khivi/cockpit/issues/732)) ([0b324cd](https://github.com/khivi/cockpit/commit/0b324cd3d64b2257e2ee9d3221cf78806f23ff7f))
+
 ## [4.20.1](https://github.com/khivi/cockpit/compare/v4.20.0...v4.20.1) (2026-12-21)
 
 
