@@ -21,6 +21,9 @@
 - [teardown.close-verdict~1] With a daemon running, `cockpit close` waits for
   the drain's verdict. A refusal prints its blockers and exits 1. A request
   still queued after the wait exits 0 and names watch.log.
+- [teardown.autoclose-behind~1] Given a clean worktree whose HEAD is behind
+  its merged PR's head, with no commit of its own, autoclose treats it as
+  merged. A branch reused for new commits outside that head is kept.
 - [teardown.mute-holds~1] Given a clean worktree whose PR merged, autoclose
   skips it while the PR is muted, mine or a coworker's, and logs the skip. A
   snoozed PR, or one with no pref, is torn down as before.

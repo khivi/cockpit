@@ -230,8 +230,10 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   its 🔔) is suppressed. Its seeded first turn is review-mode too
   (`build_pr_prompt` → `review.txt`, no `pr_authority` block).
 - **Reused-branch suppression** (`_is_reused_branch_merge`): a merged/closed PR
-  whose `headRefOid` is no longer an ancestor of the worktree's HEAD means the
-  branch was reused for new local work. The card shows no PR until a new one is
+  whose `headRefOid` is neither an ancestor of the worktree's HEAD nor ahead of
+  it means the branch was reused for new local work. A worktree behind the
+  merge head (a review that never pulled later pushes) is merged, not reused,
+  and autoclose reaps it. The card shows no PR until a new one is
   opened — the slow tick clears the pills, blanks the worktree's flat cells,
   and persists `reusedBranch: true` in the PR JSON so the git-free read paths
   (fast-tick republish, renderer refresh) stay blank without re-running `git`.

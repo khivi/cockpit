@@ -144,6 +144,7 @@ from cockpit.lib.git import (
     ff_default_branch_worktrees,
     has_remote_branch,
     has_unique_commits,
+    head_contained_in,
     is_ancestor,
     list_local_branches,
     log_ff_advances,
@@ -593,8 +594,8 @@ def _orphan_snapshot(
 
 def _is_post_merge_stale(wt: Worktree, merged_branches: dict[str, str]) -> bool:
     """True if `wt`'s branch matches a merged PR whose head is still contained
-    in HEAD — i.e. the merged work lives here and nothing has diverged onto a
-    fresh lineage.
+    in HEAD, or that HEAD is behind — i.e. the merged work lives here and
+    nothing has diverged onto a fresh lineage.
 
     Gated by reachability (`is_ancestor`), not commit count, so it stays True
     when the worktree pulled main on top of a squash-merge (the merge head
@@ -605,7 +606,15 @@ def _is_post_merge_stale(wt: Worktree, merged_branches: dict[str, str]) -> bool:
     merged_head = merged_branches.get(wt.branch)
     if merged_head is None:
         return False
-    return is_ancestor(wt.path, merged_head)
+    return _holds_merged_work(wt.path, merged_head)
+
+
+def _holds_merged_work(path: Path, merged_head: str) -> bool:
+    """The merge head is in HEAD's history, or HEAD is behind it: a review
+    worktree that never pulled the author's later pushes holds only merged
+    commits. A reused branch carries commits outside the merge head, so neither
+    holds."""
+    return is_ancestor(path, merged_head) or head_contained_in(path, merged_head)
 
 
 def _is_reused_branch_merge(wt: Worktree | None, pr: PR) -> bool:
@@ -627,7 +636,7 @@ def _is_reused_branch_merge(wt: Worktree | None, pr: PR) -> bool:
         return False
     if str(pr.state).upper() not in ("MERGED", "CLOSED"):
         return False
-    return not is_ancestor(wt.path, pr.head_oid)
+    return not _holds_merged_work(wt.path, pr.head_oid)
 
 
 def _is_orphan_main_sibling(wt: Worktree) -> bool:
