@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.0.0](https://github.com/khivi/cockpit/compare/v4.20.2...v5.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* repaint nudge mute/unmute at once and drop the PR argument ([#734](https://github.com/khivi/cockpit/issues/734))
+
+### Bug Fixes
+
+* repaint nudge mute/unmute at once and drop the PR argument ([#734](https://github.com/khivi/cockpit/issues/734)) ([7054a9e](https://github.com/khivi/cockpit/commit/7054a9ee6853db54e118fc99ec32d8754f95be47))
+
 ## [4.20.2](https://github.com/khivi/cockpit/compare/v4.20.1...v4.20.2) (2026-12-21)
 
 
