@@ -1,27 +1,30 @@
 """CLI implementation for `cockpit nudge {mute,unmute,snooze,wake,list,status}`.
 
-Inferring the PR from the current branch (via `gh pr view`) lets the Claude
-session that's being nudged mute its own PR without knowing the number, which
-is the whole point of this surface (`cockpit nudge`).
+Every per-PR command acts on the current branch's PR, inferred via `gh pr view`,
+so the Claude session being nudged can quiet its own PR without knowing the
+number. There is no PR argument: a named number from another worktree would
+repaint this worktree's cells with that PR's (`cache.restamp_pref` publishes to
+the cwd it is given), so another PR is quieted from its own worktree or the
+dashboard.
 
 The repo comes from the cwd the same way (`gh repo view`), because a pref is
 keyed per repo (`nudges.pref_key`) — a PR number alone is shared with every
 other repo's PR of that number. So these commands must run inside the repo.
 
-`snooze`/`wake` mirror the TUI's `z` key (`tui/app.py::_toggle_snooze`) rather
-than reusing it directly — a CLI has no row to toggle, so they're the explicit
-set/clear pair `mute`/`unmute` already established. Both repaint the cached PR
-snapshot immediately (`cache.restamp_pref`, the same call `z` makes) and kick
-the daemon for a full cycle (`z`'s one caveat: sidebar-fold membership is only
-rebuilt on an unscoped cycle), so a session doesn't have to wait out the
-next slow-tick interval for either to take visible effect.
+`mute`/`unmute`/`snooze`/`wake` mirror the TUI's `m` and `z` keys
+(`tui/app.py::_toggle_snooze`) as explicit set/clear pairs, since a CLI has no
+row to toggle. All four repaint the cached PR snapshot immediately
+(`cache.restamp_pref`, the same call the keys make) and kick the daemon for a
+full cycle (sidebar-fold membership is only rebuilt on an unscoped cycle), so a
+session doesn't have to wait out the next slow-tick interval for any of them to
+take visible effect.
 
-Both are idempotent *writes* rather than no-ops on an unchanged pref: that
+All four are idempotent *writes* rather than no-ops on an unchanged pref: that
 re-stamp-and-kick pair is the only way to converge a pref and a screen that
 disagree, so the second run has to keep doing it. Where `z` applies the pressed
-row's direction to a whole stacked chain, these stay per-PR and warn instead
-(`_warn_split_chain`) — a per-PR snooze below a chain's tip moves nothing on
-either fold surface.
+row's direction to a whole stacked chain, `snooze`/`wake` stay per-PR and warn
+instead (`_warn_split_chain`) — a per-PR snooze below a chain's tip moves
+nothing on either fold surface.
 """
 
 from __future__ import annotations
@@ -75,29 +78,21 @@ def _infer_pr_number() -> int | None:
         return None
 
 
-def _resolve_pr(arg_pr: int | None, verb: str) -> tuple[int, str, str]:
-    """(PR number, repo nwo, pref key) for the command. Exits 2 when either the
-    number or the repo is unresolvable.
-
-    The number can be passed explicitly; the repo never can — it's always the
-    cwd's, since that's the only thing that makes a bare number unambiguous.
-    """
-    pr = arg_pr
+def _resolve_pr(verb: str) -> tuple[int, str, str]:
+    """(PR number, repo nwo, pref key) for the current branch's PR. Exits 2 when
+    either the number or the repo is unresolvable."""
+    hint = "run it from the PR's worktree, or press `m`/`z` on its dashboard row"
+    try:
+        pr = _infer_pr_number()
+    except RuntimeError as e:
+        print(f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr)
+        sys.exit(2)
     if pr is None:
-        hint = f"pass the PR number explicitly (e.g. `cockpit nudge {verb} 12345`)"
-        try:
-            pr = _infer_pr_number()
-        except RuntimeError as e:
-            print(
-                f"could not ask gh for this branch's PR ({e}) — {hint}", file=sys.stderr
-            )
-            sys.exit(2)
-        if pr is None:
-            print(
-                f"the current branch has no PR, so there is nothing to {verb} — {hint}",
-                file=sys.stderr,
-            )
-            sys.exit(2)
+        print(
+            f"the current branch has no PR, so there is nothing to {verb} — {hint}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     try:
         repo = "/".join(repo_nwo(Path.cwd()))
     except RuntimeError as e:
@@ -142,29 +137,31 @@ def _cmd_mute(args: argparse.Namespace) -> int:
         except ValueError as e:
             print(str(e), file=sys.stderr)
             return 2
-    pr, _repo, key = _resolve_pr(args.pr, "mute")
+    pr, repo, key = _resolve_pr("mute")
     pref = load_pref(key)
     pref.muted = True
     pref.until = until
     pref.reason = args.reason or ""
     save_pref(key, pref)
+    restamp_pref(repo, pr, _worktree_cwd(), pref)
+    kick_running(quiet=True)
     print(f"muted PR #{pr} until {_fmt_until(until)}")
     if args.reason:
         print(f"  reason: {args.reason}")
     return 0
 
 
-def _cmd_unmute(args: argparse.Namespace) -> int:
-    pr, _repo, key = _resolve_pr(args.pr, "unmute")
+def _cmd_unmute(_args: argparse.Namespace) -> int:
+    pr, repo, key = _resolve_pr("unmute")
     pref = load_pref(key)
-    if not pref.muted:
-        print(f"PR #{pr}: not muted")
-        return 0
+    was_muted = pref.muted
     pref.muted = False
     pref.until = None
     pref.reason = ""
     save_pref(key, pref)
-    print(f"unmuted PR #{pr}")
+    restamp_pref(repo, pr, _worktree_cwd(), pref)
+    kick_running(quiet=True)
+    print(f"unmuted PR #{pr}" if was_muted else f"PR #{pr}: not muted — re-stamped")
     return 0
 
 
@@ -193,7 +190,7 @@ def _stack_tip_pr(repo: str, branch: str) -> tuple[int, str] | None:
 def _warn_split_chain(repo: str, pr: int, branch: str, *, snoozing: bool) -> None:
     """Say so when this PR is stacked under one whose snooze state disagrees.
 
-    `cockpit nudge` stays per-PR — someone naming one number gets that number,
+    `cockpit nudge` stays per-PR — it acts on this branch's PR alone,
     unlike the TUI's `z`, which applies the pressed row's direction to the whole
     chain. But both fold surfaces band a chain by its **tip**, and a snoozed row
     deliberately carries no glyph, so a snooze below the tip is silent *and*
@@ -210,8 +207,9 @@ def _warn_split_chain(repo: str, pr: int, branch: str, *, snoozing: bool) -> Non
     state = "is not snoozed" if snoozing else "is still snoozed"
     print(f"  note: #{pr} is stacked under #{number} ({tip_branch}), which {state}.")
     print(
-        "  Both folds band a chain by its tip, so this row won't move until: "
-        f"cockpit nudge {'snooze' if snoozing else 'wake'} {number}"
+        "  Both folds band a chain by its tip, so this row won't move until you run "
+        f"`cockpit nudge {'snooze' if snoozing else 'wake'}` in {tip_branch}'s "
+        "worktree, or press `z` on the chain in the dashboard."
     )
 
 
@@ -221,8 +219,8 @@ def _worktree_cwd() -> Path:
     return worktree_root(cwd) or cwd
 
 
-def _cmd_snooze(args: argparse.Namespace) -> int:
-    pr, repo, key = _resolve_pr(args.pr, "snooze")
+def _cmd_snooze(_args: argparse.Namespace) -> int:
+    pr, repo, key = _resolve_pr("snooze")
     pref = load_pref(key)
     was_snoozed = pref.snoozed
     cwd = _worktree_cwd()
@@ -255,8 +253,8 @@ def _cmd_snooze(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_wake(args: argparse.Namespace) -> int:
-    pr, repo, key = _resolve_pr(args.pr, "wake")
+def _cmd_wake(_args: argparse.Namespace) -> int:
+    pr, repo, key = _resolve_pr("wake")
     pref = load_pref(key)
     was_snoozed = pref.snoozed
     cwd = _worktree_cwd()
@@ -288,14 +286,14 @@ def _cmd_list(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_status(args: argparse.Namespace) -> int:
-    pr, _repo, key = _resolve_pr(args.pr, "status")
+def _cmd_status(_args: argparse.Namespace) -> int:
+    pr, _repo, key = _resolve_pr("status")
     _print_status(pr, load_pref(key))
     return 0
 
 
-def _cmd_forget(args: argparse.Namespace) -> int:
-    pr, _repo, key = _resolve_pr(args.pr, "forget")
+def _cmd_forget(_args: argparse.Namespace) -> int:
+    pr, _repo, key = _resolve_pr("forget")
     if delete_pref(key):
         print(f"deleted nudge file for PR #{pr}")
     else:
@@ -326,41 +324,33 @@ def build_parser() -> argparse.ArgumentParser:
 
     mute = sub.add_parser("mute", help="Mute all nudges for a PR.")
     mute.add_argument(
-        "pr", type=int, nargs="?", help="PR number (default: current branch's PR)."
-    )
-    mute.add_argument(
         "--until", help="Duration before auto-unmute (e.g. 30m, 2h, 7d, 1w)."
     )
     mute.add_argument("--reason", help="Free-text note shown in `list` / `status`.")
     mute.set_defaults(func=_cmd_mute)
 
     unmute = sub.add_parser("unmute", help="Resume nudges for a PR.")
-    unmute.add_argument("pr", type=int, nargs="?")
     unmute.set_defaults(func=_cmd_unmute)
 
     snooze = sub.add_parser(
         "snooze",
         help="Snooze a PR until it changes (new comment, review, or issue).",
     )
-    snooze.add_argument("pr", type=int, nargs="?")
     snooze.set_defaults(func=_cmd_snooze)
 
     wake = sub.add_parser("wake", help="Clear a PR's snooze.")
-    wake.add_argument("pr", type=int, nargs="?")
     wake.set_defaults(func=_cmd_wake)
 
     lst = sub.add_parser("list", help="Show currently muted PRs.")
     lst.set_defaults(func=_cmd_list)
 
     status = sub.add_parser("status", help="Show mute / last-nudge state for a PR.")
-    status.add_argument("pr", type=int, nargs="?")
     status.set_defaults(func=_cmd_status)
 
     forget = sub.add_parser(
         "forget",
         help="Delete the on-disk nudge file for a PR (clears rate-limit timer too).",
     )
-    forget.add_argument("pr", type=int, nargs="?")
     forget.set_defaults(func=_cmd_forget)
 
     lock = sub.add_parser(

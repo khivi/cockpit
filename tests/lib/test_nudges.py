@@ -180,8 +180,13 @@ def nudge_cli(nudges, monkeypatch):
     return cli
 
 
-def test_cli_mute_with_explicit_pr(nudges, nudge_cli, capsys):
-    rc = nudge_cli.main(["mute", "100", "--reason", "copilot"])
+def _on_pr(cli, monkeypatch, number: int) -> None:
+    monkeypatch.setattr(cli, "_infer_pr_number", lambda: number)
+
+
+def test_cli_mute_records_the_reason(nudges, nudge_cli, monkeypatch, capsys):
+    _on_pr(nudge_cli, monkeypatch, 100)
+    rc = nudge_cli.main(["mute", "--reason", "copilot"])
     assert rc == 0
     out = capsys.readouterr().out
     assert "muted PR #100" in out
@@ -208,9 +213,10 @@ def test_cli_mute_fails_when_pr_cannot_be_inferred(nudge_cli, monkeypatch, capsy
     assert "nothing to mute" in capsys.readouterr().err
 
 
-def test_cli_unmute(nudges, nudge_cli, capsys):
+def test_cli_unmute(nudges, nudge_cli, monkeypatch, capsys):
     nudges.save_pref(K(nudges, 50), nudges.NudgePref(muted=True, reason="x"))
-    rc = nudge_cli.main(["unmute", "50"])
+    _on_pr(nudge_cli, monkeypatch, 50)
+    rc = nudge_cli.main(["unmute"])
     assert rc == 0
     assert "unmuted PR #50" in capsys.readouterr().out
     assert nudges.load_pref(K(nudges, 50)).muted is False
@@ -228,28 +234,30 @@ def test_cli_list_filters_to_muted(nudges, nudge_cli, capsys):
     assert "#2" not in out
 
 
-def test_cli_status_reports_last_nudge(nudges, nudge_cli, capsys):
+def test_cli_status_reports_last_nudge(nudges, nudge_cli, monkeypatch, capsys):
     nudges.record_nudge(K(nudges, 60))
-    rc = nudge_cli.main(["status", "60"])
+    _on_pr(nudge_cli, monkeypatch, 60)
+    rc = nudge_cli.main(["status"])
     assert rc == 0
     out = capsys.readouterr().out
     assert "PR #60: not muted" in out
     assert "last nudge" in out
 
 
-def test_cli_forget_deletes_file(nudges, nudge_cli, capsys):
+def test_cli_forget_deletes_file(nudges, nudge_cli, monkeypatch, capsys):
     nudges.save_pref(K(nudges, 70), nudges.NudgePref(muted=True))
-    rc = nudge_cli.main(["forget", "70"])
+    _on_pr(nudge_cli, monkeypatch, 70)
+    rc = nudge_cli.main(["forget"])
     assert rc == 0
     assert nudges.load_pref(K(nudges, 70)).muted is False
     # Second forget reports the absence rather than erroring.
-    rc2 = nudge_cli.main(["forget", "70"])
+    rc2 = nudge_cli.main(["forget"])
     assert rc2 == 0
     assert "no nudge file" in capsys.readouterr().out
 
 
 def test_cli_mute_rejects_bad_duration(nudge_cli, capsys):
-    rc = nudge_cli.main(["mute", "100", "--until", "forever"])
+    rc = nudge_cli.main(["mute", "--until", "forever"])
     assert rc == 2
     assert "invalid duration" in capsys.readouterr().err
 
@@ -328,9 +336,10 @@ def test_snooze_does_not_expire_on_the_clock(nudges):
     assert nudges.load_pref(K(nudges, 83)).snoozed is True
 
 
-def test_cli_status_reports_a_snooze(nudges, nudge_cli, capsys):
+def test_cli_status_reports_a_snooze(nudges, nudge_cli, monkeypatch, capsys):
     nudges.save_pref(K(nudges, 84), nudges.NudgePref(snoozed=True, wake_on="0|"))
-    assert nudge_cli.main(["status", "84"]) == 0
+    _on_pr(nudge_cli, monkeypatch, 84)
+    assert nudge_cli.main(["status"]) == 0
     assert "snoozed until a new comment or review" in capsys.readouterr().out
 
 
