@@ -35,3 +35,11 @@ def test_missing_dir_is_empty_and_corrupt_marker_is_skipped(tmp_path):
     (tmp_path / "bad__1.json").write_text("{not json")
     spawn_results.record_failure("o/r", 2, 1, "e", state_dir=tmp_path)
     assert [r.pr for r in spawn_results.iter_pending(state_dir=tmp_path) or []] == [2]
+
+
+def test_unlistable_dir_is_none_not_empty(tmp_path, monkeypatch):
+    def boom(self, pattern):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(type(tmp_path), "glob", boom)
+    assert spawn_results.iter_pending(state_dir=tmp_path) is None

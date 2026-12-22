@@ -1038,3 +1038,17 @@ def test_worktree_state_blockers_refuses_locked_worktree(
         _git(repo, "worktree", "lock", str(wt))
         blockers = worktree_state_blockers(wt, pr_merged=pr_merged)
     assert blockers == ["worktree is locked (git worktree unlock)"]
+
+
+@pytest.mark.real_merge_check
+def test_cached_merged_kept_when_the_worktree_is_gone(tmp_path):
+    with (
+        patch.object(
+            teardown_mod,
+            "find_pr_payload",
+            return_value={"state": "MERGED", "number": 9},
+        ),
+        patch.object(teardown_mod, "fetch_pr_state_for_branch") as live,
+    ):
+        assert resolve_pr_state(tmp_path / "gone", "khivi/x", "repo") == ("MERGED", 9)
+    live.assert_not_called()
