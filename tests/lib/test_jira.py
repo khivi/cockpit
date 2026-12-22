@@ -512,3 +512,12 @@ def test_verify_project_keys_distinguishes_couldnt_ask_from_matched_none():
             verify_project_keys(["PROJ"], site_url=SITE, email="", token=TOKEN) is None
         )
         urlopen.assert_not_called()
+
+
+def test_empty_key_or_target_short_circuits_without_a_request():
+    kw = {"site_url": "https://x.atlassian.net", "email": "e", "token": "t"}
+    with patch("urllib.request.urlopen") as urlopen:
+        assert fetch_issue_meta("", **kw) is None
+        assert transition_issue("", "Done", **kw) is False
+        assert transition_issue("A-1", "", **kw) is False
+    urlopen.assert_not_called()

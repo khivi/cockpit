@@ -3392,3 +3392,25 @@ def test_succeeded_spawn_leaves_the_result_file_empty(
     code, _out, err = spawn_main(["fresh-branch", "--repo", "testrepo"])
     assert code == 0, err
     assert result.read_text() == ""
+
+
+def test_unknown_repo_msg_with_no_repos_configured_points_at_auto_register(
+    monkeypatch,
+):
+    import cockpit.spawn as spawn_mod
+
+    monkeypatch.setattr(spawn_mod, "load_config", lambda: {"repos": []})
+    msg = spawn_mod._unknown_repo_msg("x")
+    assert "no repos are configured" in msg
+    assert "Configured:" not in msg
+
+
+def test_unknown_repo_msg_caps_the_listed_repos_at_ten(monkeypatch):
+    import cockpit.spawn as spawn_mod
+
+    repos = [{"name": f"r{i}"} for i in range(12)]
+    monkeypatch.setattr(spawn_mod, "load_config", lambda: {"repos": repos})
+    msg = spawn_mod._unknown_repo_msg("x")
+    assert "Configured: r0, r1" in msg
+    assert "r9 (+2 more)." in msg
+    assert "r10" not in msg

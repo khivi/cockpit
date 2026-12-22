@@ -584,3 +584,28 @@ def test_lock_and_unlock_toggle_the_git_worktree_lock(tmp_path, monkeypatch):
     assert nudge_cli.main(["unlock"]) == 0
     assert not is_locked(wt)
     assert nudge_cli.main(["unlock"]) == 2
+
+
+# ── status / list output ────────────────────────────────────────────────────
+
+
+def test_print_status_muted_shows_reason_and_skips_last_nudge(capsys):
+    nudge_cli._print_status(
+        7, NudgePref(muted=True, reason="flaky ci", last_nudge_at=1.0)
+    )
+    assert capsys.readouterr().out == "PR #7: muted until forever\n  reason: flaky ci\n"
+
+
+def test_print_status_muted_without_reason_prints_one_line(capsys):
+    nudge_cli._print_status(7, NudgePref(muted=True))
+    assert capsys.readouterr().out == "PR #7: muted until forever\n"
+
+
+def test_list_with_nothing_muted(capsys):
+    with patch.object(nudge_cli, "list_prefs", return_value={"o__1": NudgePref()}):
+        assert nudge_cli._cmd_list(Namespace()) == 0
+    assert capsys.readouterr().out == "no muted PRs\n"
+
+
+def test_stack_tip_pr_is_none_without_a_branch():
+    assert nudge_cli._stack_tip_pr("o/r", "") is None

@@ -1640,3 +1640,25 @@ def test_validate_config_accepts_deny_tools_lists(capsys):
         }
     )
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("cfg", "where"),
+    [
+        ({"update_branch_method": "squash"}, ""),
+        (
+            {"repos": [{"name": "r", "path": "/r", "update_branch_method": 3}]},
+            "repo 'r': ",
+        ),
+    ],
+)
+def test_validate_config_rejects_bad_update_branch_method(cfg, where, capsys):
+    with pytest.raises(SystemExit) as exc:
+        validate_config(cfg)
+    assert exc.value.code == 2
+    assert f"{where}update_branch_method must be one of" in capsys.readouterr().err
+
+
+def test_validate_config_accepts_update_branch_method_case_insensitively(capsys):
+    validate_config({"update_branch_method": " Merge "})
+    assert capsys.readouterr().err == ""
