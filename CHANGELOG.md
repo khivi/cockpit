@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.0](https://github.com/khivi/cockpit/compare/v5.0.0...v5.1.0) (2026-12-22)
+
+
+### Features
+
+* **spawn:** add auto_prompt to start daemon-opened sessions unprompted ([#736](https://github.com/khivi/cockpit/issues/736)) ([94cd1e6](https://github.com/khivi/cockpit/commit/94cd1e69ac18a9063c9961ba100bc3fd2642d817))
+
 ## [5.0.0](https://github.com/khivi/cockpit/compare/v4.20.2...v5.0.0) (2026-12-21)
 
 
