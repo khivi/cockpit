@@ -6,10 +6,12 @@
   through `cmux_close_workspace_best_effort`. That funnel records the
   self-close. `cmux events` reads the close as cockpit's own and never as the
   user's sidebar ✕. The call never goes through a raw close-workspace call.
-- [teardown.merged-is-this-branch~1] A MERGED verdict for a close holds only
-  when the merged PR's head is in the worktree's history. No unpushed commit
-  may sit past that head. Otherwise the state reads as unknown and the
-  unlanded guard applies. A local merge commit from pulling main does not count.
+- [teardown.merged-is-this-branch~2] Given a live worktree, a MERGED verdict
+  for a close holds only when the merged PR's head is in its history. No
+  unpushed commit may sit past that head. Otherwise the state reads as unknown
+  and the unlanded guard applies. A local merge commit from pulling main does
+  not count. Given a gone worktree, a cached MERGED verdict holds and no live
+  PR lookup runs.
 - [teardown.unlanded~1] Given my own branch with unlanded commits, the commit
   guard blocks via `count_unlanded`. It never consults the coworker baseline.
   Given a coworker's branch whose commits exist only locally, the guard blocks

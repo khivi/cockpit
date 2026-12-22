@@ -2642,6 +2642,7 @@ def test_deny_tools_unions_global_and_repo_so_a_repo_cannot_reenable():
     assert config_mod.deny_tools({}, {}) == []
 
 
+@pytest.mark.covers("setup.cship-malformed~1")
 def test_cship_statusline_left_alone_when_settings_is_malformed(tmp_path, monkeypatch):
     cockpit_config = _setup_cockpit_config(
         tmp_path, monkeypatch, {"repos": [], "use_cship": True}
@@ -2655,6 +2656,7 @@ def test_cship_statusline_left_alone_when_settings_is_malformed(tmp_path, monkey
     assert not list(claude_dir.glob("settings.json.bak.*"))
 
 
+@pytest.mark.covers("setup.hooks-malformed~1")
 def test_install_claude_hooks_backs_up_malformed_settings_before_rewriting(tmp_path):
     settings = tmp_path / "settings.json"
     settings.write_text("{not json")
@@ -2666,6 +2668,7 @@ def test_install_claude_hooks_backs_up_malformed_settings_before_rewriting(tmp_p
     )
 
 
+@pytest.mark.covers("setup.command-edited~1")
 def test_install_claude_commands_backs_up_an_edited_command(tmp_path):
     commands_dir = tmp_path / "commands"
     config_mod.install_claude_commands(commands_dir)
@@ -2678,6 +2681,7 @@ def test_install_claude_commands_backs_up_an_edited_command(tmp_path):
     assert target.read_text() == shipped
 
 
+@pytest.mark.covers("setup.repin-isolated~1")
 def test_repin_failure_in_one_file_still_repins_the_other(
     tmp_path, monkeypatch, capsys
 ):

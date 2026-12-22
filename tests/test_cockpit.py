@@ -1396,7 +1396,7 @@ def test_fast_tick_writes_session_wait_per_worktree_by_exact_cwd(tmp_path, monke
     assert written == {waiting: "question", quiet: ""}
 
 
-@pytest.mark.covers("cache.session-answer~1")
+@pytest.mark.covers("cache.session-answer~2")
 def test_fast_tick_writes_latest_answer_per_worktree_by_exact_cwd(
     tmp_path, monkeypatch
 ):
