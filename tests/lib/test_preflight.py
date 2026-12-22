@@ -412,6 +412,22 @@ def test_preflight_ignores_absent_use_slack(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().err == ""
 
 
+def test_preflight_exits_on_non_bool_global_auto_prompt(tmp_path, monkeypatch, capsys):
+    _all_required(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        preflight({"tool": "cmux", "auto_prompt": "no"})
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "auto_prompt" in err
+    assert "'no'" in err
+
+
+def test_preflight_passes_on_bool_global_auto_prompt(tmp_path, monkeypatch, capsys):
+    _all_required(tmp_path, monkeypatch)
+    preflight({"tool": "cmux", "auto_prompt": False})
+    assert capsys.readouterr().err == ""
+
+
 def test_preflight_exits_on_invalid_tickets(tmp_path, monkeypatch, capsys):
     _all_required(tmp_path, monkeypatch)
     with pytest.raises(SystemExit) as exc:

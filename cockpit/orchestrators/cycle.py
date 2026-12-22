@@ -2194,7 +2194,7 @@ def _refresh_tracked_pills(
             # types in it, so a nudge must not become its first prompt.
             actionable = bool(pr.nudge_issue)
             if actionable and (
-                auto_prompt(ctx.repo_entry) or transcript.has_reply(wt.path)
+                auto_prompt(ctx.cfg, ctx.repo_entry) or transcript.has_reply(wt.path)
             ):
                 maybe_nudge(
                     ref,
@@ -2366,7 +2366,7 @@ def _bg_spawn_pr(
         # `spawn.log`.
         if command := review_command(ctx.cfg, ctx.repo_entry):
             cmd += ["--review-command", command]
-    elif not auto_prompt(ctx.repo_entry):
+    elif not auto_prompt(ctx.cfg, ctx.repo_entry):
         cmd += ["--no-prompt"]
     logfile: IO[bytes] | None = None
     try:
@@ -2494,7 +2494,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 strip_env=credential_env_names(ctx.cfg),
                 deny=deny_tools(ctx.cfg, repo_entry),
                 sidebar_color=repo_entry.get("sidebar_color"),
-                seed=not pr.mine or auto_prompt(repo_entry),
+                seed=not pr.mine or auto_prompt(ctx.cfg, repo_entry),
             )
     if ctx.review_candidates:
         # Dependabot PRs are coworker-authored, so they'd flow through the
@@ -2568,7 +2568,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
             # named `<login>/x` is dropped from ctx.prs, so ask who owns it.
             review=head_is_foreign(wt.branch, ctx.repo_path, ctx.self_user),
             sidebar_color=repo_entry.get("sidebar_color"),
-            seed=auto_prompt(repo_entry),
+            seed=auto_prompt(ctx.cfg, repo_entry),
         )
 
 

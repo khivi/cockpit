@@ -815,14 +815,16 @@ def review_external(repo_entry: dict) -> bool:
     return bool(repo_entry.get("review_external"))
 
 
-def auto_prompt(repo_entry: dict | None) -> bool:
+def auto_prompt(cfg: dict, repo_entry: dict | None = None) -> bool:
     """Whether a session the daemon starts on its own for the user's own work
-    is seeded with a first-turn prompt (default: True).
+    is seeded with a first-turn prompt (default: True; repo over top-level).
 
     False leaves Claude waiting at an empty composer, for work already happening
     elsewhere. Sessions the user asks for and coworker reviews are not affected.
     """
-    return bool((repo_entry or {}).get("auto_prompt", True))
+    if repo_entry is not None and "auto_prompt" in repo_entry:
+        return bool(repo_entry.get("auto_prompt"))
+    return bool(cfg.get("auto_prompt", True))
 
 
 def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:

@@ -55,6 +55,11 @@ def has_conversation(
         return False
 
 
+# Transcript dirs already known to hold a reply. A reply never becomes unwritten,
+# so only True is remembered: a False is re-read until the first reply lands.
+_replied_dirs: set[str] = set()
+
+
 def has_reply(
     cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR
 ) -> bool:
@@ -64,8 +69,12 @@ def has_reply(
     no reply in it, so the file alone does not show that anyone used the
     session. An unreadable transcript counts as no reply.
     """
+    proj = projects_dir / _claude_project_slug(cwd)
+    key = str(proj)
+    if key in _replied_dirs:
+        return True
     try:
-        paths = list((projects_dir / _claude_project_slug(cwd)).glob("*.jsonl"))
+        paths = list(proj.glob("*.jsonl"))
     except OSError:
         return False
     for path in paths:
@@ -80,6 +89,7 @@ def has_reply(
                     except ValueError:
                         continue
                     if isinstance(record, dict) and record.get("type") == "assistant":
+                        _replied_dirs.add(key)
                         return True
         except OSError:
             continue

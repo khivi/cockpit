@@ -803,6 +803,7 @@ def validate_config(cfg: dict) -> None:
     _validate_skills(cfg)
     _validate_base_remote(cfg)
     _validate_global_bool(cfg, "use_slack")
+    _validate_global_bool(cfg, "auto_prompt")
     _validate_global_bool(cfg, "update_stale_branches")
     _validate_statusline_hide(cfg)
     _validate_deny_tools(cfg)
