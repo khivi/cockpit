@@ -3833,7 +3833,7 @@ def test_rename_group_anchor_retitles_the_anchor_and_skips_a_missing_one():
     )
 
 
-@pytest.mark.covers("cache.session-answer~1")
+@pytest.mark.covers("cache.session-answer~2")
 def test_answers_by_cwd_keeps_the_newest_completed_answer_per_cwd(monkeypatch):
     from cockpit.lib.cmux import Answer, answers_by_cwd
 
@@ -4019,6 +4019,7 @@ def _answers_with(replies: dict[str, object], *, is_cmux: bool = True):
         return cmux_mod.latest_answers()
 
 
+@pytest.mark.covers("cache.session-answer~2")
 @pytest.mark.parametrize(
     "replies",
     [
@@ -4032,6 +4033,7 @@ def test_latest_answers_is_none_when_cmux_cannot_be_read(replies):
     assert _answers_with(replies) is None
 
 
+@pytest.mark.covers("cache.session-answer~2")
 def test_latest_answers_is_none_off_cmux_and_empty_when_nothing_answered():
     assert _answers_with({}, is_cmux=False) is None
     assert _answers_with({"list-notifications": "[]", "rpc": "{}"}) == {}

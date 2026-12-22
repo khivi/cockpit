@@ -925,7 +925,7 @@ def _resolve_live(repo, live):
 
 
 @pytest.mark.real_merge_check
-@pytest.mark.covers("teardown.merged-is-this-branch~1")
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 def test_merged_verdict_kept_when_the_pr_head_is_this_branch(cockpit_repo):
     repo, head = _merged_branch(cockpit_repo)
     live = {"state": "MERGED", "number": 7, "headRefOid": head}
@@ -933,7 +933,7 @@ def test_merged_verdict_kept_when_the_pr_head_is_this_branch(cockpit_repo):
 
 
 @pytest.mark.real_merge_check
-@pytest.mark.covers("teardown.merged-is-this-branch~1")
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 def test_merged_verdict_dropped_for_a_head_not_in_history(cockpit_repo):
     """A fork or same-named-repo PR merged under this branch name."""
     repo, _head = _merged_branch(cockpit_repo)
@@ -942,7 +942,7 @@ def test_merged_verdict_dropped_for_a_head_not_in_history(cockpit_repo):
 
 
 @pytest.mark.real_merge_check
-@pytest.mark.covers("teardown.merged-is-this-branch~1")
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 def test_merged_verdict_dropped_when_unpushed_work_sits_past_the_head(cockpit_repo):
     repo, head = _merged_branch(cockpit_repo)
     _commit(repo, "after-merge")
@@ -957,7 +957,7 @@ def test_merged_verdict_dropped_when_unpushed_work_sits_past_the_head(cockpit_re
 
 
 @pytest.mark.real_merge_check
-@pytest.mark.covers("teardown.merged-is-this-branch~1")
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 def test_merged_verdict_kept_after_pulling_main_on_top(cockpit_repo):
     """Pulling main in adds a local merge commit and commits that are on a
     remote; neither is work that only exists here."""
@@ -972,7 +972,7 @@ def test_merged_verdict_kept_after_pulling_main_on_top(cockpit_repo):
 
 
 @pytest.mark.real_merge_check
-@pytest.mark.covers("teardown.merged-is-this-branch~1")
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 def test_cached_merged_without_a_head_is_dropped(cockpit_repo):
     repo, _head = _merged_branch(cockpit_repo)
     with (
@@ -1040,6 +1040,7 @@ def test_worktree_state_blockers_refuses_locked_worktree(
     assert blockers == ["worktree is locked (git worktree unlock)"]
 
 
+@pytest.mark.covers("teardown.merged-is-this-branch~2")
 @pytest.mark.real_merge_check
 def test_cached_merged_kept_when_the_worktree_is_gone(tmp_path):
     with (

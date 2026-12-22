@@ -56,10 +56,26 @@ and the rationale behind each rule.
   the interpreter with `-P`, so a `cockpit/` package in the cwd is never
   imported. Re-pinning an older pin adds `-P`.
 
-- [cache.session-answer~1] The fast tick writes each worktree's newest
+- [cache.session-answer~2] The fast tick writes each worktree's newest
   `Completed` notification body and its read state, matched by exact cwd.
-  `Waiting` entries never count. A worktree with no answer gets "". An
-  unreadable notification list writes nothing.
+  `Waiting` entries never count. A worktree with no answer gets "". Given an
+  unreadable notification list or a backend other than cmux, the fast tick
+  writes nothing.
+
+## Claude settings
+
+- [setup.cship-malformed~1] Given `use_cship` on and a malformed
+  `~/.claude/settings.json`, the statusLine install leaves the file untouched.
+  It writes no backup.
+- [setup.hooks-malformed~1] Given a malformed `~/.claude/settings.json`,
+  `install_claude_hooks` backs it up. It then replaces it with a file that
+  holds only cockpit's hooks.
+- [setup.command-edited~1] Given a user-edited installed command template,
+  `install_claude_commands` backs up the edit. It then restores the shipped
+  template.
+- [setup.repin-isolated~1] Given a re-pin that fails in one file,
+  `repin_interpreter_if_stale` still re-pins the other file. It prints the
+  failure to stderr.
 
 ## Background tasks
 
