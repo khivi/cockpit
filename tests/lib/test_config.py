@@ -2640,3 +2640,67 @@ def test_deny_tools_unions_global_and_repo_so_a_repo_cannot_reenable():
     assert config_mod.deny_tools(cfg, repo) == ["mcp__slack", "WebFetch"]
     assert config_mod.deny_tools(cfg, None) == ["mcp__slack"]
     assert config_mod.deny_tools({}, {}) == []
+
+
+def test_cship_statusline_left_alone_when_settings_is_malformed(tmp_path, monkeypatch):
+    cockpit_config = _setup_cockpit_config(
+        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
+    )
+    _make_bin_on_path(tmp_path, monkeypatch, "cship")
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir()
+    (claude_dir / "settings.json").write_text("{not json")
+    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
+    assert (claude_dir / "settings.json").read_text() == "{not json"
+    assert not list(claude_dir.glob("settings.json.bak.*"))
+
+
+def test_install_claude_hooks_backs_up_malformed_settings_before_rewriting(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text("{not json")
+    config_mod.install_claude_hooks(settings)
+    [backup] = tmp_path.glob("settings.json.bak.*")
+    assert backup.read_text() == "{not json"
+    assert set(json.loads(settings.read_text())["hooks"]) == set(
+        config_mod._COCKPIT_HOOKS
+    )
+
+
+def test_install_claude_commands_backs_up_an_edited_command(tmp_path):
+    commands_dir = tmp_path / "commands"
+    config_mod.install_claude_commands(commands_dir)
+    target = commands_dir / "cockpit-new.md"
+    shipped = target.read_text()
+    target.write_text("my local edit")
+    config_mod.install_claude_commands(commands_dir)
+    [backup] = commands_dir.glob("cockpit-new.md.bak.*")
+    assert backup.read_text() == "my local edit"
+    assert target.read_text() == shipped
+
+
+def test_repin_failure_in_one_file_still_repins_the_other(
+    tmp_path, monkeypatch, capsys
+):
+    cockpit_config = _setup_cockpit_config(
+        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
+    )
+    seen: list[str] = []
+
+    def boom(_path):
+        raise ValueError("bad toml")
+
+    monkeypatch.setattr(cockpit_config, "_repin_starship_config", boom)
+    monkeypatch.setattr(
+        cockpit_config, "_repin_statusline", lambda p: seen.append(p.name)
+    )
+    cockpit_config.repin_interpreter_if_stale()
+    assert "starship repin failed: bad toml" in capsys.readouterr().err
+    assert seen == ["settings.json"]
+
+    def boom2(_path):
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(cockpit_config, "_repin_starship_config", lambda p: None)
+    monkeypatch.setattr(cockpit_config, "_repin_statusline", boom2)
+    cockpit_config.repin_interpreter_if_stale()
+    assert "statusline repin failed: bad json" in capsys.readouterr().err

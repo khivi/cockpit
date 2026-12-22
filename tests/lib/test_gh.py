@@ -29,6 +29,7 @@ from cockpit.lib.gh import (
     _one_pr_per_branch,
     _relevant_pr_query,
     branch_dismisses_stale_reviews,
+    default_branch,
     fetch_merged_branches,
     fetch_pr_state_for_branch,
     gh_env,
@@ -36,6 +37,7 @@ from cockpit.lib.gh import (
     head_is_foreign,
     list_open_pr_heads,
     list_relevant_prs,
+    pr_body,
     pr_for_branch,
     pr_worktree_branch,
     repo_identity,
@@ -46,6 +48,7 @@ from cockpit.lib.gh import (
     update_pull_request_branch,
 )
 from cockpit.lib.git import branch_label
+from tests.fixtures import _git, make_git_repo
 
 
 def _referenced_vars(query: str) -> set[str]:
@@ -1436,3 +1439,73 @@ def test_fetch_run_info_states_its_host(host, env_host):
     assert argv[:3] == ["gh", "-R", "O/r"]
     env = run.call_args.kwargs["env"]
     assert (env or {}).get("GH_HOST") == env_host
+
+
+def _fake_gh(tmp_path: Path, monkeypatch, body: str) -> Path:
+    """A `gh` on PATH running `body`; its argv lands in tmp_path/gh.args."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    gh = bin_dir / "gh"
+    gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{tmp_path}/gh.args"\n{body}\n')
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return tmp_path / "gh.args"
+
+
+def test_default_branch_prefers_github_answer(tmp_path, monkeypatch):
+    repo = make_git_repo(tmp_path)
+    _fake_gh(tmp_path, monkeypatch, "echo trunk")
+    assert default_branch(repo) == "trunk"
+
+
+def test_default_branch_offline_falls_back_to_origin_head(tmp_path, monkeypatch):
+    repo = make_git_repo(tmp_path)
+    _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+    _git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
+    _fake_gh(tmp_path, monkeypatch, "exit 1")
+    assert default_branch(repo) == "dev"
+
+
+def test_default_branch_offline_without_origin_head_is_main(tmp_path, monkeypatch):
+    repo = make_git_repo(tmp_path, branch="feature")
+    _fake_gh(tmp_path, monkeypatch, "exit 1")
+    assert default_branch(repo) == "main"
+
+
+def test_pr_body_returns_body_and_empty_on_failure(tmp_path, monkeypatch):
+    args = _fake_gh(tmp_path, monkeypatch, "echo 'the body'")
+    assert pr_body(tmp_path, 7) == "the body\n"
+    assert args.read_text().split()[:3] == ["pr", "view", "7"]
+    _fake_gh(tmp_path, monkeypatch, "echo partial; exit 1")
+    assert pr_body(tmp_path, 7) == ""
+
+
+def test_graphql_passes_each_variable_as_a_field(tmp_path, monkeypatch):
+    args = _fake_gh(tmp_path, monkeypatch, "echo '{\"data\": {}}'")
+    _graphql("query Q", {"search": "repo:o/n", "cursor": "c1"}, "")
+    argv = args.read_text().splitlines()
+    assert argv[argv.index("search=repo:o/n") - 1] == "-f"
+    assert argv[argv.index("cursor=c1") - 1] == "-f"
+
+
+def test_fetch_merged_branches_skips_null_nodes():
+    nodes: list = [None, _node(1, "feat/a", "sha-a")]
+    pages = [_page(nodes)]
+    with patch("cockpit.lib.gh._graphql", side_effect=pages):
+        assert fetch_merged_branches("o", "n") == {"feat/a": "sha-a"}
+
+
+def test_fetch_merged_branches_malformed_page_is_empty_not_partial():
+    pages = [
+        _page([_node(1, "feat/a", "sha-a")], end="c1", more=True),
+        {"data": {"search": {"nodes": [{"number": 2}]}}},
+    ]
+    with patch("cockpit.lib.gh._graphql", side_effect=pages):
+        assert fetch_merged_branches("o", "n", max_pages=5) == {}
+
+
+def test_list_open_pr_heads_skips_null_nodes():
+    nodes: list = [None, _pr_head_node(1, "coworker/a", "coworker")]
+    pages = [_page(nodes)]
+    with patch("cockpit.lib.gh._graphql", side_effect=pages):
+        assert list_open_pr_heads("o", "n") == [OpenPRHead(1, "coworker/a", "coworker")]

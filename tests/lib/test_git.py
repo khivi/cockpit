@@ -1872,3 +1872,61 @@ def test_head_contained_in_false_for_divergent_lineage_and_unknown_sha(
     )
     assert head_contained_in(repo, side_head) is False
     assert head_contained_in(repo, "deadbeef" * 5) is False
+
+
+def test_commits_only_local_never_pushed_branch_counts_as_unlanded(cockpit_repo):
+    repo = cockpit_repo.repo
+    _run(repo, "remote", "set-head", "origin", "main")
+    _run(repo, "checkout", "-q", "-b", "alice/local")
+    _commit(repo, "only-here.txt")
+    assert gitlib.commits_only_local(repo, "alice/local") == 1
+
+
+def test_ff_skips_an_up_to_date_default_worktree(cockpit_repo):
+    wt = Worktree(path=cockpit_repo.repo, branch="main")
+    assert gitlib.ff_default_branch_worktrees(wt.path, [wt], default="main") == []
+
+
+def test_resync_to_origin_refuses_when_origin_lacks_the_branch(cockpit_repo):
+    repo = cockpit_repo.repo
+    _run(repo, "checkout", "-q", "-b", "khivi/unpushed")
+    head = gitlib.head_oid(repo)
+    assert gitlib.resync_to_origin(repo, "khivi/unpushed", expected_head=head) is False
+    assert gitlib.head_oid(repo) == head
+
+
+def test_fetch_remote_branch_raises_when_local_fetch_is_refused(cockpit_repo):
+    repo = cockpit_repo.repo
+    # Fetching into the checked-out branch is refused by git.
+    with pytest.raises(RuntimeError, match="git fetch origin main failed"):
+        _fetch_remote_branch(repo, "main")
+
+
+def test_worktree_for_branch_finds_the_checkout(cockpit_repo):
+    repo = cockpit_repo.repo
+    wt_path = repo.parent / "wt-b"
+    create_worktree(repo, "khivi/b", wt_path, base="main")
+    assert gitlib.worktree_for_branch(repo, "khivi/b") == wt_path.resolve()
+    assert gitlib.worktree_for_branch(repo, "khivi/none") is None
+
+
+def test_outside_a_repo_readers_return_their_empty_value(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert gitlib.count_status(tmp_path) == gitlib.GitStatusCounts(0, 0, 0)
+    exclude_plan_file(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_current_branch_is_empty_on_a_detached_head(cockpit_repo):
+    _run(cockpit_repo.repo, "checkout", "-q", "--detach")
+    assert current_branch(cockpit_repo.repo) == ""
+
+
+def test_user_name_reads_config_and_is_empty_when_unset(cockpit_repo, monkeypatch):
+    repo = cockpit_repo.repo
+    _run(repo, "config", "user.name", "Pat")
+    assert gitlib.user_name(repo) == "Pat"
+    _run(repo, "config", "--unset", "user.name")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    assert gitlib.user_name(repo) == ""

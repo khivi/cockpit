@@ -62,3 +62,11 @@ def test_partial_cycle_writes_nothing_and_dry_deletes_nothing():
     spawn_results.record_failure("o/r", 8, 1, "gone pr")
     publish(_acc({7: ("t", "b7")}), dry=True)
     assert len(spawn_results.iter_pending() or []) == 2
+
+
+@pytest.mark.covers("spawn.failure-payload~1")
+def test_unreadable_marker_dir_writes_nothing(monkeypatch):
+    cache.write_spawn_failures([{"pr": 99}])
+    monkeypatch.setattr(spawn_results, "iter_pending", lambda: None)
+    assert publish(_acc({7: ("t", "b7")})) is None
+    assert cache.load_spawn_failures() == [{"pr": 99}]

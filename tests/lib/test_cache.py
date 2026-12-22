@@ -1780,3 +1780,95 @@ def test_bare_name_snapshots_are_dropped_and_owner_ones_kept(json_cache):
     new.write_text('{"number": 1, "branch": "feat", "state": "MERGED"}')
     cache_mod.drop_bare_name_pr_caches("orgA", "api")
     assert not old.exists() and new.exists()
+
+
+def test_pr_payload_rank_treats_a_junk_number_as_zero():
+    assert cache_mod._pr_payload_rank({"state": "OPEN", "number": "x"}) == (1, "", 0)
+
+
+def test_branchless_snapshot_is_never_a_winner_or_pruned(json_cache):
+    import json
+
+    strays = [json_cache / f"cockpit__pr-{n}.json" for n in (8, 9)]
+    for n, stray in zip((8, 9), strays, strict=True):
+        stray.write_text(json.dumps({"number": n, "state": "MERGED"}))
+    _snapshot(json_cache, "cockpit", 10, "khivi/side")
+    assert set(cache_mod.load_pr_payloads_by_branch("cockpit")) == {"khivi/side"}
+    assert cache_mod.prune_superseded_pr_caches("cockpit") == []
+    assert all(s.exists() for s in strays)
+
+
+def test_stamp_in_flight_skips_a_malformed_inbox_and_stamps_the_rest(json_cache):
+    import json
+
+    bad = json_cache / "broken__tickets.json"
+    bad.write_text(json.dumps({"tickets": None}))
+    cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1")])
+    cache_mod.stamp_inbox_in_flight({"pe-1"})
+    assert cache_mod.read_ticket_inbox("acme")[0]["in_flight"] is True
+    assert json.loads(bad.read_text()) == {"tickets": None}
+
+
+def test_atomic_write_failure_keeps_the_old_file_and_no_tmp(cache_dir, monkeypatch):
+    target = cache_dir / "cell"
+    target.write_text("old")
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cache_mod.os, "fdopen", boom)
+    with pytest.raises(OSError, match="disk full"):
+        cache_mod.atomic_write(target, "new")
+    assert target.read_text() == "old"
+    assert [p.name for p in cache_dir.iterdir()] == ["cell"]
+
+
+def test_cost_reporting_available_skips_a_non_numeric_cell(cache_dir):
+    (cache_dir / "cost-aaa").write_text("n/a")
+    assert cache_mod.cost_reporting_available() is False
+    (cache_dir / "cost-bbb").write_text("1.50")
+    assert cache_mod.cost_reporting_available() is True
+
+
+def test_refreshers_write_nothing_without_a_branch(cache_dir, tmp_path):
+    cache_mod.refresh_pr_data(tmp_path, "")
+    cache_mod.refresh_pr_checks(tmp_path, "")
+    assert list(cache_dir.iterdir()) == []
+
+
+def test_seed_transcript_picks_the_newest_session_log(cache_dir, tmp_path, monkeypatch):
+    work = tmp_path / "work.dir"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cwd = str(Path.cwd())
+    proj = (
+        tmp_path
+        / ".claude"
+        / "projects"
+        / ("-" + cwd.lstrip("/").replace("/", "-").replace(".", "-"))
+    )
+    proj.mkdir(parents=True)
+    old, new = proj / "a.jsonl", proj / "b.jsonl"
+    old.write_text("")
+    new.write_text("")
+    os.utime(old, (1, 1))
+    cache_mod._seed_transcript_from_project_dir()
+    assert cache_mod.session_cache("transcript-path", None).read_text() == str(new)
+
+
+def test_seed_transcript_writes_nothing_without_sessions(
+    cache_dir, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cache_mod._seed_transcript_from_project_dir()
+    proj = (
+        tmp_path
+        / ".claude"
+        / "projects"
+        / ("-" + str(Path.cwd()).lstrip("/").replace("/", "-").replace(".", "-"))
+    )
+    proj.mkdir(parents=True)
+    cache_mod._seed_transcript_from_project_dir()
+    assert list(cache_dir.iterdir()) == []

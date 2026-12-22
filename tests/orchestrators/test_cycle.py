@@ -3027,6 +3027,27 @@ def test_bg_spawn_pr_launches_records_and_guards(tmp_path, monkeypatch):
     assert row["detail"]["pr"] == 9
 
 
+def test_bg_spawn_pr_unopenable_log_still_launches_to_devnull(tmp_path, monkeypatch):
+    monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "no-such-dir" / "spawn.log")
+    ctx = _spawn_ctx(tmp_path)
+    with patch.object(cycle.subprocess, "Popen") as popen:
+        cycle._bg_spawn_pr(ctx, "n", 9, "khivi/x", review=False)
+    assert popen.call_args.kwargs["stdout"] == cycle.subprocess.DEVNULL
+    assert "spawn:o/n:khivi/x" in ctx.pill_state
+
+
+def test_bg_spawn_pr_launch_failure_warns_and_records_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
+    ctx = _spawn_ctx(tmp_path)
+    with patch.object(cycle.subprocess, "Popen", side_effect=OSError("no exec")):
+        cycle._bg_spawn_pr(ctx, "n", 9, "khivi/x", review=False)
+    assert "bg-spawn #9: failed to launch" in capsys.readouterr().err
+    assert "spawn:o/n:khivi/x" not in ctx.pill_state
+    assert read_actions() == []
+
+
 def test_bg_spawn_pr_passes_custom_review_command(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
     ctx = _spawn_ctx(tmp_path)
@@ -4486,6 +4507,12 @@ def test_reap_deletes_merged_branch_with_no_post_merge_commits(tmp_path):
     ctx = _reap_ctx(tmp_path, merged_deep={"khivi/done": "abc123"})
     dele = _run_reap(ctx, local_branches=["khivi/done"], ahead=0)
     dele.assert_called_once_with(tmp_path, "khivi/done")
+
+
+def test_reap_warns_when_branch_delete_fails(tmp_path, capsys):
+    ctx = _reap_ctx(tmp_path, merged_deep={"khivi/done": "abc123"})
+    _run_reap(ctx, local_branches=["khivi/done"], ahead=0, delete_ok=False)
+    assert "git branch -D khivi/done failed" in capsys.readouterr().err
 
 
 def test_reap_keeps_merged_branch_with_post_merge_commits(tmp_path):
@@ -7592,3 +7619,98 @@ def test_stamp_ticket_done_overwrites_a_stale_mark(tmp_path):
     }
     cycle._stamp_ticket_done(ctx, pr)
     assert ctx.linear_blocks[pr.branch]["tickets"][0]["done"] is None
+
+
+_CROSS_REPO_PASSES = [
+    ("close_gone_cwd_workspaces", cycle.CmuxUnavailable("down")),
+    ("publish_ticket_inbox", RuntimeError("tracker blew up")),
+    ("publish_spawn_failures", OSError("disk")),
+    ("_reconcile_review_groups", cycle.CmuxUnavailable("down")),
+]
+
+
+@pytest.mark.parametrize(("name", "exc"), _CROSS_REPO_PASSES)
+def test_cycle_all_skips_a_failing_cross_repo_pass_and_runs_the_rest(name, exc, capsys):
+    with (
+        patch.object(cycle, "ensure_state_dirs"),
+        patch.object(cycle, "cycle_repo"),
+        patch.object(cycle, "_drain_close_requests"),
+        patch.object(cycle, "close_gone_cwd_workspaces"),
+        patch.object(cycle, "publish_ticket_inbox"),
+        patch.object(cycle, "publish_spawn_failures"),
+        patch.object(cycle, "_reconcile_review_groups"),
+        patch.object(cycle, "_reap_workspace_orphans") as reap,
+        patch.object(cycle, "_cache_only", return_value=False),
+        patch.object(cycle, "is_cmux", return_value=True),
+        patch.object(cycle, "has_workspace_backend", return_value=True),
+        patch.object(cycle, name, side_effect=exc),
+    ):
+        cycle.cycle_all(
+            {"repos": [{"path": "/x", "name": "n"}]},
+            "me",
+            dry=False,
+            pr_cache={},
+            pill_state={},
+        )
+    assert str(exc) in capsys.readouterr().err
+    reap.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("owner", "name", "exc"),
+    [
+        (cycle.brief, "record", OSError("brief disk")),
+        (cycle, "_reap_workspace_orphans", cycle.CmuxUnavailable("reap down")),
+    ],
+)
+def test_cycle_all_last_passes_skip_on_their_own_failure(owner, name, exc, capsys):
+    with (
+        patch.object(cycle, "ensure_state_dirs"),
+        patch.object(cycle, "cycle_repo"),
+        patch.object(cycle, "_drain_close_requests"),
+        patch.object(cycle, "close_gone_cwd_workspaces"),
+        patch.object(cycle, "publish_ticket_inbox"),
+        patch.object(cycle, "publish_spawn_failures"),
+        patch.object(cycle, "_reconcile_review_groups"),
+        patch.object(cycle, "_reap_workspace_orphans"),
+        patch.object(cycle, "_cache_only", return_value=False),
+        patch.object(cycle, "is_cmux", return_value=True),
+        patch.object(cycle, "has_workspace_backend", return_value=True),
+        patch.object(owner, name, side_effect=exc),
+    ):
+        cycle.cycle_all(
+            {"repos": [{"path": "/x", "name": "n"}]},
+            "me",
+            dry=False,
+            pr_cache={},
+            pill_state={},
+        )
+    assert str(exc) in capsys.readouterr().err
+
+
+def test_cycle_all_without_repos_says_so_and_touches_nothing(capsys):
+    with (
+        patch.object(cycle, "ensure_state_dirs"),
+        patch.object(cycle, "_drain_close_requests") as drain,
+    ):
+        cycle.cycle_all({"repos": []}, "me", dry=False, pr_cache={}, pill_state={})
+    assert "no managed repos" in capsys.readouterr().out
+    drain.assert_not_called()
+
+
+def test_cycle_all_unknown_only_repo_reconciles_nothing(tmp_path):
+    with (
+        patch.object(cycle, "ensure_state_dirs"),
+        patch.object(cycle, "cycle_repo") as repo,
+        patch.object(cycle, "_drain_close_requests") as drain,
+    ):
+        cycle.cycle_all(
+            {"repos": [{"path": str(tmp_path / "a"), "name": "a"}]},
+            "me",
+            dry=False,
+            pr_cache={},
+            pill_state={},
+            only_repo=str(tmp_path / "other"),
+        )
+    repo.assert_not_called()
+    drain.assert_not_called()

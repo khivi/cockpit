@@ -4003,3 +4003,35 @@ def test_daemon_spawns_seed_a_prompt_only_when_asked(kind, seed):
     command = sw.call_args.args[2]
     assert (command != "claude") is seed
     deliver.assert_not_called()
+
+
+def _answers_with(replies: dict[str, object], *, is_cmux: bool = True):
+    def fake_cmux(*args, **_kwargs):
+        reply = replies[args[0]]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    with (
+        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
+        patch("cockpit.lib.cmux.tool.is_cmux", return_value=is_cmux),
+    ):
+        return cmux_mod.latest_answers()
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        {"list-notifications": RuntimeError("down"), "rpc": "{}"},
+        {"list-notifications": "[]", "rpc": FileNotFoundError("cmux")},
+        {"list-notifications": "not json", "rpc": "{}"},
+        {"list-notifications": '{"oops": 1}', "rpc": "{}"},
+    ],
+)
+def test_latest_answers_is_none_when_cmux_cannot_be_read(replies):
+    assert _answers_with(replies) is None
+
+
+def test_latest_answers_is_none_off_cmux_and_empty_when_nothing_answered():
+    assert _answers_with({}, is_cmux=False) is None
+    assert _answers_with({"list-notifications": "[]", "rpc": "{}"}) == {}

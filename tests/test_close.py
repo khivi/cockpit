@@ -156,6 +156,16 @@ def test_dry_run_does_not_enqueue(repo_cfg, captured, monkeypatch, capsys):
     assert "dry-run" in capsys.readouterr().out
 
 
+def test_port_warning_is_printed_and_close_still_queues(
+    repo_cfg, captured, monkeypatch, capsys
+):
+    _no_blockers(monkeypatch)
+    monkeypatch.setattr(close_mod, "close_warning", lambda p: "port 8000 in use")
+    assert close_mod.main(["khivi/foo"]) == 0
+    assert "warn: " in (err := capsys.readouterr().err) and "port 8000 in use" in err
+    assert len(captured) == 1
+
+
 def test_no_daemon_still_queues_and_returns_zero(repo_cfg, monkeypatch, capsys):
     reqs: list = []
     monkeypatch.setattr(close_mod, "enqueue", lambda req: reqs.append(req))
