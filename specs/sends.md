@@ -92,6 +92,9 @@
 
 ## Nudge prefs, snooze and wake
 
+- [nudge.unprompted-hold~1] Given `auto_prompt_my_prs: false`, the slow tick
+  sends no PR nudge to a worktree where Claude has never replied. After the
+  first reply the nudge fires as before.
 - [nudge-prefs.repo-key~1] Given prefs for the same PR number in two repos,
   deleting or snoozing one leaves the other's file and nudge decision
   untouched. Every key carries the nwo name of the repo.

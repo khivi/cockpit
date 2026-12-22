@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import IO, cast
 
 import cockpit.lib.daemon_signal as daemon_signal
-from cockpit.lib import action_log, brief
+from cockpit.lib import action_log, brief, transcript
 from cockpit.lib.cache import (
     clear_pr_flat_cells,
     drop_bare_name_pr_caches,
@@ -98,6 +98,7 @@ from cockpit.lib.colors import (
 from cockpit.lib.config import (
     COCKPIT_HOME,
     REPO_TAG_TOKEN,
+    auto_prompt_my_prs,
     base_remote,
     credential_env_names,
     deny_tools,
@@ -2188,8 +2189,13 @@ def _refresh_tracked_pills(
             # `others_items` (coworker PRs — a `review_prs` auto-spawn or a
             # manual review checkout) never nudge: their CI, conflicts, and
             # review threads are the author's to fix, not mine.
+            #
+            # `auto_prompt_my_prs: false` leaves a session blank until the user
+            # types in it, so a nudge must not become its first prompt.
             actionable = bool(pr.nudge_issue)
-            if actionable:
+            if actionable and (
+                auto_prompt_my_prs(ctx.repo_entry) or transcript.has_reply(wt.path)
+            ):
                 maybe_nudge(
                     ref,
                     _nudge_text(pr),
@@ -2360,6 +2366,8 @@ def _bg_spawn_pr(
         # `spawn.log`.
         if command := review_command(ctx.cfg, ctx.repo_entry):
             cmd += ["--review-command", command]
+    elif not auto_prompt_my_prs(ctx.repo_entry):
+        cmd += ["--no-prompt"]
     logfile: IO[bytes] | None = None
     try:
         # The detached child inherits this fd; the parent's own copy is closed in
@@ -2486,6 +2494,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 strip_env=credential_env_names(ctx.cfg),
                 deny=deny_tools(ctx.cfg, repo_entry),
                 sidebar_color=repo_entry.get("sidebar_color"),
+                seed=not pr.mine or auto_prompt_my_prs(repo_entry),
             )
     if ctx.review_candidates:
         # Dependabot PRs are coworker-authored, so they'd flow through the

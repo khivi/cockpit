@@ -330,3 +330,15 @@ def test_has_conversation_true_for_any_age_jsonl(project, tmp_path):
     (projects / transcript._claude_project_slug(cwd) / "notes.txt").write_text("x")
     assert transcript.has_conversation(cwd, projects) is True
     assert transcript.has_conversation(tmp_path / "other", projects) is False
+
+
+def test_has_reply_needs_an_assistant_record_not_just_a_transcript(project, tmp_path):
+    cwd, write = project
+    projects = tmp_path / "projects"
+    assert transcript.has_reply(cwd, projects) is False
+    typed = {"role": "user", "content": '/color blue "assistant"'}
+    write("s1", {"type": "user", "message": typed})
+    assert transcript.has_conversation(cwd, projects) is True
+    assert transcript.has_reply(cwd, projects) is False
+    write("s2", _reply("hello"), age_seconds=10 * transcript.LIVE_WINDOW_SECONDS)
+    assert transcript.has_reply(cwd, projects) is True

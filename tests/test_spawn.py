@@ -1009,6 +1009,32 @@ def test_review_branch_mode_seeds_bundled_prose_by_default(
     assert "PLAN ONLY" not in cmd
 
 
+@pytest.mark.covers("spawn.no-prompt-flag~1")
+@pytest.mark.parametrize("addendum", [None, "check the logs"])
+def test_no_prompt_drops_the_plan_prompt_but_keeps_caller_text(
+    spawn_main, push_branch, monkeypatch, addendum
+):
+    push_branch("khivi/blank")
+    _stub_pr(monkeypatch, "me")
+    argv = ["--branch", "khivi/blank", "--repo", "testrepo", "--no-prompt"]
+    code, _out, _err = spawn_main([*argv, *(["--", addendum] if addendum else [])])
+    assert code == 0
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "PLAN ONLY" not in cmd
+    assert ("check the logs" in cmd) is bool(addendum)
+
+
+@pytest.mark.covers("spawn.no-prompt-flag~1")
+@pytest.mark.parametrize(
+    "argv", [["--pr", "7", "--review"], ["--skill", "x"]], ids=["review", "skill"]
+)
+def test_no_prompt_refuses_a_mode_that_is_its_prompt(spawn_main, argv):
+    code, _out, err = spawn_main([*argv, "--repo", "testrepo", "--no-prompt"])
+    assert code == 1
+    assert "--no-prompt" in err
+    assert spawn_main.cmux_calls == []
+
+
 def _stub_pr(monkeypatch, author: str | None) -> None:
     import cockpit.spawn as spawn
 

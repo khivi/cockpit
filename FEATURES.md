@@ -246,6 +246,12 @@ The plan is also saved to `plan.md` in the worktree, so you can read it without 
 session, and it survives a crash. Cockpit git-ignores it locally, so it never blocks a close
 and is deleted with the worktree. Don't commit it.
 
+**PRs you opened elsewhere.** Cockpit also opens a workspace for any open PR of yours that
+has none, such as one from a cloud session, and prompts Claude there. Set
+`"auto_prompt_my_prs": false` on a repo to have Claude wait at an empty prompt instead.
+Nudges hold off too, until you've used that session. Workspaces you start yourself still
+get their first prompt.
+
 **The first prompt always arrives.** Cockpit checks that the prompt reached the new session
 and resends it once the session is ready. If it can't deliver it within a few minutes, it
 drops it rather than type a "fresh task" prompt into work you've already started.

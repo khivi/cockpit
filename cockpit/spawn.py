@@ -338,6 +338,12 @@ def build_parser() -> argparse.ArgumentParser:
         "`review_command`, e.g. `/pr-review`",
     )
     p.add_argument(
+        "--no-prompt",
+        action="store_true",
+        help="start Claude at an empty prompt instead of the plan-only one "
+        "(used by the daemon under the per-repo `auto_prompt_my_prs: false`)",
+    )
+    p.add_argument(
         "--context",
         nargs="?",
         const="",
@@ -1129,6 +1135,8 @@ def _run(args: argparse.Namespace) -> int:
             "--review needs a PR or branch source (positional/--branch/--pr); "
             "it cannot combine with --skill or a bare --cwd"
         )
+    if args.no_prompt and (args.review or args.skill):
+        return _die("--no-prompt cannot combine with --review or --skill")
     if cwd:
         cwd_path = Path(cwd).expanduser().resolve()
         if not cwd_path.exists():
@@ -1419,6 +1427,11 @@ def _run(args: argparse.Namespace) -> int:
                 source=ticket_ref,
                 repo_entry=repo_cfg,
             )
+
+    # Drops only the prompt cockpit composed: the caller's own `--` text and
+    # `--context`, appended below, still arrive.
+    if args.no_prompt:
+        prompt = None
 
     if args.claude_addendum:
         prompt = (

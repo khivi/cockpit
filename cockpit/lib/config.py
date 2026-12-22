@@ -815,6 +815,16 @@ def review_external(repo_entry: dict) -> bool:
     return bool(repo_entry.get("review_external"))
 
 
+def auto_prompt_my_prs(repo_entry: dict | None) -> bool:
+    """Whether a session the daemon starts for the user's own PR is seeded with
+    a first-turn prompt (default: True).
+
+    False leaves Claude waiting at an empty composer, for a PR whose work is
+    already happening elsewhere. Sessions the user asks for are not affected.
+    """
+    return bool((repo_entry or {}).get("auto_prompt_my_prs", True))
+
+
 def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
     """Claude Code permission rules (`mcp__<server>`, `WebFetch`, `Bash(curl *)`)
     denied in every session cockpit launches for this repo.

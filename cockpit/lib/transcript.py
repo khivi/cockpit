@@ -55,6 +55,37 @@ def has_conversation(
         return False
 
 
+def has_reply(
+    cwd: os.PathLike[str] | str, projects_dir: Path = CLAUDE_PROJECTS_DIR
+) -> bool:
+    """Whether Claude has ever replied in a session rooted at `cwd`.
+
+    Stricter than `has_conversation`: a typed `/color` leaves a transcript with
+    no reply in it, so the file alone does not show that anyone used the
+    session. An unreadable transcript counts as no reply.
+    """
+    try:
+        paths = list((projects_dir / _claude_project_slug(cwd)).glob("*.jsonl"))
+    except OSError:
+        return False
+    for path in paths:
+        try:
+            with path.open(encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    # Cheap reject first: transcripts run to many megabytes.
+                    if '"assistant"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(record, dict) and record.get("type") == "assistant":
+                        return True
+        except OSError:
+            continue
+    return False
+
+
 def _session_files(cwd: os.PathLike[str] | str) -> list[Path]:
     """Every recently-written transcript for `cwd`, newest first.
 

@@ -73,6 +73,14 @@
   conversation and no workspace, the daemon and `f` start the session with
   `claude --continue`. They seed no first-turn prompt and queue no seed marker.
   A worktree with no conversation spawns as before.
+- [spawn.auto-prompt-off~1] Given `auto_prompt_my_prs: false` on a repo, a
+  session the daemon starts for the user's own PR gets no task prompt. This
+  covers a PR with no worktree and a PR worktree with no workspace. A
+  coworker's PR keeps its review prompt. An unset key keeps every prompt.
+- [spawn.no-prompt-flag~1] Given `cockpit new --pr N --no-prompt`, the session
+  starts with no plan-only prompt. Text the caller passes after `--` still
+  arrives. `--no-prompt` with `--review` or `--skill` exits 1 and creates
+  nothing.
 - [spawn.unhide~1] Given a spawn into a parked repo by any mode (`--pr`, an
   existing branch, a named branch, a ticket ref), one shared gate un-parks it.
   The gate keys on the resolved repo root. It never keys on the new worktree's
