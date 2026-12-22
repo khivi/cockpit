@@ -2031,17 +2031,21 @@ def spawn_orphan_workspace(
     deny: Iterable[str],
     review: bool,
     sidebar_color: str | None = None,
+    seed: bool = True,
 ) -> str | None:
     """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
 
     `review` is required: an orphan carries no PR to say whose tree it is, so
-    the caller must decide (`gh.head_is_foreign`)."""
+    the caller must decide (`gh.head_is_foreign`). `seed=False` starts the
+    session without the orphan prompt, as in `spawn_pr_workspace`."""
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
     resume = transcript.has_conversation(wt.path)
     initial, followup = (
-        (None, None) if resume else split_prompt_prefix(build_orphan_prompt(wt))
+        (None, None)
+        if resume
+        else split_prompt_prefix(build_orphan_prompt(wt) if seed else None)
     )
     ref = spawn_workspace(
         wt.workspace_name,

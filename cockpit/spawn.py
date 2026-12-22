@@ -341,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-prompt",
         action="store_true",
         help="start Claude at an empty prompt instead of the plan-only one "
-        "(used by the daemon under the per-repo `auto_prompt_my_prs: false`)",
+        "(used by the daemon under the per-repo `auto_prompt: false`)",
     )
     p.add_argument(
         "--context",

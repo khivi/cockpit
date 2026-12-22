@@ -3985,13 +3985,21 @@ def test_spawn_workspaces_color_the_session_before_the_followup(spawn, args, kw)
 
 @pytest.mark.covers("spawn.auto-prompt-off~1")
 @pytest.mark.parametrize("seed", [True, False])
-def test_spawn_pr_workspace_seeds_the_pr_prompt_only_when_asked(seed):
+@pytest.mark.parametrize("kind", ["pr", "orphan"])
+def test_daemon_spawns_seed_a_prompt_only_when_asked(kind, seed):
     with (
         patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:r") as sw,
         patch("cockpit.lib.cmux.deliver_followup") as deliver,
         patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
     ):
-        cmux_mod.spawn_pr_workspace(_pr(), _wt(), strip_env=(), deny=(), seed=seed)
+        if kind == "pr":
+            cmux_mod.spawn_pr_workspace(_pr(), _wt(), strip_env=(), deny=(), seed=seed)
+        else:
+            cmux_mod.spawn_orphan_workspace(
+                _wt(), strip_env=(), deny=(), review=False, seed=seed
+            )
     command = sw.call_args.args[2]
     assert (command != "claude") is seed
     deliver.assert_not_called()

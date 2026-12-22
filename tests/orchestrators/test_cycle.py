@@ -3044,8 +3044,8 @@ def test_bg_spawn_pr_passes_custom_review_command(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("entry", "review", "blank"),
     [
-        pytest.param({"auto_prompt_my_prs": False}, False, True, id="off"),
-        pytest.param({"auto_prompt_my_prs": False}, True, False, id="coworker"),
+        pytest.param({"auto_prompt": False}, False, True, id="off"),
+        pytest.param({"auto_prompt": False}, True, False, id="coworker"),
         pytest.param({}, False, False, id="unset"),
     ],
 )
@@ -3066,8 +3066,8 @@ def test_bg_spawn_pr_starts_my_pr_blank_when_auto_prompt_is_off(
 @pytest.mark.parametrize(
     ("entry", "mine", "seeded"),
     [
-        pytest.param({"auto_prompt_my_prs": False}, True, False, id="off"),
-        pytest.param({"auto_prompt_my_prs": False}, False, True, id="coworker"),
+        pytest.param({"auto_prompt": False}, True, False, id="off"),
+        pytest.param({"auto_prompt": False}, False, True, id="coworker"),
         pytest.param({}, True, True, id="unset"),
     ],
 )
@@ -3082,6 +3082,23 @@ def test_spawn_missing_attaches_my_pr_blank_when_auto_prompt_is_off(
     with patch.object(cycle, "spawn_pr_workspace") as sp, _aged():
         cycle._spawn_missing_workspaces(ctx, {"name": "n", **entry})
     assert sp.call_args.kwargs["seed"] is seeded
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.parametrize(
+    ("entry", "seeded"),
+    [
+        pytest.param({"auto_prompt": False}, False, id="off"),
+        pytest.param({}, True, id="unset"),
+    ],
+)
+def test_spawn_missing_opens_an_orphan_blank_when_auto_prompt_is_off(
+    tmp_path, entry, seeded
+):
+    ctx = _spawn_ctx(tmp_path, wts=[Worktree(path=tmp_path, branch="khivi/feat")])
+    with patch.object(cycle, "spawn_orphan_workspace") as so, _aged():
+        cycle._spawn_missing_workspaces(ctx, {"name": "n", **entry})
+    assert so.call_args.kwargs["seed"] is seeded
 
 
 def test_bg_spawn_pr_retries_after_ttl(tmp_path, monkeypatch):
@@ -3631,8 +3648,8 @@ def test_refresh_tracked_pills_nudges_only_my_prs(tmp_path, mine, nudged):
 @pytest.mark.parametrize(
     ("entry", "replied", "nudged"),
     [
-        pytest.param({"auto_prompt_my_prs": False}, False, False, id="blank"),
-        pytest.param({"auto_prompt_my_prs": False}, True, True, id="used"),
+        pytest.param({"auto_prompt": False}, False, False, id="blank"),
+        pytest.param({"auto_prompt": False}, True, True, id="used"),
         pytest.param({}, False, True, id="unset"),
     ],
 )

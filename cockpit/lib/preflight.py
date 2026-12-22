@@ -794,7 +794,7 @@ def validate_config(cfg: dict) -> None:
     _validate_sidebar_colors(cfg)
     _validate_repo_bool(cfg, "review_prs")
     _validate_repo_bool(cfg, "use_worktree")
-    _validate_repo_bool(cfg, "auto_prompt_my_prs")
+    _validate_repo_bool(cfg, "auto_prompt")
     _validate_repo_bool(cfg, "dependabot")
     _validate_repo_bool(cfg, "review_external")
     _validate_repo_bool(cfg, "update_stale_branches")

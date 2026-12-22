@@ -815,14 +815,14 @@ def review_external(repo_entry: dict) -> bool:
     return bool(repo_entry.get("review_external"))
 
 
-def auto_prompt_my_prs(repo_entry: dict | None) -> bool:
-    """Whether a session the daemon starts for the user's own PR is seeded with
-    a first-turn prompt (default: True).
+def auto_prompt(repo_entry: dict | None) -> bool:
+    """Whether a session the daemon starts on its own for the user's own work
+    is seeded with a first-turn prompt (default: True).
 
-    False leaves Claude waiting at an empty composer, for a PR whose work is
-    already happening elsewhere. Sessions the user asks for are not affected.
+    False leaves Claude waiting at an empty composer, for work already happening
+    elsewhere. Sessions the user asks for and coworker reviews are not affected.
     """
-    return bool((repo_entry or {}).get("auto_prompt_my_prs", True))
+    return bool((repo_entry or {}).get("auto_prompt", True))
 
 
 def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
