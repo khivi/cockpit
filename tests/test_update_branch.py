@@ -13,7 +13,11 @@ from unittest.mock import patch
 
 import pytest
 
-from cockpit.lib.config import update_branch_method, update_stale_branches
+from cockpit.lib.config import (
+    auto_prompt,
+    update_branch_method,
+    update_stale_branches,
+)
 from cockpit.lib.gh import PR, _pr_from_node
 from cockpit.lib.git import Worktree, head_oid, resync_to_origin
 from cockpit.orchestrators import cycle
@@ -324,6 +328,14 @@ def test_resync_needs_a_branch_and_an_expected_head(repo_pair):
 
 
 # ── config readers ──────────────────────────────────────────────────────────
+
+
+def test_auto_prompt_defaults_on_and_resolves_repo_over_global():
+    assert auto_prompt({}) is True
+    assert auto_prompt({"auto_prompt": False}) is False
+    assert auto_prompt({"auto_prompt": False}, {}) is False
+    assert auto_prompt({"auto_prompt": False}, {"auto_prompt": True}) is True
+    assert auto_prompt({}, {"auto_prompt": False}) is False
 
 
 def test_update_stale_branches_defaults_off_and_resolves_repo_over_global():

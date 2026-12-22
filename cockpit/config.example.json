@@ -8,6 +8,7 @@
       "sidebar_color": "Blue",
       "sidebar_tag": "myr",
       "review_prs": false,
+      "auto_prompt": true,
       "skills": {
         "review": "/pr-review"
       },

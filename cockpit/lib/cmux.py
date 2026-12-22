@@ -1980,10 +1980,12 @@ def spawn_pr_workspace(
     strip_env: Iterable[str],
     deny: Iterable[str],
     sidebar_color: str | None = None,
+    seed: bool = True,
 ) -> str | None:
     """Spawn the tracked cmux workspace for a PR; apply pills, log to stdout.
 
-    `strip_env` and `deny` pass through to `claude_command`."""
+    `strip_env` and `deny` pass through to `claude_command`. `seed=False` starts
+    the session without the PR prompt; a configured `skills.session` still runs."""
     if dry:
         print(f"  [dry] spawn {wt.short}  #{pr.number}  cwd={wt.path}", flush=True)
         for key, value, _ in status_pills(pr, wt, self_user, pref):
@@ -1991,7 +1993,9 @@ def spawn_pr_workspace(
         return None
     resume = transcript.has_conversation(wt.path)
     initial, followup = (
-        (None, None) if resume else split_prompt_prefix(build_pr_prompt(pr))
+        (None, None)
+        if resume
+        else split_prompt_prefix(build_pr_prompt(pr) if seed else None)
     )
     ref = spawn_workspace(
         wt.workspace_name,
@@ -2027,17 +2031,21 @@ def spawn_orphan_workspace(
     deny: Iterable[str],
     review: bool,
     sidebar_color: str | None = None,
+    seed: bool = True,
 ) -> str | None:
     """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
 
     `review` is required: an orphan carries no PR to say whose tree it is, so
-    the caller must decide (`gh.head_is_foreign`)."""
+    the caller must decide (`gh.head_is_foreign`). `seed=False` starts the
+    session without the orphan prompt, as in `spawn_pr_workspace`."""
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
     resume = transcript.has_conversation(wt.path)
     initial, followup = (
-        (None, None) if resume else split_prompt_prefix(build_orphan_prompt(wt))
+        (None, None)
+        if resume
+        else split_prompt_prefix(build_orphan_prompt(wt) if seed else None)
     )
     ref = spawn_workspace(
         wt.workspace_name,

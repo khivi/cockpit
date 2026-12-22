@@ -170,17 +170,19 @@ flowchart TD
   AGE -->|"no (cockpit new<br/>still finishing)"| WAIT["skip attach this cycle<br/>(avoid duplicate workspace)"]
   AGE -->|yes| CONV{"worktree has a prior<br/>Claude conversation?"}
   CONV -->|yes| RES["spawn workspace running<br/>claude --continue<br/>(no seed prompt, pills as usual)"]
-  CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt)"]
+  CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt;<br/>mine + auto_prompt false: no prompt)"]
 
   WS -->|yes| REUSE{"merged/closed PR but<br/>HEAD past head_oid?<br/>(branch reused)"}
   REUSE -->|yes| SUP["suppress: clear pills +<br/>blank PR cells (show no PR)"]
   REUSE -->|no| TRACK["Track: refresh pills + caches"]
   TRACK --> ACT{"actionable issue?<br/>ci / comments / conflicts<br/>AND state == OPEN<br/>AND mine"}
-  ACT -->|yes| NUDGE["nudge_if_idle → diagram 3"]
+  ACT -->|yes| USED{"auto_prompt, or<br/>Claude has replied here?"}
+  USED -->|yes| NUDGE["nudge_if_idle → diagram 3"]
+  USED -->|no| HOLD["no nudge: session is<br/>still blank"]
   ACT -->|"no (coworker's PR)"| RONLY["review worktree:<br/>pills only, never nudged"]
 
   WT -->|no| WHO{"author?"}
-  WHO -->|mine| SP["bg spawn --pr N<br/>(plan-only first turn)"]
+  WHO -->|mine| SP["bg spawn --pr N<br/>(plan-only first turn, or --no-prompt<br/>under auto_prompt false)"]
   WHO -->|coworker| RV{"review_prs<br/>set?"}
   RV -->|yes| SPR["bg spawn --pr N --review<br/>(review_command or built-in review prose)"]
   RV -->|no| IG["ignore (PR invisible)"]

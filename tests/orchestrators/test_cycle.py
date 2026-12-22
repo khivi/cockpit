@@ -3040,6 +3040,67 @@ def test_bg_spawn_pr_passes_custom_review_command(tmp_path, monkeypatch):
     assert argv[-2:] == ["--review-command", "/pr-review"]
 
 
+@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.parametrize(
+    ("entry", "review", "blank"),
+    [
+        pytest.param({"auto_prompt": False}, False, True, id="off"),
+        pytest.param({"auto_prompt": False}, True, False, id="coworker"),
+        pytest.param({}, False, False, id="unset"),
+    ],
+)
+def test_bg_spawn_pr_starts_my_pr_blank_when_auto_prompt_is_off(
+    tmp_path, monkeypatch, entry, review, blank
+):
+    monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
+    ctx = _spawn_ctx(tmp_path)
+    ctx.repo_entry = entry
+    with patch.object(cycle.subprocess, "Popen") as popen:
+        cycle._bg_spawn_pr(ctx, "n", 9, "someone/x", review=review)
+    argv = popen.call_args.args[0]
+    assert ("--no-prompt" in argv) is blank
+    assert ("--review" in argv) is review
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.parametrize(
+    ("entry", "mine", "seeded"),
+    [
+        pytest.param({"auto_prompt": False}, True, False, id="off"),
+        pytest.param({"auto_prompt": False}, False, True, id="coworker"),
+        pytest.param({}, True, True, id="unset"),
+    ],
+)
+def test_spawn_missing_attaches_my_pr_blank_when_auto_prompt_is_off(
+    tmp_path, entry, mine, seeded
+):
+    pr = _pr_n(7, "khivi/feat", author="khivi" if mine else "alice")
+    pr.mine = mine
+    ctx = _spawn_ctx(
+        tmp_path, prs=[pr], wts=[Worktree(path=tmp_path, branch="khivi/feat")]
+    )
+    with patch.object(cycle, "spawn_pr_workspace") as sp, _aged():
+        cycle._spawn_missing_workspaces(ctx, {"name": "n", **entry})
+    assert sp.call_args.kwargs["seed"] is seeded
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.parametrize(
+    ("entry", "seeded"),
+    [
+        pytest.param({"auto_prompt": False}, False, id="off"),
+        pytest.param({}, True, id="unset"),
+    ],
+)
+def test_spawn_missing_opens_an_orphan_blank_when_auto_prompt_is_off(
+    tmp_path, entry, seeded
+):
+    ctx = _spawn_ctx(tmp_path, wts=[Worktree(path=tmp_path, branch="khivi/feat")])
+    with patch.object(cycle, "spawn_orphan_workspace") as so, _aged():
+        cycle._spawn_missing_workspaces(ctx, {"name": "n", **entry})
+    assert so.call_args.kwargs["seed"] is seeded
+
+
 def test_bg_spawn_pr_retries_after_ttl(tmp_path, monkeypatch):
     monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
     ctx = _spawn_ctx(tmp_path, pill_state={"spawn:o/n:khivi/x": 10.0})
@@ -3576,6 +3637,38 @@ def test_refresh_tracked_pills_nudges_only_my_prs(tmp_path, mine, nudged):
         patch.object(cycle, "status_pills", return_value=()),
         patch.object(cycle, "rename_workspace_if_needed", return_value=False),
         patch.object(cycle, "_track_dev_done"),
+        patch.object(cycle, "maybe_nudge", return_value=True) as nudge_mock,
+    ):
+        cycle._refresh_tracked_pills(ctx, {"workspace:7"})
+
+    assert nudge_mock.called is nudged
+
+
+@pytest.mark.covers("nudge.unprompted-hold~1")
+@pytest.mark.parametrize(
+    ("entry", "replied", "nudged"),
+    [
+        pytest.param({"auto_prompt": False}, False, False, id="blank"),
+        pytest.param({"auto_prompt": False}, True, True, id="used"),
+        pytest.param({}, False, True, id="unset"),
+    ],
+)
+def test_refresh_tracked_pills_holds_the_nudge_on_a_blank_session(
+    tmp_path, entry, replied, nudged
+):
+    wt = Worktree(path=tmp_path, branch="feat", dirty_count=0)
+    pr = _pr("feat", state="OPEN", ci="failed:lint")
+    ctx = _stub_repo_cycle(tmp_path)
+    ctx.repo_entry = entry
+    ctx.tracked = {"workspace:7": (pr, wt)}
+    ctx.names = {"workspace:7": "feat"}
+
+    with (
+        patch.object(cycle, "apply_pills"),
+        patch.object(cycle, "status_pills", return_value=()),
+        patch.object(cycle, "rename_workspace_if_needed", return_value=False),
+        patch.object(cycle, "_track_dev_done"),
+        patch.object(cycle.transcript, "has_reply", return_value=replied),
         patch.object(cycle, "maybe_nudge", return_value=True) as nudge_mock,
     ):
         cycle._refresh_tracked_pills(ctx, {"workspace:7"})
