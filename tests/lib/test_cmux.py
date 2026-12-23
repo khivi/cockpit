@@ -1359,7 +1359,7 @@ def test_nudge_if_idle_prints_error_and_returns_false_on_send_failure(capsys):
     assert "workspace:1" in out
 
 
-@pytest.mark.covers("actions.log~1")
+@pytest.mark.covers("actions.log~2")
 def test_nudge_if_idle_skips_when_not_idle():
     def fake_cmux(*args, **_kwargs):
         if args[0] == "list-status":
@@ -3983,7 +3983,7 @@ def test_spawn_workspaces_color_the_session_before_the_followup(spawn, args, kw)
     assert texts == ["/color blue", "task"]
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.covers("spawn.auto-prompt-off~2")
 @pytest.mark.parametrize("seed", [True, False])
 @pytest.mark.parametrize("kind", ["pr", "orphan"])
 def test_daemon_spawns_seed_a_prompt_only_when_asked(kind, seed):
@@ -4003,6 +4003,39 @@ def test_daemon_spawns_seed_a_prompt_only_when_asked(kind, seed):
     command = sw.call_args.args[2]
     assert (command != "claude") is seed
     deliver.assert_not_called()
+
+
+@pytest.mark.covers("actions.log~2")
+@pytest.mark.parametrize("kind", ["pr", "orphan"])
+@pytest.mark.parametrize("actor", [None, "tui"])
+@pytest.mark.parametrize(
+    ("resumed", "seed", "prompted"),
+    [(False, True, True), (False, False, False), (True, True, False)],
+)
+def test_attach_logs_who_opened_the_workspace(kind, actor, resumed, seed, prompted):
+    kw = {"strip_env": (), "deny": (), "seed": seed}
+    if actor:
+        kw["actor"] = actor
+    with (
+        patch(
+            "cockpit.lib.cmux.transcript.has_conversation",
+            return_value=resumed,
+        ),
+        patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:r"),
+        patch("cockpit.lib.cmux.deliver_followup"),
+        patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
+    ):
+        if kind == "pr":
+            cmux_mod.spawn_pr_workspace(_pr(), _wt(), **kw)
+        else:
+            cmux_mod.spawn_orphan_workspace(_wt(), review=False, **kw)
+    (line,) = read_actions()
+    assert (line["action"], line["actor"]) == ("spawn", actor or "daemon")
+    assert (line["ref"], line["cwd"]) == ("workspace:r", str(_wt().path))
+    assert line["detail"]["resumed"] is resumed
+    assert line["detail"]["prompted"] is prompted
 
 
 def _answers_with(replies: dict[str, object], *, is_cmux: bool = True):

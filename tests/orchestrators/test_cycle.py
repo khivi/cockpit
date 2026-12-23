@@ -3061,7 +3061,7 @@ def test_bg_spawn_pr_passes_custom_review_command(tmp_path, monkeypatch):
     assert argv[-2:] == ["--review-command", "/pr-review"]
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.covers("spawn.auto-prompt-off~2")
 @pytest.mark.parametrize(
     ("entry", "review", "blank"),
     [
@@ -3083,7 +3083,7 @@ def test_bg_spawn_pr_starts_my_pr_blank_when_auto_prompt_is_off(
     assert ("--review" in argv) is review
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.covers("spawn.auto-prompt-off~2")
 @pytest.mark.parametrize(
     ("entry", "mine", "seeded"),
     [
@@ -3105,7 +3105,7 @@ def test_spawn_missing_attaches_my_pr_blank_when_auto_prompt_is_off(
     assert sp.call_args.kwargs["seed"] is seeded
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~1")
+@pytest.mark.covers("spawn.auto-prompt-off~2")
 @pytest.mark.parametrize(
     ("entry", "seeded"),
     [

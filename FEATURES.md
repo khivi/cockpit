@@ -250,8 +250,8 @@ and is deleted with the worktree. Don't commit it.
 has none, such as one from a cloud session, and for your own worktrees with no PR yet. It
 prompts Claude in each. Set
 `"auto_prompt": false` on a repo to have Claude wait at an empty prompt instead.
-Nudges hold off too, until you've used that session. Workspaces you start yourself still
-get their first prompt.
+Nudges hold off too, until you've used that session. Opening a row with `f` follows the same
+setting. Workspaces you create with `n` or `cockpit new` still get their first prompt.
 
 **The first prompt always arrives.** Cockpit checks that the prompt reached the new session
 and resends it once the session is ready. If it can't deliver it within a few minutes, it
@@ -629,7 +629,8 @@ Cockpit takes the bookkeeping off you. It doesn't take the judgment.
   versions; it only tells you when the version you're running has changed.
 - **It keeps a local action log.** Every send, skipped send, teardown and spawn adds one line to
   `actions.jsonl` in cockpit's runtime directory (`~/.local/state/cockpit` by default), so you
-  can ask afterwards why a session was or wasn't nudged. Cockpit never reads it back.
+  can ask afterwards why a session was or wasn't nudged, or whether cockpit or a keypress
+  opened a workspace. Cockpit never reads it back.
 - **It doesn't phone home.** It talks to git, `gh`, your terminal, and — if you set one up —
   your tracker.
 

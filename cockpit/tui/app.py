@@ -84,6 +84,7 @@ from cockpit.lib.cmux import (
 from cockpit.lib.config import (
     COCKPIT_HOME,
     CONFIG_PATH,
+    auto_prompt,
     credential_env_names,
     deny_tools,
     ensure_state_dirs,
@@ -2004,6 +2005,9 @@ class CockpitApp(App[None]):
             if wt.branch
             else None
         )
+        # Opening a row means "take me there", not "start work", so my own work
+        # follows `auto_prompt` exactly as a daemon attach does.
+        seed = auto_prompt(load_config(), repo)
         if payload:
             pr = _pr_from_payload(payload)
             new_ref = spawn_pr_workspace(
@@ -2013,6 +2017,8 @@ class CockpitApp(App[None]):
                 strip_env=credential_env_names(),
                 deny=deny_tools(repo_entry=repo),
                 sidebar_color=repo.get("sidebar_color"),
+                seed=not pr.mine or seed,
+                actor="tui",
             )
         else:
             # No payload is also what a coworker's fork-PR worktree looks like:
@@ -2025,6 +2031,8 @@ class CockpitApp(App[None]):
                     wt.branch, wt.path, self_user_for_host(origin_host(wt.path))
                 ),
                 sidebar_color=repo.get("sidebar_color"),
+                seed=seed,
+                actor="tui",
             )
         if new_ref is None:
             self._notify(f"open failed: {wt.label or wt.short}", severity="error")

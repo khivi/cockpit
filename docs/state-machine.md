@@ -170,7 +170,7 @@ flowchart TD
   AGE -->|"no (cockpit new<br/>still finishing)"| WAIT["skip attach this cycle<br/>(avoid duplicate workspace)"]
   AGE -->|yes| CONV{"worktree has a prior<br/>Claude conversation?"}
   CONV -->|yes| RES["spawn workspace running<br/>claude --continue<br/>(no seed prompt, pills as usual)"]
-  CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt;<br/>mine + auto_prompt false: no prompt)"]
+  CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt;<br/>mine + auto_prompt false: no prompt;<br/>the TUI's f follows the same rule)"]
 
   WS -->|yes| REUSE{"merged/closed PR but<br/>HEAD past head_oid?<br/>(branch reused)"}
   REUSE -->|yes| SUP["suppress: clear pills +<br/>blank PR cells (show no PR)"]

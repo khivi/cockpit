@@ -816,11 +816,12 @@ def review_external(repo_entry: dict) -> bool:
 
 
 def auto_prompt(cfg: dict, repo_entry: dict | None = None) -> bool:
-    """Whether a session the daemon starts on its own for the user's own work
-    is seeded with a first-turn prompt (default: True; repo over top-level).
+    """Whether a session the daemon starts on its own, or the TUI's `f` opens,
+    for the user's own work is seeded with a first-turn prompt (default: True;
+    repo over top-level).
 
     False leaves Claude waiting at an empty composer, for work already happening
-    elsewhere. Sessions the user asks for and coworker reviews are not affected.
+    elsewhere. `n`, `cockpit new` and coworker reviews are not affected.
     """
     if repo_entry is not None and "auto_prompt" in repo_entry:
         return bool(repo_entry.get("auto_prompt"))

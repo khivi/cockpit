@@ -1970,6 +1970,25 @@ def _workspace_listed(short_or_ref: str) -> bool:
     return short_or_ref in cmux("list-workspaces", check=False).split()
 
 
+def _record_attach(
+    ref: str, wt: Worktree, *, actor: str, resumed: bool, prompted: bool
+) -> None:
+    """Log a workspace opened on an existing worktree. The daemon and the TUI
+    share these helpers and print the same line, so only `actor` tells them apart."""
+    action_log.record(
+        "spawn",
+        actor=actor,
+        ref=ref,
+        cwd=str(wt.path),
+        detail={
+            "name": wt.workspace_name,
+            "branch": wt.branch,
+            "resumed": resumed,
+            "prompted": prompted,
+        },
+    )
+
+
 def spawn_pr_workspace(
     pr: PR,
     wt: Worktree,
@@ -1981,11 +2000,13 @@ def spawn_pr_workspace(
     deny: Iterable[str],
     sidebar_color: str | None = None,
     seed: bool = True,
+    actor: str = "daemon",
 ) -> str | None:
     """Spawn the tracked cmux workspace for a PR; apply pills, log to stdout.
 
     `strip_env` and `deny` pass through to `claude_command`. `seed=False` starts
-    the session without the PR prompt; a configured `skills.session` still runs."""
+    the session without the PR prompt; a configured `skills.session` still runs.
+    `actor` names who asked, for the action log."""
     if dry:
         print(f"  [dry] spawn {wt.short}  #{pr.number}  cwd={wt.path}", flush=True)
         for key, value, _ in status_pills(pr, wt, self_user, pref):
@@ -2011,6 +2032,9 @@ def spawn_pr_workspace(
             flush=True,
         )
         return None
+    _record_attach(
+        ref, wt, actor=actor, resumed=resume, prompted=bool(initial or followup)
+    )
     set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
@@ -2032,12 +2056,14 @@ def spawn_orphan_workspace(
     review: bool,
     sidebar_color: str | None = None,
     seed: bool = True,
+    actor: str = "daemon",
 ) -> str | None:
     """Spawn an orphan-worktree workspace (no PR); apply orphan + WIP pills.
 
     `review` is required: an orphan carries no PR to say whose tree it is, so
     the caller must decide (`gh.head_is_foreign`). `seed=False` starts the
-    session without the orphan prompt, as in `spawn_pr_workspace`."""
+    session without the orphan prompt, and `actor` names who asked, as in
+    `spawn_pr_workspace`."""
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
@@ -2061,6 +2087,9 @@ def spawn_orphan_workspace(
             flush=True,
         )
         return None
+    _record_attach(
+        ref, wt, actor=actor, resumed=resume, prompted=bool(initial or followup)
+    )
     set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
