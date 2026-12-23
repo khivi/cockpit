@@ -235,7 +235,10 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   whose `headRefOid` is neither an ancestor of the worktree's HEAD nor ahead of
   it means the branch was reused for new local work. A worktree behind the
   merge head (a review that never pulled later pushes) is merged, not reused,
-  and autoclose reaps it. The card shows no PR until a new one is
+  and autoclose reaps it. A merge head missing locally (pushed from elsewhere,
+  branch deleted on merge) is fetched by SHA in `_prepare_cycle`, or every
+  check reads it as unknown and the worktree is kept silently. The card shows
+  no PR until a new one is
   opened — the slow tick clears the pills, blanks the worktree's flat cells,
   and persists `reusedBranch: true` in the PR JSON so the git-free read paths
   (fast-tick republish, renderer refresh) stay blank without re-running `git`.

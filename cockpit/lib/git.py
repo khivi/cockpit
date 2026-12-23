@@ -459,6 +459,17 @@ def _rev_list_count(cwd: str | os.PathLike, rev_range: str, *, fail: int = 0) ->
     return int(out) if out.isdigit() else fail
 
 
+def fetch_missing_commit(repo: Path, sha: str) -> None:
+    """Fetch `sha` from origin unless it is already local.
+
+    A merged PR's head is often missing locally: a push from elsewhere or a
+    server-side branch update, then GitHub deletes the branch on merge, so a
+    plain fetch never brings it. GitHub still serves it by SHA (`refs/pull/N/head`).
+    """
+    if _git(repo, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+        fetch(repo, "--quiet", "origin", sha)
+
+
 def is_ancestor(wt_path: Path, sha: str) -> bool:
     """True if `sha` is reachable from the worktree's current HEAD.
 

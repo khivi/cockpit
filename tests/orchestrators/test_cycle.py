@@ -1393,6 +1393,42 @@ def test_prepare_cycle_prunes_worktrees_before_listing(tmp_path, monkeypatch):
     assert calls[:2] == ["prune", "list"], f"prune must precede list; got {calls}"
 
 
+@pytest.mark.covers("teardown.autoclose-unfetched-head~1")
+def test_prepare_cycle_fetches_merged_heads_of_local_worktrees(tmp_path, monkeypatch):
+    repo_path = tmp_path / "repo"
+    repo_path.mkdir()
+    repo_entry = {"path": str(repo_path), "name": "repo"}
+    wts = [
+        Worktree(path=tmp_path / "a", branch="khivi/a", dirty_count=0),
+        Worktree(path=tmp_path / "b", branch="khivi/b", dirty_count=0),
+    ]
+    fetched: list[tuple[Path, str]] = []
+
+    monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("o", "repo", ""))
+    monkeypatch.setattr(cycle, "prune_worktrees", lambda _p: None)
+    monkeypatch.setattr(cycle, "worktrees", lambda *_a: wts)
+    monkeypatch.setattr(cycle, "has_workspace_backend", lambda: False)
+    monkeypatch.setattr(
+        cycle,
+        "fetch_merged_branches",
+        lambda *_a, **_k: {"khivi/a": "aaa", "khivi/gone": "ggg"},
+    )
+    monkeypatch.setattr(
+        cycle, "fetch_missing_commit", lambda p, sha: fetched.append((p, sha))
+    )
+    monkeypatch.setattr(
+        cycle,
+        "list_relevant_prs",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError()),
+    )
+
+    cycle._prepare_cycle(
+        repo_entry, "khivi", cfg={}, pr_cache={}, pill_state={}, dry=False
+    )
+
+    assert fetched == [(repo_path, "aaa")]
+
+
 def test_prepare_cycle_warns_when_review_prs_fetch_fails(tmp_path, monkeypatch, capsys):
     """A failed open-PR fetch is reported, not read as "no coworker PRs"."""
     repo_path = tmp_path / "repo"
