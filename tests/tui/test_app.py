@@ -751,6 +751,27 @@ async def test_focus_spawns_orphan_when_missing(monkeypatch, tmp_path):
     assert cap["select"] == ["ws2"]
 
 
+@pytest.mark.covers("table.held-glyph~1")
+async def test_focus_on_held_row_selects_the_holding_workspace(monkeypatch, tmp_path):
+    # The daemon wrote `held-by`: a session from another workspace is in this
+    # worktree, so `f` goes there instead of spawning a duplicate.
+    from cockpit.lib.cache import write_held_by_cache
+
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    cap, _ = _patch_focus(monkeypatch, backend="cmux", has_ws=False)
+    host = tmp_path / "host"
+    host.mkdir()
+    monkeypatch.setattr(
+        "cockpit.tui.app.workspace_cwds",
+        lambda *, include_self=False: {"wsHost": host},
+    )
+    write_held_by_cache(wt.path, str(host))
+    app, _ = _make_app()
+    await _press_focus(app, wt)
+    assert cap["select"] == ["wsHost"]
+    assert cap["orphan"] == [] and cap["pr"] == []
+
+
 @pytest.mark.covers("spawn.orphan-trust~1")
 @pytest.mark.parametrize("foreign", [True, False])
 async def test_focus_orphan_fallback_confines_a_foreign_head(

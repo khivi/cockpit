@@ -35,13 +35,14 @@ from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from cockpit.lib import ask_queue, diff_comments, seed_queue
+from cockpit.lib import ask_queue, diff_comments, seed_queue, transcript
 from cockpit.lib.cache import (
     delivered_ticket_ids,
     republish_pr_caches_from_disk,
     stamp_inbox_in_flight,
     write_diff_comments_cache,
     write_git_state_cache,
+    write_held_by_cache,
     write_ports_cache,
     write_session_answer_cache,
     write_session_wait_cache,
@@ -372,6 +373,25 @@ def _write_ports_cells(
         write_ports_cache(wt.path, sorted(by_cwd.get(wt.path.resolve(), ())))
 
 
+def _write_held_by_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None:
+    """Write each worktree's `held-by` cell. Transcripts are read only when
+    some worktree has no workspace at its path; an unreadable projects dir
+    writes nothing, so a read failure never clears a hold."""
+    wts = list(wts)
+    covered = {c.resolve() for c in cwds.values()}
+    bare = {wt.path for wt in wts if wt.path.resolve() not in covered}
+    sessions = transcript.session_cwds() if bare else {}
+    if sessions is None:
+        return
+    for wt in wts:
+        host = (
+            transcript.held_by(wt.path, sessions, cwds.values())
+            if wt.path in bare
+            else None
+        )
+        write_held_by_cache(wt.path, str(host) if host else "")
+
+
 def _fast_tick(state: dict) -> None:
     """Cheap, local-only refresh: reconcile each workspace's name and sidebar
     colour to its worktree, write git-state cells for every worktree of every
@@ -473,6 +493,7 @@ def _fast_tick(state: dict) -> None:
         print(f"  queued ask delivered to {ref}", flush=True)
     _write_worktree_cells(pending)
     _write_session_wait_cells(pending, cwds)
+    _write_held_by_cells(pending, cwds)
     _write_session_answer_cells(pending)
     if cwds:
         with contextlib.suppress(CmuxUnavailable):

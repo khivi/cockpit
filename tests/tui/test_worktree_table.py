@@ -1739,6 +1739,17 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
         assert got.endswith("Merged #31.") or wait
 
 
+@pytest.mark.covers("table.held-glyph~1")
+def test_wait_column_marks_a_worktree_held_by_another_session(cache_dir):
+    wt = _wt()
+    cache_mod.write_held_by_cache(wt.path, "/x/host")
+    assert _plain(wt)[_col(_WAIT_ICON)] == "⇢"
+    tip = row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)]
+    assert tip == "Worked on by the session in /x/host — f focuses it"
+    cache_mod.write_held_by_cache(wt.path, "")
+    assert _plain(wt)[_col(_WAIT_ICON)] == ""
+
+
 @pytest.mark.covers("table.ports~1")
 def test_ports_suffix_links_first_port_and_tooltip_lists_all(cache_dir):
     wt = _wt()

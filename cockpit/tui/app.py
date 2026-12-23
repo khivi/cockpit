@@ -1993,6 +1993,9 @@ class CockpitApp(App[None]):
             ref = self._workspace_ref_by_name(repo_name)
         if ref is None:
             ref = self._workspace_ref(wt)
+        if ref is None and (host := read_text(cwd_cache("held-by", wt.path))):
+            # Another workspace's session `cd`'d in; spawning would duplicate it.
+            ref = next(iter(refs_at(workspace_cwds(), [Path(host)])), None)
         if ref is not None:
             if backend == "cmux":
                 select_workspace(ref)

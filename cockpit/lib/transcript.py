@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from .cache import CLAUDE_PROJECTS_DIR, _claude_project_slug
@@ -298,3 +299,87 @@ def turns_since(cwd: os.PathLike[str] | str, since: float) -> list[tuple[str, st
         )
         out.append((state, line))
     return out
+
+
+# Bounds a session idling inside a worktree it `cd`'d into; the host workspace
+# being open is the real liveness test (`held_by`).
+HOLD_WINDOW_SECONDS = 7_200.0
+# Transcripts run to megabytes; the newest `cwd` is near the end.
+_TAIL_BYTES = 64 * 1024
+
+
+def _latest_cwd(path: Path) -> Path | None:
+    """The `cwd` of the newest record that carries one. Snapshot, cost and
+    api-request records carry none, so the last line alone is not enough."""
+    try:
+        with path.open("rb") as fh:
+            start = max(0, fh.seek(0, os.SEEK_END) - _TAIL_BYTES)
+            fh.seek(start)
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines[1:] if start else lines):
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            cwd = record.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                return Path(cwd)
+    return None
+
+
+def session_cwds(projects_dir: Path | None = None) -> dict[str, list[Path]] | None:
+    """{project slug: the current `cwd` of each recently written session}.
+
+    A transcript lives under its *launch* dir's slug, while each record's `cwd`
+    follows the session's `cd` — so a session started in A and working in B
+    shows up as `slug(A) → [B]`. `None` when the projects dir can't be listed;
+    an unreadable single transcript is skipped, not fatal."""
+    cutoff = time.time() - HOLD_WINDOW_SECONDS
+    try:
+        dirs = [
+            d for d in (projects_dir or CLAUDE_PROJECTS_DIR).iterdir() if d.is_dir()
+        ]
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
+    out: dict[str, list[Path]] = {}
+    for proj in dirs:
+        try:
+            files = [p for p in proj.glob("*.jsonl") if p.stat().st_mtime > cutoff]
+        except OSError:
+            continue
+        for path in files:
+            cwd = _latest_cwd(path)
+            if cwd is not None:
+                out.setdefault(proj.name, []).append(cwd)
+    return out
+
+
+def held_by(
+    wt_path: os.PathLike[str] | str,
+    sessions: dict[str, list[Path]],
+    workspace_cwds: Iterable[Path],
+) -> Path | None:
+    """The cwd of the open workspace whose session, started elsewhere, is now
+    inside `wt_path` — or None. A session rooted at `wt_path` itself doesn't
+    count: that is the worktree's own workspace, matched by path already.
+
+    Slugs are lossy (`cache._claude_project_slug`), so a host is matched by
+    walking each workspace cwd forward to its slug, never the reverse."""
+    root = Path(wt_path).resolve()
+    own = _claude_project_slug(root)
+    hosts: dict[str, Path] = {}
+    for cwd in workspace_cwds:
+        resolved = cwd.resolve()
+        if not resolved.is_relative_to(root):
+            hosts.setdefault(_claude_project_slug(resolved), resolved)
+    for slug, cwds in sessions.items():
+        if slug == own or slug not in hosts:
+            continue
+        if any(Path(c).resolve().is_relative_to(root) for c in cwds):
+            return hosts[slug]
+    return None

@@ -249,6 +249,8 @@ and is deleted with the worktree. Don't commit it.
 **Work you started elsewhere.** Cockpit also opens a workspace for any open PR of yours that
 has none, such as one from a cloud session, and for your own worktrees with no PR yet. It
 prompts Claude in each.
+A worktree that a session in another workspace has `cd`'d into gets no second workspace.
+Its row shows `⇢`, and `f` takes you to the session working in it.
 
 **Or start every session blank.** Set `"auto_prompt": false`, for one repo or for all, and
 Claude waits at an empty prompt however the workspace was opened: by cockpit, with `f` or `n`,
