@@ -86,6 +86,14 @@ repos:
         files: ^((README|FEATURES|AGENTS)\.md|(docs|specs|\.claude/rules)/.*\.md|cockpit/(cli|cockpit|spawn|close|diff|broadcast|config_cmd|lib/nudge_cli)\.py|scripts/check_doc_cli_drift\.py)$
         pass_filenames: false
 
+      # Contracts live in pyproject.toml [tool.importlinter].
+      - id: import-linter
+        name: import-linter (package layering contracts)
+        entry: uv run lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
+
       - id: pytest
         name: pytest
         entry: pytest
@@ -139,7 +147,7 @@ repos:
         name: pip-licenses (dependency license allowlist)
         entry: uv run --with pip-licenses pip-licenses
         args:
-          - --allow-only=MIT;MIT License;BSD-2-Clause;BSD License;Apache-2.0;Apache Software License;Apache-2.0 OR BSD-2-Clause;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0);MPL-2.0
+          - --allow-only=MIT;MIT License;BSD-2-Clause;BSD-3-Clause;BSD License;Apache-2.0;Apache Software License;Apache-2.0 OR BSD-2-Clause;PSF-2.0;Python Software Foundation License;Mozilla Public License 2.0 (MPL 2.0);MPL-2.0
         language: system
         always_run: true
         pass_filenames: false

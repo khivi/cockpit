@@ -29,6 +29,7 @@ dev = [
     "pytest-cov==7.1.0",
     "mypy==2.4.1",
     "hypothesis==6.170.17",
+    "import-linter==2.17",
 ]
 
 [tool.pytest.ini_options]
@@ -56,6 +57,69 @@ exclude_also = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+
+[tool.importlinter]
+root_package = "cockpit"
+include_external_packages = true  # core-no-ui names `textual`
+
+# Known gap: cockpit.tui lazily imports cockpit.spawn (detect_source, route_ticket_repos, ...).
+# Command modules sit outside these layers, so that edge stays unguarded until spawn's
+# routing moves to lib; then forbid cockpit.tui from importing the command modules.
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "cli > cockpit > tui > orchestrators > lib"
+type = "layers"
+layers = [
+    "cockpit.cli",
+    "cockpit.cockpit",
+    "cockpit.tui",
+    "cockpit.orchestrators",
+    "cockpit.lib",
+]
+
+# A new command module joins both command lists below.
+[[tool.importlinter.contracts]]
+id = "core-no-commands"
+name = "lib and orchestrators never import command modules"
+type = "forbidden"
+source_modules = ["cockpit.lib", "cockpit.orchestrators"]
+forbidden_modules = [
+    "cockpit.cli",
+    "cockpit.cockpit",
+    "cockpit.spawn",
+    "cockpit.close",
+    "cockpit.diff",
+    "cockpit.broadcast",
+    "cockpit.config_cmd",
+    "cockpit.ports_cmd",
+    "cockpit.status",
+    "cockpit.statusline",
+    "cockpit.starship",
+]
+
+[[tool.importlinter.contracts]]
+id = "core-no-ui"
+name = "lib and orchestrators stay UI-free"
+type = "forbidden"
+source_modules = ["cockpit.lib", "cockpit.orchestrators"]
+forbidden_modules = ["textual"]
+
+[[tool.importlinter.contracts]]
+id = "commands-no-entrypoints"
+name = "command modules never import cli, the daemon or the TUI"
+type = "forbidden"
+source_modules = [
+    "cockpit.spawn",
+    "cockpit.close",
+    "cockpit.diff",
+    "cockpit.broadcast",
+    "cockpit.config_cmd",
+    "cockpit.ports_cmd",
+    "cockpit.status",
+    "cockpit.statusline",
+    "cockpit.starship",
+]
+forbidden_modules = ["cockpit.cli", "cockpit.cockpit", "cockpit.tui"]
 
 [tool.mypy]
 explicit_package_bases = true
