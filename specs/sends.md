@@ -117,7 +117,7 @@
   branch's PR snapshot for its worktree root and kick the daemon, as `snooze`
   and `wake` do. An `unmute` of an unmuted PR still re-stamps and kicks.
 
-- [actions.log~1] Given a send, a gate refusal, a teardown or a spawn, one JSON
+- [actions.log~2] Given a send, a gate refusal, a teardown or a spawn, one JSON
   line lands in `actions.jsonl` under the runtime dir. The line names the actor
-  and the action. A failed log write never fails the action, and nothing reads
+  and the action, so a workspace the daemon opened differs from one `f` opened. A failed log write never fails the action, and nothing reads
   the log back.

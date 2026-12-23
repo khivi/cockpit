@@ -704,15 +704,23 @@ def _patch_focus(monkeypatch, *, backend, has_ws):
     monkeypatch.setattr(
         "cockpit.tui.app.workspace_names", lambda: {"ws1": "feat-a"} if has_ws else {}
     )
-    cap: dict[str, list] = {"select": [], "orphan": [], "pr": [], "review": []}
+    cap: dict[str, list] = {
+        "select": [],
+        "orphan": [],
+        "pr": [],
+        "review": [],
+        "kw": [],
+    }
 
     def _spawn_orphan(wt, **k):
         cap["orphan"].append(wt.branch)
         cap["review"].append(k["review"])
+        cap["kw"].append(k)
         return "ws2"
 
     def _spawn_pr(pr, wt, **k):
         cap["pr"].append(pr.number)
+        cap["kw"].append(k)
         return "ws2"
 
     monkeypatch.setattr(
@@ -772,6 +780,46 @@ async def test_focus_spawns_pr_when_payload(monkeypatch, tmp_path):
     assert cap["pr"] == [42]
     assert cap["orphan"] == []
     assert cap["select"] == ["ws2"]
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~3")
+@pytest.mark.parametrize(
+    ("top", "entry", "mine", "seeded"),
+    [
+        ({}, {}, True, True),
+        ({"auto_prompt": False}, {}, True, False),
+        ({}, {"auto_prompt": False}, True, False),
+        ({"auto_prompt": False}, {"auto_prompt": True}, True, True),
+        ({"auto_prompt": False}, {}, False, False),  # a coworker's PR
+        ({}, {}, None, True),  # no PR
+        ({"auto_prompt": False}, {}, None, False),
+    ],
+)
+async def test_focus_follows_auto_prompt(
+    monkeypatch, tmp_path, top, entry, mine, seeded
+):
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    cap, _ = _patch_focus(monkeypatch, backend="limux", has_ws=False)
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_config",
+        lambda: {**top, "repos": [{"name": "repo", "path": str(tmp_path), **entry}]},
+    )
+    if mine is not None:
+        monkeypatch.setattr(
+            "cockpit.tui.app.find_pr_payload",
+            lambda *a, **k: {
+                "number": 42,
+                "title": "t",
+                "branch": wt.branch,
+                "author": "" if mine else "coworker",
+            },
+        )
+        monkeypatch.setattr("cockpit.tui.app.load_pref", lambda n: None)
+    app, _ = _make_app()
+    await _press_focus(app, wt)
+    (kw,) = cap["kw"]
+    assert kw["seed"] is seeded
+    assert kw["actor"] == "tui"
 
 
 async def test_focus_spawns_without_select_on_limux(monkeypatch, tmp_path):

@@ -8,7 +8,8 @@ Lives in `$COCKPIT_RUNTIME_DIR`, never `$COCKPIT_HOME`: a `ref` is a local cmux
 workspace id, and a synced home would mix machines' histories.
 
 Three choke points call `record` (`cmux.nudge_if_idle`, `teardown.teardown`,
-the spawn path); a new call site per caller is not wanted.
+the spawn paths: `cockpit new`, `_bg_spawn_pr` and `cmux._record_attach`); a new
+call site per caller is not wanted.
 """
 
 from __future__ import annotations

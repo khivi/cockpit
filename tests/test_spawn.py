@@ -1035,6 +1035,66 @@ def test_no_prompt_refuses_a_mode_that_is_its_prompt(spawn_main, argv):
     assert spawn_main.cmux_calls == []
 
 
+@pytest.mark.covers("spawn.auto-prompt-off~3")
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["--branch", "khivi/feat"], id="pr"),
+        pytest.param(["--branch", "khivi/feat", "--review"], id="review"),
+        pytest.param(["PE-1234"], id="ticket"),
+        pytest.param(["https://github.com/o/r/actions/runs/12345"], id="actions"),
+    ],
+)
+@pytest.mark.parametrize("on", [True, False])
+def test_auto_prompt_off_blanks_every_source(
+    spawn_main, cockpit_repo, push_branch, monkeypatch, argv, on
+):
+    import cockpit.spawn as spawn
+
+    push_branch("khivi/feat")
+    _stub_pr(monkeypatch, "coworker" if "--review" in argv else "me")
+    monkeypatch.setattr(spawn, "fetch_run_info", lambda *a, **kw: _actions_run_info())
+    _set_config_key(cockpit_repo, "tickets", "linear")
+    _set_config_key(cockpit_repo, "auto_prompt", on)
+    code, _out, _err = spawn_main([*argv, "--repo", "testrepo"])
+    assert code == 0
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    prompted = any(t in cmd for t in ("PLAN ONLY", "Review the pull request"))
+    assert prompted is on
+    if not on:
+        assert "khivi/feat" not in cmd and "PE-1234" not in cmd
+    # Blank or not, someone else's tree loads only the user's settings.
+    assert ("--setting-sources user" in cmd) is ("--review" in argv)
+    assert spawn_main.followup_calls == []
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~3")
+@pytest.mark.parametrize(
+    "extra", [["--context", "from the caller"], ["--", "from the caller"]]
+)
+def test_auto_prompt_off_keeps_text_the_caller_wrote(spawn_main, cockpit_repo, extra):
+    _set_config_key(cockpit_repo, "auto_prompt", False)
+    code, _out, _err = spawn_main(["PE-1234", "--repo", "testrepo", *extra])
+    assert code == 0
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "from the caller" in cmd
+    assert "PLAN ONLY" not in cmd
+
+
+@pytest.mark.covers("spawn.auto-prompt-off~3")
+def test_auto_prompt_off_still_runs_a_named_skill(
+    spawn_main, cockpit_repo, tmp_path, monkeypatch
+):
+    skill_dir = tmp_path / "home" / ".claude" / "skills" / "myskill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "skill.md").write_text("# myskill\n")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _set_config_key(cockpit_repo, "auto_prompt", False)
+    code, _out, _err = spawn_main(["--skill", "myskill", "--repo", "testrepo"])
+    assert code == 0
+    assert "/myskill" in _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+
+
 def _stub_pr(monkeypatch, author: str | None) -> None:
     import cockpit.spawn as spawn
 

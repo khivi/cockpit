@@ -11,7 +11,7 @@ from cockpit.lib import action_log, config
 from tests.asserts import read_actions
 
 
-@pytest.mark.covers("actions.log~1")
+@pytest.mark.covers("actions.log~2")
 def test_record_appends_one_json_line_per_call():
     action_log.record("send", actor="ask", ref="workspace:1", cwd="/w", detail="hi")
     action_log.record("skip", actor="ask", ref="workspace:2", detail="mid-turn")

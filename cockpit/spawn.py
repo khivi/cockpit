@@ -122,6 +122,7 @@ from cockpit.lib.cmux import (
 from cockpit.lib.codename import codename
 from cockpit.lib.config import (
     actions_command,
+    auto_prompt,
     credential_env_names,
     deny_tools,
     discover_repo,
@@ -341,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-prompt",
         action="store_true",
         help="start Claude at an empty prompt instead of the plan-only one "
-        "(used by the daemon under the per-repo `auto_prompt: false`)",
+        "(what `auto_prompt: false` does for every session)",
     )
     p.add_argument(
         "--context",
@@ -1429,8 +1430,10 @@ def _run(args: argparse.Namespace) -> int:
             )
 
     # Drops only the prompt cockpit composed: the caller's own `--` text and
-    # `--context`, appended below, still arrive.
-    if args.no_prompt:
+    # `--context`, appended below, still arrive. `--skill` names its own prompt.
+    if args.no_prompt or (
+        not skill and not auto_prompt(load_config(), _repo_entry_or_none(args.repo))
+    ):
         prompt = None
 
     if args.claude_addendum:
