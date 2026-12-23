@@ -4,12 +4,8 @@ import pytest
 
 from cockpit.lib import config as cfgmod
 from cockpit.lib.config import reset_config_cache
-from cockpit.spawn import (
-    detect_source,
-    main,
-    parse_args,
-    route_ticket_repos,
-)
+from cockpit.lib.tickets import detect_source, route_ticket_repos
+from cockpit.spawn import main, parse_args
 
 TRELLO = "https://trello.com/c/aB3dZ9"
 

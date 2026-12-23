@@ -162,12 +162,9 @@ from cockpit.lib.git import (
     worktree_for_branch,
 )
 from cockpit.lib.github_issues import (
-    GITHUB_ISSUE_SHORTHAND_RE,
     add_label,
 )
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
-from cockpit.lib.jira import JIRA_ISSUE_URL_RE
-from cockpit.lib.linear import LINEAR_ISSUE_URL_RE, LINEAR_RE_CI
 from cockpit.lib.prompts import claude_command, review_lead, split_prompt_prefix
 from cockpit.lib.registry import register_cwd
 from cockpit.lib.slack import slack_seed
@@ -187,16 +184,6 @@ def _die(msg: str, code: int = 1) -> int:
     return code
 
 
-def _narrow_candidates(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
-    """Paid second stage, run only on an ambiguous set; the TUI picker shares the result."""
-    if (
-        len(candidates) > 1
-        and (provider := provider_for(cfg, candidates[0])) is not None
-    ):
-        return provider.narrow_repos(ref, candidates, cfg)
-    return candidates
-
-
 def _route_by_ticket(ref: str, candidates: list[dict], cfg: dict) -> str | None:
     candidates = _narrow_candidates(ref, candidates, cfg)
     if len(candidates) == 1:
@@ -212,26 +199,6 @@ def _route_by_ticket(ref: str, candidates: list[dict], cfg: dict) -> str | None:
             file=sys.stderr,
         )
     return None
-
-
-def ticket_repo_candidates(mode: str, value: str, cfg: dict) -> list[dict]:
-    """Free, offline first stage. Trello: opting in means declaring `tickets.board`.
-    Linear/Jira: gated on a provider on the candidates (a global-only check misses org/repo blocks)."""
-    if mode == "trello":
-        return [r for r in cfg.get("repos", []) if trello_boards(cfg, r)]
-    if mode == "linear":
-        cands = find_repos_by_ticket_key(value)
-        if any(provider_for(cfg, r) is not None for r in cands):
-            return cands
-    return []
-
-
-def route_ticket_repos(source: str) -> list[str]:
-    """Every repo name a ticket could route to, with no cwd fallback; may do a network round-trip."""
-    cfg = load_config()
-    mode, value, _ = detect_source(source)
-    cands = _narrow_candidates(value, ticket_repo_candidates(mode, value, cfg), cfg)
-    return [str(c["name"]) for c in cands if c.get("name")]
 
 
 def _repo_names() -> list[str]:
@@ -357,46 +324,6 @@ def _report_back_section(host: Path) -> str:
         "summary:\n\n"
         f"`cockpit broadcast --worktree {quoted} '<summary>'`"
     )
-
-
-# Any host: the `/pull/N`, `/issues/N` and `/actions/runs/N` path is the GitHub
-# signature, so GHE URLs classify like github.com ones. Non-capturing.
-_GITHUB_URL_PREFIX = r"https?://[^/\s]+"
-# Spawn-only: `github_issues.GITHUB_ISSUE_URL_RE` stays github.com-only, since
-# its `issue_url` builds github.com links.
-_ISSUE_URL_RE = re.compile(
-    rf"{_GITHUB_URL_PREFIX}/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE
-)
-
-
-def detect_source(value: str) -> tuple[str, str, str | None]:
-    """`(mode, resolved_value, nwo_hint)`. `#N` is a PR, bare N a branch, `i#N`/`gh#N` an issue;
-    Linear and Jira keys share `linear` mode (the repo's provider picks the prompt)."""
-    if m := re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value):
-        return "pr", m.group(2), m.group(1)
-    if m := _ISSUE_URL_RE.fullmatch(value):
-        return "gh-issue", m.group(2), m.group(1)
-    m = re.match(
-        rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/actions/runs/(\d+)"
-        r"(?:/attempts/\d+)?(?:/job/(\d+))?",
-        value,
-    )
-    if m:
-        run_id, job_id = m.group(2), m.group(3)
-        return "actions", f"{run_id}:{job_id}" if job_id else run_id, m.group(1)
-    if SLACK_URL_RE.match(value):
-        return "slack", value, None
-    if TRELLO_CARD_URL_RE.match(value):
-        return "trello", value, None
-    if m := LINEAR_ISSUE_URL_RE.match(value) or JIRA_ISSUE_URL_RE.match(value):
-        return "linear", m.group(1).upper(), None
-    if m := GITHUB_ISSUE_SHORTHAND_RE.fullmatch(value):
-        return "gh-issue", m.group(1), None
-    if re.fullmatch(r"#\d+", value):
-        return "pr", value.lstrip("#"), None
-    if LINEAR_RE_CI.fullmatch(value):
-        return "linear", value.upper(), None
-    return "branch", value, None
 
 
 def _pr_author(pr_info: dict) -> str:

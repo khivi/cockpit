@@ -1179,8 +1179,6 @@ class CockpitApp(App[None]):
     @work(thread=True, group="ticket", exit_on_error=False)
     def _route_ticket(self, source: str, ref: str) -> None:
         # Stage two may reach the tracker, hence the thread; a failed route means no candidates, not an ambiguity.
-        from cockpit.spawn import route_ticket_repos
-
         try:
             repos = route_ticket_repos(source)
         except (OSError, RuntimeError) as e:

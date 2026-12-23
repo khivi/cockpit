@@ -13,6 +13,7 @@ from . import jira as J
 from . import linear as L
 from . import trello as T
 from .gh import pr_body
+from .slack import SLACK_URL_RE
 
 _STRS = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)  # noqa: E731
 _FIELD_KINDS: dict[str, tuple[Callable[[object], bool], str]] = {
@@ -439,3 +440,73 @@ def provider_for(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> TicketProvider | None:
     return _PROVIDERS.get(C.repo_tickets(cfg, repo_entry))
+
+
+def _narrow_candidates(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
+    """Paid second stage, run only on an ambiguous set; the TUI picker shares the result."""
+    if (
+        len(candidates) > 1
+        and (provider := provider_for(cfg, candidates[0])) is not None
+    ):
+        return provider.narrow_repos(ref, candidates, cfg)
+    return candidates
+
+
+def ticket_repo_candidates(mode: str, value: str, cfg: dict) -> list[dict]:
+    """Free, offline first stage. Trello: opting in means declaring `tickets.board`.
+    Linear/Jira: gated on a provider on the candidates (a global-only check misses org/repo blocks)."""
+    if mode == "trello":
+        return [r for r in cfg.get("repos", []) if C.trello_boards(cfg, r)]
+    if mode == "linear":
+        cands = C.find_repos_by_ticket_key(value)
+        if any(provider_for(cfg, r) is not None for r in cands):
+            return cands
+    return []
+
+
+def route_ticket_repos(source: str) -> list[str]:
+    """Every repo name a ticket could route to, with no cwd fallback; may do a network round-trip."""
+    cfg = C.load_config()
+    mode, value, _ = detect_source(source)
+    cands = _narrow_candidates(value, ticket_repo_candidates(mode, value, cfg), cfg)
+    return [str(c["name"]) for c in cands if c.get("name")]
+
+
+# Any host: the `/pull/N`, `/issues/N` and `/actions/runs/N` path is the GitHub
+# signature, so GHE URLs classify like github.com ones. Non-capturing.
+_GITHUB_URL_PREFIX = r"https?://[^/\s]+"
+# Ticket-routing only: `github_issues.GITHUB_ISSUE_URL_RE` stays github.com-only, since
+# its `issue_url` builds github.com links.
+_ISSUE_URL_RE = re.compile(
+    rf"{_GITHUB_URL_PREFIX}/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE
+)
+
+
+def detect_source(value: str) -> tuple[str, str, str | None]:
+    """`(mode, resolved_value, nwo_hint)`. `#N` is a PR, bare N a branch, `i#N`/`gh#N` an issue;
+    Linear and Jira keys share `linear` mode (the repo's provider picks the prompt)."""
+    if m := re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value):
+        return "pr", m.group(2), m.group(1)
+    if m := _ISSUE_URL_RE.fullmatch(value):
+        return "gh-issue", m.group(2), m.group(1)
+    m = re.match(
+        rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/actions/runs/(\d+)"
+        r"(?:/attempts/\d+)?(?:/job/(\d+))?",
+        value,
+    )
+    if m:
+        run_id, job_id = m.group(2), m.group(3)
+        return "actions", f"{run_id}:{job_id}" if job_id else run_id, m.group(1)
+    if SLACK_URL_RE.match(value):
+        return "slack", value, None
+    if T.TRELLO_CARD_URL_RE.match(value):
+        return "trello", value, None
+    if m := L.LINEAR_ISSUE_URL_RE.match(value) or J.JIRA_ISSUE_URL_RE.match(value):
+        return "linear", m.group(1).upper(), None
+    if m := GH.GITHUB_ISSUE_SHORTHAND_RE.fullmatch(value):
+        return "gh-issue", m.group(1), None
+    if re.fullmatch(r"#\d+", value):
+        return "pr", value.lstrip("#"), None
+    if L.LINEAR_RE_CI.fullmatch(value):
+        return "linear", value.upper(), None
+    return "branch", value, None
