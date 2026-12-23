@@ -73,11 +73,12 @@
   conversation and no workspace, the daemon and `f` start the session with
   `claude --continue`. They seed no first-turn prompt and queue no seed marker.
   A worktree with no conversation spawns as before.
-- [spawn.auto-prompt-off~2] Given `auto_prompt: false` on a repo, a
-  session the daemon starts for the user's own work gets no task prompt. This
-  covers a PR with no worktree, a PR worktree with no workspace, and an orphan
-  worktree. The TUI's `f` on the last two starts blank too. A coworker's PR keeps its review prompt. An unset key keeps every
-  prompt.
+- [spawn.auto-prompt-off~3] Given `auto_prompt: false`, on a repo or at the
+  top level, no session gets a prompt cockpit composed. This covers daemon
+  spawns, the TUI's `f`, and `cockpit new` from a PR, a ticket or an Actions
+  run. It covers coworker reviews too, which keep their untrusted-tree
+  settings. Text the caller passes after `--` or in `--context`, and a
+  `--skill`, still arrive. An unset key keeps every prompt.
 - [spawn.no-prompt-flag~1] Given `cockpit new --pr N --no-prompt`, the session
   starts with no plan-only prompt. Text the caller passes after `--` still
   arrives. `--no-prompt` with `--review` or `--skill` exits 1 and creates

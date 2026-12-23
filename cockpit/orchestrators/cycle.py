@@ -2366,8 +2366,6 @@ def _bg_spawn_pr(
         # `spawn.log`.
         if command := review_command(ctx.cfg, ctx.repo_entry):
             cmd += ["--review-command", command]
-    elif not auto_prompt(ctx.cfg, ctx.repo_entry):
-        cmd += ["--no-prompt"]
     logfile: IO[bytes] | None = None
     try:
         # The detached child inherits this fd; the parent's own copy is closed in
@@ -2494,7 +2492,7 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
                 strip_env=credential_env_names(ctx.cfg),
                 deny=deny_tools(ctx.cfg, repo_entry),
                 sidebar_color=repo_entry.get("sidebar_color"),
-                seed=not pr.mine or auto_prompt(ctx.cfg, repo_entry),
+                seed=auto_prompt(ctx.cfg, repo_entry),
             )
     if ctx.review_candidates:
         # Dependabot PRs are coworker-authored, so they'd flow through the

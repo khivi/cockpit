@@ -3983,7 +3983,7 @@ def test_spawn_workspaces_color_the_session_before_the_followup(spawn, args, kw)
     assert texts == ["/color blue", "task"]
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~2")
+@pytest.mark.covers("spawn.auto-prompt-off~3")
 @pytest.mark.parametrize("seed", [True, False])
 @pytest.mark.parametrize("kind", ["pr", "orphan"])
 def test_daemon_spawns_seed_a_prompt_only_when_asked(kind, seed):

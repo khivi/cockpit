@@ -2005,8 +2005,6 @@ class CockpitApp(App[None]):
             if wt.branch
             else None
         )
-        # Opening a row means "take me there", not "start work", so my own work
-        # follows `auto_prompt` exactly as a daemon attach does.
         seed = auto_prompt(load_config(), repo)
         if payload:
             pr = _pr_from_payload(payload)
@@ -2017,7 +2015,7 @@ class CockpitApp(App[None]):
                 strip_env=credential_env_names(),
                 deny=deny_tools(repo_entry=repo),
                 sidebar_color=repo.get("sidebar_color"),
-                seed=not pr.mine or seed,
+                seed=seed,
                 actor="tui",
             )
         else:

@@ -782,7 +782,7 @@ async def test_focus_spawns_pr_when_payload(monkeypatch, tmp_path):
     assert cap["select"] == ["ws2"]
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~2")
+@pytest.mark.covers("spawn.auto-prompt-off~3")
 @pytest.mark.parametrize(
     ("top", "entry", "mine", "seeded"),
     [
@@ -790,7 +790,7 @@ async def test_focus_spawns_pr_when_payload(monkeypatch, tmp_path):
         ({"auto_prompt": False}, {}, True, False),
         ({}, {"auto_prompt": False}, True, False),
         ({"auto_prompt": False}, {"auto_prompt": True}, True, True),
-        ({"auto_prompt": False}, {}, False, True),  # a coworker's PR
+        ({"auto_prompt": False}, {}, False, False),  # a coworker's PR
         ({}, {}, None, True),  # no PR
         ({"auto_prompt": False}, {}, None, False),
     ],

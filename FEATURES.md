@@ -248,10 +248,12 @@ and is deleted with the worktree. Don't commit it.
 
 **Work you started elsewhere.** Cockpit also opens a workspace for any open PR of yours that
 has none, such as one from a cloud session, and for your own worktrees with no PR yet. It
-prompts Claude in each. Set
-`"auto_prompt": false` on a repo to have Claude wait at an empty prompt instead.
-Nudges hold off too, until you've used that session. Opening a row with `f` follows the same
-setting. Workspaces you create with `n` or `cockpit new` still get their first prompt.
+prompts Claude in each.
+
+**Or start every session blank.** Set `"auto_prompt": false`, for one repo or for all, and
+Claude waits at an empty prompt however the workspace was opened: by cockpit, with `f` or `n`,
+or by `cockpit new`, reviews and tickets included. Text you pass yourself still arrives.
+Nudges hold off too, until you've used that session.
 
 **The first prompt always arrives.** Cockpit checks that the prompt reached the new session
 and resends it once the session is ready. If it can't deliver it within a few minutes, it

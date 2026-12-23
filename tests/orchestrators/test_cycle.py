@@ -3061,38 +3061,16 @@ def test_bg_spawn_pr_passes_custom_review_command(tmp_path, monkeypatch):
     assert argv[-2:] == ["--review-command", "/pr-review"]
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~2")
-@pytest.mark.parametrize(
-    ("entry", "review", "blank"),
-    [
-        pytest.param({"auto_prompt": False}, False, True, id="off"),
-        pytest.param({"auto_prompt": False}, True, False, id="coworker"),
-        pytest.param({}, False, False, id="unset"),
-    ],
-)
-def test_bg_spawn_pr_starts_my_pr_blank_when_auto_prompt_is_off(
-    tmp_path, monkeypatch, entry, review, blank
-):
-    monkeypatch.setattr(cycle, "_SPAWN_LOG", tmp_path / "spawn.log")
-    ctx = _spawn_ctx(tmp_path)
-    ctx.repo_entry = entry
-    with patch.object(cycle.subprocess, "Popen") as popen:
-        cycle._bg_spawn_pr(ctx, "n", 9, "someone/x", review=review)
-    argv = popen.call_args.args[0]
-    assert ("--no-prompt" in argv) is blank
-    assert ("--review" in argv) is review
-
-
-@pytest.mark.covers("spawn.auto-prompt-off~2")
+@pytest.mark.covers("spawn.auto-prompt-off~3")
 @pytest.mark.parametrize(
     ("entry", "mine", "seeded"),
     [
         pytest.param({"auto_prompt": False}, True, False, id="off"),
-        pytest.param({"auto_prompt": False}, False, True, id="coworker"),
+        pytest.param({"auto_prompt": False}, False, False, id="coworker"),
         pytest.param({}, True, True, id="unset"),
     ],
 )
-def test_spawn_missing_attaches_my_pr_blank_when_auto_prompt_is_off(
+def test_spawn_missing_attaches_a_pr_blank_when_auto_prompt_is_off(
     tmp_path, entry, mine, seeded
 ):
     pr = _pr_n(7, "khivi/feat", author="khivi" if mine else "alice")
@@ -3105,7 +3083,7 @@ def test_spawn_missing_attaches_my_pr_blank_when_auto_prompt_is_off(
     assert sp.call_args.kwargs["seed"] is seeded
 
 
-@pytest.mark.covers("spawn.auto-prompt-off~2")
+@pytest.mark.covers("spawn.auto-prompt-off~3")
 @pytest.mark.parametrize(
     ("entry", "seeded"),
     [
