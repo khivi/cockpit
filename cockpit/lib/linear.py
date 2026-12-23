@@ -5,7 +5,7 @@ Two regex surfaces, both pure:
   * `LINEAR_RE` — finds a Linear ticket id *inside* a string (branch name,
     typically). Uppercase-only. Used by the statusline pill.
   * `LINEAR_RE_CI` — case-insensitive *fullmatch* regex for classifying a
-    raw positional argument as a Linear id. Used by `spawn.detect_source`.
+    raw positional argument as a Linear id. Used by `tickets.detect_source`.
 
 Both accept any 2–6 letter prefix joined to digits by `-` (`PE-1234`,
 `ENG-4012`). The upper bound on prefix length is the main guard against

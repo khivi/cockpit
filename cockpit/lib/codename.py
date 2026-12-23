@@ -1,7 +1,7 @@
 """Deterministic "cool" codename generator.
 
 A spawn source that carries no human-readable name of its own — currently a
-Slack thread URL (`spawn.detect_source` → `slack` mode) — still needs a branch
+Slack thread URL (`tickets.detect_source` → `slack` mode) — still needs a branch
 name at worktree-creation time, *before* the spawned Claude has read the thread.
 This module synthesizes a memorable `<adjective>-<noun>` codename (e.g.
 `cosmic-otter`) from an arbitrary seed string.

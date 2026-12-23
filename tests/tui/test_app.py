@@ -1252,7 +1252,7 @@ def _run_launch(monkeypatch, rc: int, error: str) -> tuple[list, list, dict]:
     seen: dict = {}
 
     def fake_popen(cmd, **kw):
-        from cockpit.spawn import SPAWN_RESULT_ENV
+        from cockpit.lib.spawn_results import SPAWN_RESULT_ENV
 
         seen["env"] = kw["env"]
         Path(kw["env"][SPAWN_RESULT_ENV]).write_text(error)
@@ -1275,7 +1275,7 @@ def _run_launch(monkeypatch, rc: int, error: str) -> tuple[list, list, dict]:
 
 @pytest.mark.covers("spawn.tui-failure~1")
 def test_a_failed_tui_spawn_toasts_its_error(monkeypatch):
-    from cockpit.spawn import SPAWN_RESULT_ENV
+    from cockpit.lib.spawn_results import SPAWN_RESULT_ENV
 
     notified, severities, env = _run_launch(monkeypatch, 1, "ERR not a valid branch")
     assert severities[-1] == "error"
@@ -1286,7 +1286,7 @@ def test_a_failed_tui_spawn_toasts_its_error(monkeypatch):
 
 @pytest.mark.covers("spawn.tui-failure~1")
 def test_a_succeeded_tui_spawn_toasts_no_error(monkeypatch):
-    from cockpit.spawn import SPAWN_RESULT_ENV
+    from cockpit.lib.spawn_results import SPAWN_RESULT_ENV
 
     _notified, severities, env = _run_launch(monkeypatch, 0, "")
     assert "error" not in severities
@@ -4106,7 +4106,7 @@ def test_ticket_routes_maps_each_key_to_its_candidate_repos(monkeypatch):
 
     monkeypatch.setattr("cockpit.tui.app.load_config", lambda: {"repos": []})
     monkeypatch.setattr(
-        "cockpit.spawn.ticket_repo_candidates",
+        "cockpit.tui.app.ticket_repo_candidates",
         lambda mode, value, cfg: [{"name": "infra"}, {"name": "cluster"}],
     )
     routes = _ticket_routes({"platform": [_inbox_ticket("PLAT-77")]})
@@ -4121,7 +4121,7 @@ def test_ticket_routes_omits_a_ticket_stage_one_cannot_answer_for(monkeypatch):
 
     monkeypatch.setattr("cockpit.tui.app.load_config", lambda: {"repos": []})
     monkeypatch.setattr(
-        "cockpit.spawn.ticket_repo_candidates", lambda mode, value, cfg: []
+        "cockpit.tui.app.ticket_repo_candidates", lambda mode, value, cfg: []
     )
     buckets = {
         "acme": [
@@ -4147,7 +4147,7 @@ def test_ticket_routes_reads_config_once_for_the_whole_modal(monkeypatch):
 
     monkeypatch.setattr("cockpit.tui.app.load_config", _counted_load_config)
     monkeypatch.setattr(
-        "cockpit.spawn.ticket_repo_candidates", lambda mode, value, cfg: []
+        "cockpit.tui.app.ticket_repo_candidates", lambda mode, value, cfg: []
     )
     _ticket_routes({"a": [_inbox_ticket(f"PE-{n}") for n in range(5)]})
     assert len(reads) == 1
@@ -4159,7 +4159,7 @@ def _drive_ticket_route(monkeypatch, repos):
     The worker is `@work(thread=True)`, so the test unwraps it and makes
     `call_from_thread` a direct call — the app isn't running.
     """
-    monkeypatch.setattr("cockpit.spawn.route_ticket_repos", lambda source: repos)
+    monkeypatch.setattr("cockpit.tui.app.route_ticket_repos", lambda source: repos)
     monkeypatch.setattr(
         CockpitApp, "call_from_thread", lambda self, fn, *a, **k: fn(*a, **k)
     )
@@ -4278,7 +4278,7 @@ async def test_a_failed_route_refuses_rather_than_offering_a_guess(monkeypatch):
     def _boom(source):
         raise OSError("linear unreachable")
 
-    monkeypatch.setattr("cockpit.spawn.route_ticket_repos", _boom)
+    monkeypatch.setattr("cockpit.tui.app.route_ticket_repos", _boom)
     CockpitApp._route_ticket.__wrapped__(app, "PLAT-77", "PLAT-77")  # type: ignore[attr-defined]
     assert pushed == []
     assert "press n" in notified[0]
@@ -4324,7 +4324,7 @@ async def test_enter_in_the_inbox_spawns_and_leaves_the_inbox_open(monkeypatch):
     monkeypatch.setattr(
         CockpitApp, "_launch_spawn", lambda self, s, cwd: launched.append(s)
     )
-    monkeypatch.setattr("cockpit.spawn.route_ticket_repos", lambda source: ["repo"])
+    monkeypatch.setattr("cockpit.tui.app.route_ticket_repos", lambda source: ["repo"])
     monkeypatch.setattr(
         "cockpit.tui.app.load_ticket_inboxes", lambda: {"acme": [_inbox_ticket()]}
     )
@@ -4346,7 +4346,7 @@ async def test_a_refused_ticket_gives_its_row_back(monkeypatch):
     app, _ = _make_app()
     monkeypatch.setattr(CockpitApp, "_launch_spawn", lambda self, s, cwd: None)
     monkeypatch.setattr(CockpitApp, "_notify", lambda self, m, **k: None)
-    monkeypatch.setattr("cockpit.spawn.route_ticket_repos", lambda source: [])
+    monkeypatch.setattr("cockpit.tui.app.route_ticket_repos", lambda source: [])
     monkeypatch.setattr(
         "cockpit.tui.app.load_ticket_inboxes", lambda: {"acme": [_inbox_ticket()]}
     )

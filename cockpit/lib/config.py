@@ -447,7 +447,7 @@ def find_repos_by_ticket_key(identifier: str) -> list[dict]:
     multi match.
 
     ponytail: the shape gate is `LINEAR_RE_CI` (2-6 letters + digits), shared
-    with `spawn.detect_source` — which is what classifies the positional as a
+    with `tickets.detect_source` — which is what classifies the positional as a
     ticket in the first place, so widening it *here* alone would be a no-op. A
     Jira project key with digits or >6 letters therefore doesn't route *from its
     bare form* (it falls to plain branch mode) — but it does from an issue URL,
@@ -897,7 +897,7 @@ def use_slack() -> bool:
     """Whether Slack-thread spawn sources are enabled (default: False).
 
     When False (default), a Slack permalink passed to `cockpit new` still
-    classifies as `slack` mode in `spawn.detect_source` (so the worktree lands
+    classifies as `slack` mode in `tickets.detect_source` (so the worktree lands
     on a codename branch instead of a garbage branch named after the URL), but
     spawn skips the Slack-MCP-fetch prompt — the workspace starts on the
     codename branch with the generic plan-only prompt carrying the URL as

@@ -1,7 +1,7 @@
 """Slack thread helpers — a *spawn source*, not a daemon state source.
 
 Unlike Linear (which the daemon also queries directly for the `devdone=` pill),
-Slack is consumed only at spawn time: `spawn.detect_source` classifies a Slack
+Slack is consumed only at spawn time: `tickets.detect_source` classifies a Slack
 permalink as `slack` mode, cockpit creates a worktree on a codename branch, and
 the spawned Claude reads the thread itself via the Slack MCP on its first turn.
 The daemon never reaches the Slack API and stores no Slack state — so there is

@@ -2,6 +2,10 @@
 
 ## Open
 
+- **Split `spawn.py::_run`.** It is one 465-line function, so every spawn change
+  edits it. Needs its own plan: map its phases and the state each hands the next
+  before cutting.
+
 - **Regenerate `docs/cockpit-tui.png` from a script.** It is hand-captured, so every
   UI change leaves the README showing an old table. Render the TUI headlessly from
   fixture data (`App.run_test()` with injected ticks and `load_config`, as

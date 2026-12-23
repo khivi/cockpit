@@ -119,8 +119,14 @@ from cockpit.lib.nudges import (
     wake_signature,
 )
 from cockpit.lib.ports import close_warning
+from cockpit.lib.spawn_results import SPAWN_RESULT_ENV
 from cockpit.lib.teardown_types import TeardownRequest
-from cockpit.lib.tickets import provider_for
+from cockpit.lib.tickets import (
+    detect_source,
+    provider_for,
+    route_ticket_repos,
+    ticket_repo_candidates,
+)
 from cockpit.lib.tool import is_cmux, resolve_tool
 from cockpit.orchestrators.teardown import resolve_pr_state, worktree_state_blockers
 from cockpit.tui.widgets.ask_screen import AskScreen
@@ -236,7 +242,7 @@ def _ticket_routes(buckets: dict[str, list[dict]]) -> dict[str, list[str]]:
     """Ticket id → the repo names stage one of the route matches.
 
     What the inbox's routing markers are drawn from. Stage one only: it is the
-    free, offline half (`spawn.ticket_repo_candidates`), so opening the modal
+    free, offline half (`tickets.ticket_repo_candidates`), so opening the modal
     still reaches no network however many tickets are in it — the paid
     `narrow_repos` tiebreak happens once, on the ticket actually chosen.
 
@@ -250,8 +256,6 @@ def _ticket_routes(buckets: dict[str, list[dict]]) -> dict[str, list[str]]:
     One `load_config()` for the whole modal, since `find_repos_by_ticket_key`
     reads config on every call.
     """
-    from cockpit.spawn import detect_source, ticket_repo_candidates
-
     cfg = load_config()
     routes: dict[str, list[str]] = {}
     for tickets in buckets.values():
@@ -1701,7 +1705,7 @@ class CockpitApp(App[None]):
         travels as an explicit `--repo`, whether routing resolved it or the user
         picked it.
 
-        Routing is spawn's own `route_ticket_repos`, reused rather than
+        Routing is `tickets.route_ticket_repos`, reused rather than
         re-derived. A URL carrying its repo (a GitHub issue) skips it — the nwo
         *is* the answer — but is still checked against the config, since spawn
         falls back to the cwd there too.
@@ -1718,11 +1722,8 @@ class CockpitApp(App[None]):
         if self._blocked_by_dry("start a ticket"):
             self._release_ticket(source)
             return
-        # Local imports: the TUI shells out to `cockpit new` rather than calling
-        # into spawn, and a module-level edge here would make that look otherwise.
         from cockpit.lib.config import find_repo_by_nwo
         from cockpit.lib.git import url_host
-        from cockpit.spawn import detect_source
 
         _mode, value, nwo_hint = detect_source(source)
         if nwo_hint:
@@ -1745,8 +1746,6 @@ class CockpitApp(App[None]):
         A failed route is treated as no candidates rather than as an ambiguity:
         offering a picker built from an exception would be offering a guess.
         """
-        from cockpit.spawn import route_ticket_repos
-
         try:
             repos = route_ticket_repos(source)
         except (OSError, RuntimeError) as e:
@@ -2467,8 +2466,6 @@ class CockpitApp(App[None]):
         import shlex
         import tempfile
         from typing import IO
-
-        from cockpit.spawn import SPAWN_RESULT_ENV
 
         try:
             args = shlex.split(source)

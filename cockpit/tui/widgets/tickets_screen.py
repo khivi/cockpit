@@ -22,7 +22,7 @@ it is the only one, since a tracker with a hundred cards assigned to you
 otherwise buries the org that has three.
 
 `enter` on a ticket posts a `Start` carrying its spawn *source* (its URL, falling
-back to its id), which is a string `spawn.detect_source` already classifies for
+back to its id), which is a string `tickets.detect_source` already classifies for
 all four providers: a Linear or Jira URL carries its key, a Trello card URL its
 short link, a GitHub issue URL its repo and number. That is why starting a ticket
 needs no spawn machinery of its own.

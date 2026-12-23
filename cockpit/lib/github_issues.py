@@ -60,7 +60,7 @@ GITHUB_CLOSE_RE = re.compile(
 )
 
 # A bare GitHub issue URL — the unambiguous spawn source (the PR-URL regex in
-# spawn.detect_source matches `/pull/N`, so an `/issues/N` URL would otherwise
+# tickets.detect_source matches `/pull/N`, so an `/issues/N` URL would otherwise
 # fall through to branch mode). group(1) = owner/repo, group(2) = number.
 GITHUB_ISSUE_URL_RE = re.compile(
     r"https?://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE

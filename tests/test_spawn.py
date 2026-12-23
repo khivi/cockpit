@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from cockpit.spawn import detect_source
+from cockpit.lib.tickets import detect_source
 from tests.asserts import read_actions
 
 
@@ -2438,7 +2438,7 @@ def test_trello_card_routing_inconclusive_fetch_warns_and_falls_back(
 
 
 def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
-    from cockpit.spawn import route_ticket_repos
+    from cockpit.lib.tickets import route_ticket_repos
 
     _set_config_key(cockpit_repo, "tickets", "trello")
     _set_repo_tickets(cockpit_repo, {"board": "Engineering"})
@@ -2450,7 +2450,7 @@ def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
 def test_route_ticket_repos_is_empty_when_no_repo_declares_a_board(cockpit_repo):
     """The shape that cut two worktrees off `dotfiles`: with nothing to route on,
     spawn silently used the daemon's cwd. Empty is what lets the caller refuse."""
-    from cockpit.spawn import route_ticket_repos
+    from cockpit.lib.tickets import route_ticket_repos
 
     _set_config_key(cockpit_repo, "tickets", "trello")
     assert route_ticket_repos(_TRELLO_URL) == []
@@ -2466,7 +2466,7 @@ def test_route_ticket_repos_keeps_both_board_declarers(cockpit_repo, tmp_path):
     Trello briefly had a waiver here, on the reasoning that its board route
     needs a fetch spawn makes itself; that route returning nothing is exactly
     the case that cut two worktrees off `dotfiles`."""
-    from cockpit.spawn import route_ticket_repos
+    from cockpit.lib.tickets import route_ticket_repos
 
     _set_config_key(cockpit_repo, "tickets", "trello")
     _set_repo_tickets(cockpit_repo, {"board": "Engineering"})
@@ -2501,7 +2501,7 @@ def test_route_ticket_repos_reports_every_survivor_of_an_ambiguity(
     neither declares a `tickets.project`, so the tiebreak returns them untouched.
     The caller offers these as a picker, so the names must survive the route
     rather than collapse into a bare "unroutable"."""
-    from cockpit.spawn import route_ticket_repos
+    from cockpit.lib.tickets import route_ticket_repos
 
     _set_config_key(cockpit_repo, "tickets", "linear")
     _set_repo_tickets(cockpit_repo, {"keys": ["PLAT"]})
@@ -3375,7 +3375,7 @@ def test_failed_spawn_writes_its_error_to_the_result_file(
     from cockpit.lib import spawn_results
 
     result = tmp_path / "result.txt"
-    monkeypatch.setenv(spawn.SPAWN_RESULT_ENV, str(result))
+    monkeypatch.setenv(spawn_results.SPAWN_RESULT_ENV, str(result))
     assert spawn.main(["some-branch", "--repo", "no-such-repo"]) == 1
     assert "no-such-repo" in result.read_text()
     assert spawn_results.iter_pending() == []  # no --pr, no marker
@@ -3384,11 +3384,11 @@ def test_failed_spawn_writes_its_error_to_the_result_file(
 def test_succeeded_spawn_leaves_the_result_file_empty(
     spawn_main, monkeypatch, tmp_path
 ):
-    import cockpit.spawn as spawn
+    from cockpit.lib import spawn_results
 
     result = tmp_path / "result.txt"
     result.write_text("")
-    monkeypatch.setenv(spawn.SPAWN_RESULT_ENV, str(result))
+    monkeypatch.setenv(spawn_results.SPAWN_RESULT_ENV, str(result))
     code, _out, err = spawn_main(["fresh-branch", "--repo", "testrepo"])
     assert code == 0, err
     assert result.read_text() == ""

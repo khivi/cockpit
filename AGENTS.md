@@ -43,6 +43,7 @@ Subsystem rules live in `.claude/rules/`. Claude Code loads each file when a ses
 - Fold and snooze membership comes from the render's own record. **Never** re-derive it, because it partitions per chain, not per row.
 - Updates are brew's job. **Do not** add a version check, a `u` key, a re-exec, or an `update` subcommand.
 - A new `~/.claude` install target needs an inverse in `teardown_claude_integration`, or `cockpit teardown` leaves it behind.
+- Package layering is declared in `pyproject.toml` `[tool.importlinter]` and gated by the `import-linter` hook. A new command module joins both command-module lists there. **Never** loosen a contract because it fired: fix the import.
 
 ### Keep `docs/state-machine.md` in sync — a stale diagram is worse than none
 
@@ -112,6 +113,7 @@ pytest tests/test_spawn.py::test_linear_key_routes_to_matching_repo_without_repo
 pytest -n auto                # whole suite; addopts omits -n because worker boot taxes a single test
 pytest -n auto --cov --cov-report=term-missing   # coverage; coverage.yml runs it nightly
 mypy cockpit/
+uv run lint-imports           # layering contracts in pyproject.toml
 pre-commit run ruff ruff-format --files <changed paths>
 pre-commit run zizmor --all-files   # after touching .github/
 ```

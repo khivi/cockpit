@@ -1,6 +1,6 @@
 """Modal asking which of several repos a ticket should be started in.
 
-The one place cockpit *asks* rather than routes. `spawn.route_ticket_repos`
+The one place cockpit *asks* rather than routes. `tickets.route_ticket_repos`
 runs both stages — the free key match and the paid `narrow_repos` tiebreak —
 and when several repos survive there is nothing left to derive from: the many-
 repos-one-team shape (every member declaring the same `tickets.keys`) is a
