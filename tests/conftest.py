@@ -128,12 +128,15 @@ def _isolate_claude_projects(tmp_path):
     `CLAUDE_PROJECTS_DIR`, and both spawn paths and the fast tick call it, so
     without this they read the developer's live sessions. Same shape as
     `_isolate_hidden_repos`, including not requesting `monkeypatch`."""
+    import cockpit.cockpit as cockpit_mod
     from cockpit.lib import transcript
 
     prev = transcript.CLAUDE_PROJECTS_DIR
     transcript.CLAUDE_PROJECTS_DIR = tmp_path / "claude-projects"
+    cockpit_mod._held_by_sessions = None
     yield
     transcript.CLAUDE_PROJECTS_DIR = prev
+    cockpit_mod._held_by_sessions = None
 
 
 @pytest.fixture(autouse=True)

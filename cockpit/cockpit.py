@@ -31,6 +31,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -373,6 +374,25 @@ def _write_ports_cells(
         write_ports_cache(wt.path, sorted(by_cwd.get(wt.path.resolve(), ())))
 
 
+# A hold appears or clears up to this late, since transcripts are rescanned at most this often.
+_HELD_BY_TTL_SECONDS = 120.0
+_held_by_sessions: tuple[float, dict[str, list[Path]]] | None = None
+
+
+def _cached_session_cwds() -> dict[str, list[Path]] | None:
+    global _held_by_sessions
+    now = time.monotonic()
+    if (
+        _held_by_sessions is not None
+        and now - _held_by_sessions[0] < _HELD_BY_TTL_SECONDS
+    ):
+        return _held_by_sessions[1]
+    sessions = transcript.session_cwds()
+    if sessions is not None:
+        _held_by_sessions = (now, sessions)
+    return sessions
+
+
 def _write_held_by_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None:
     """Write each worktree's `held-by` cell. Transcripts are read only when
     some worktree has no workspace at its path; an unreadable projects dir
@@ -380,7 +400,7 @@ def _write_held_by_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None
     wts = list(wts)
     covered = {c.resolve() for c in cwds.values()}
     bare = {wt.path for wt in wts if wt.path.resolve() not in covered}
-    sessions = transcript.session_cwds() if bare else {}
+    sessions = _cached_session_cwds() if bare else {}
     if sessions is None:
         return
     for wt in wts:
