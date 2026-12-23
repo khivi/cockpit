@@ -415,6 +415,7 @@ def test_session_cwds_keeps_every_session_under_one_host(tmp_path):
     _session(projects, a, {"cwd": str(a)}, name="one")
     _session(projects, a, {"cwd": str(b)}, name="two")
     got = transcript.session_cwds(projects)
+    assert got is not None
     assert sorted(got[transcript._claude_project_slug(a)]) == sorted([a, b])
 
 
