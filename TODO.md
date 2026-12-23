@@ -6,6 +6,35 @@
   edits it. Needs its own plan: map its phases and the state each hands the next
   before cutting.
 
+- **Split the two branchiest parsers.** `CockpitApp._gather_brief` (`tui/app.py`,
+  cyclomatic 50 over 111 lines) and `gh._pr_from_node` (cyclomatic 46 over 94 lines)
+  each read many optional payload fields inline. Pull them into per-field extractors,
+  behaviour unchanged. The `_commit_ci` lift in the "main went red" entry below is one
+  of `_pr_from_node`'s cuts.
+
+- **Split `orchestrators/cycle.py` by concern** (3797 lines, 17 complex functions).
+  Four move-only PRs, in this order:
+  1. `sidebar_groups.py`, plus `repo_cycle.py` for `RepoCycle`.
+  2. `worktree_match.py` and `autoclose.py`.
+  3. `workspace_spawn.py`.
+  4. `ticket_sync.py`, for devdone and done-on-merge.
+
+  PRs 3 and 4 need PR 2. Each one moves its tests out of `test_cycle.py` and
+  relabels the `docs/state-machine.md` nodes it moves.
+  - **Silent stubs.** Tests stub on the `cycle` module object, so a stub can stay
+    green while the moved code calls the real function. It happens wherever
+    `cycle.py` keeps importing the name for another caller. Re-target those stubs
+    by hand.
+  - **Structural tests.** Repoint the `is_collapsed` ban and the `z`-tick call
+    graph in `tests/test_call_hygiene.py` at the new modules, or both pass
+    vacuously.
+  - **No contract or spec changes.** import-linter's contracts already cover the
+    new submodules. No spec `~rev` bump is needed. `specs/sidebar.md`'s "nowhere in
+    `cycle.py`" needs rewording only.
+  - **Complexity is unchanged.** `cycle_all` (38) and `_prepare_cycle` (24) stay in
+    `cycle.py`, which ends up about 1750 lines.
+  - Run `/design-review` on the full plan before PR 1.
+
 - **Regenerate `docs/cockpit-tui.png` from a script.** It is hand-captured, so every
   UI change leaves the README showing an old table. Render the TUI headlessly from
   fixture data (`App.run_test()` with injected ticks and `load_config`, as
