@@ -2032,9 +2032,7 @@ def spawn_pr_workspace(
             flush=True,
         )
         return None
-    _record_attach(
-        ref, wt, actor=actor, resumed=resume, prompted=bool(initial or followup)
-    )
+    _record_attach(ref, wt, actor=actor, resumed=resume, prompted=bool(initial))
     set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
@@ -2087,9 +2085,7 @@ def spawn_orphan_workspace(
             flush=True,
         )
         return None
-    _record_attach(
-        ref, wt, actor=actor, resumed=resume, prompted=bool(initial or followup)
-    )
+    _record_attach(ref, wt, actor=actor, resumed=resume, prompted=bool(initial))
     set_session_color(ref, sidebar_color)
     if followup:
         deliver_followup(ref, followup, cwd=wt.path)
