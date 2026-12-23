@@ -231,6 +231,10 @@ can read from the repo itself. Give it a value —
 `--context 'the auth refactor'` — to focus what it carries. If the work belongs in another
 configured repo, bare `--context` spawns it there instead of in the current one.
 
+**Hand off and hear back.** Add `--report-back` and the new session is told to send its
+result to the workspace that started it. A busy session gets it once it goes idle. Without
+the flag, a new workspace reports nowhere.
+
 **Tickets find their repo.** `cockpit new PE-1234` goes to the repo that declares the `PE`
 team key. If several repos share that team, cockpit checks the ticket's project to pick
 one. If it still can't choose, it asks.

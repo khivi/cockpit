@@ -19,6 +19,13 @@
 - [spawn.context-flag~1] Given a bare `--context` with no text, the spawn
   exits 2 and names the flag. It creates nothing. The CLI never synthesizes its
   own context.
+- [spawn.report-back~1] Given `cockpit new --report-back` inside a
+  workspace, the seed ends with a "Reporting back" section. It names the
+  caller's workspace cwd as cmux reports it. It gives the exact
+  `cockpit broadcast --worktree` command. Without the flag, no seed names a
+  reply address.
+- [spawn.report-back-refused~1] Given `--report-back` outside a workspace, or
+  with no `--context` and no `--` text, the spawn errors and creates nothing.
 - [spawn.coworker-pr~1] Given the same failing-CI PR tracked once as mine and
   once as a coworker's, only mine is nudged. Pills and tracking are identical.
   The send gates on `PR.mine`.

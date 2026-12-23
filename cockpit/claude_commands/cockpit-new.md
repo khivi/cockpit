@@ -1,6 +1,6 @@
 ---
 description: "Create a git worktree + workspace for a new branch, existing PR, or Slack thread."
-argument-hint: "<branch|PR|url> | --pr N | --branch X | --cwd P | --skill S [--repo R] [--name X] [--context] [-- <text...>]"
+argument-hint: "<branch|PR|url> | --pr N | --branch X | --cwd P | --skill S [--repo R] [--name X] [--context] [--report-back] [-- <text...>]"
 allowed-tools: Bash(cockpit new:*)
 disable-model-invocation: true
 ---
@@ -72,6 +72,10 @@ Reference (see `cockpit new --help` for the full list):
 - `--context [<text>]` — inject what the new workspace needs from the current
   session into its first-turn prompt. Bare = you select it (above); with text =
   that text is kept and scopes what else you select.
+- `--report-back` — a hand-off: the new session is told to send its result to
+  this workspace with `cockpit broadcast --worktree`. Pass it only when the user
+  asked for the work to come back here, never for an unrelated new task. After
+  handing off, do not edit the new worktree yourself.
 - *(bare, no args)* — registers the cwd's repo (`use_worktree: false`) and
   opens an in-place workspace, no worktree.
 - `-- <text...>` — trailing text appended to the auto-generated first-turn

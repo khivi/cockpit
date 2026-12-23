@@ -106,12 +106,14 @@ import argparse
 import contextlib
 import os
 import re
+import shlex
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from cockpit.lib import action_log, spawn_results
 from cockpit.lib.cmux import (
+    CmuxUnavailable,
     deliver_followup,
     require_workspace_binary,
     set_session_color,
@@ -354,6 +356,13 @@ def build_parser() -> argparse.ArgumentParser:
         "calling agent can, so `/cockpit-new` expands it to `--context <text>` "
         "before invoking the CLI; reaching the CLI bare is an error.",
     )
+    p.add_argument(
+        "--report-back",
+        action="store_true",
+        help="hand-off: tell the new session to send its result to the calling "
+        "workspace with `cockpit broadcast --worktree`. Needs a task (--context "
+        "or `-- <text>`) and must run inside a workspace.",
+    )
     return p
 
 
@@ -375,7 +384,35 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "summary for you), or pass the summary yourself: --context '<text>'"
         )
     args.claude_addendum = addendum
+    if args.report_back and not (args.context or addendum):
+        p.error("--report-back needs a task to report on: --context or -- <text>")
     return args
+
+
+def _caller_workspace_cwd() -> Path | None:
+    """The cwd cmux reports for the workspace this process runs in, or None
+    outside one. Not `os.getcwd()`: the calling session may have `cd`'d away,
+    and `broadcast --worktree` matches the workspace's own cwd exactly."""
+    if not os.environ.get("CMUX_WORKSPACE_ID"):
+        return None
+    try:
+        everyone = workspace_cwds(include_self=True)
+        others = workspace_cwds()
+    except CmuxUnavailable:
+        return None
+    mine = sorted(set(everyone) - set(others))
+    return everyone[mine[0]] if mine else None
+
+
+def _report_back_section(host: Path) -> str:
+    quoted = shlex.quote(str(host))
+    return (
+        "## Reporting back\n\n"
+        f"The session in `{host}` handed you this task. When it is done, or "
+        "blocked on a decision only that session can make, send it one short "
+        "summary:\n\n"
+        f"`cockpit broadcast --worktree {quoted} '<summary>'`"
+    )
 
 
 # Any host: the `/pull/N`, `/issues/N` and `/actions/runs/N` path is the GitHub
@@ -1083,6 +1120,9 @@ def _record_result(args: argparse.Namespace, rc: int, error: str) -> None:
 def _run(args: argparse.Namespace) -> int:
     if args.repo is not None and find_repo_by_name(args.repo) is None:
         return _die(_unknown_repo_msg(args.repo))
+    report_to = _caller_workspace_cwd() if args.report_back else None
+    if args.report_back and report_to is None:
+        return _die("--report-back: not running inside a cmux workspace")
 
     cwd = args.cwd
 
@@ -1444,6 +1484,9 @@ def _run(args: argparse.Namespace) -> int:
     if args.context:
         ctx = f"## Caller session context\n\n{args.context}"
         prompt = f"{prompt}\n\n{ctx}" if prompt else ctx
+
+    if report_to is not None:
+        prompt = f"{prompt}\n\n{_report_back_section(report_to)}"
 
     # Same tag the daemon's `Worktree.workspace_name` applies, for the same
     # reason the label above is branch-derived: reconcile must agree with the

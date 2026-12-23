@@ -1964,6 +1964,65 @@ def test_bare_context_errors(spawn_main):
     assert not spawn_main.cmux_calls
 
 
+@pytest.mark.covers("spawn.report-back~1")
+def test_report_back_seeds_the_callers_workspace_as_the_reply_address(
+    spawn_main, monkeypatch, tmp_path
+):
+    """The address is the caller's *workspace* cwd from cmux, the exact match
+    `broadcast --worktree` needs, not wherever the calling session `cd`'d."""
+    import cockpit.spawn as spawn
+
+    host = tmp_path / "host dir"
+    monkeypatch.setenv("CMUX_WORKSPACE_ID", "uuid-self")
+    monkeypatch.setattr(
+        spawn,
+        "workspace_cwds",
+        lambda *, include_self=False: (
+            {"workspace:9": host, "workspace:2": tmp_path / "other"}
+            if include_self
+            else {"workspace:2": tmp_path / "other"}
+        ),
+    )
+    spawn_main(
+        ["rb-feat", "--repo", "testrepo", "--context", "goal: X", "--report-back"]
+    )
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "Reporting back" in cmd
+    assert "cockpit broadcast --worktree" in cmd
+    assert "host dir" in cmd
+    assert "goal: X" in cmd
+
+
+@pytest.mark.covers("spawn.report-back~1")
+def test_no_report_back_section_without_the_flag(spawn_main, monkeypatch):
+    """A `cockpit new` from inside a Claude session for unrelated work must not
+    tell the new session to report anywhere."""
+    monkeypatch.setenv("CMUX_WORKSPACE_ID", "uuid-self")
+    spawn_main(["plain-feat", "--repo", "testrepo", "--context", "goal: X"])
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert "Reporting back" not in cmd
+    assert "broadcast" not in cmd
+
+
+@pytest.mark.covers("spawn.report-back-refused~1")
+def test_report_back_outside_a_workspace_creates_nothing(spawn_main, monkeypatch):
+    monkeypatch.delenv("CMUX_WORKSPACE_ID", raising=False)
+    code, _out, err = spawn_main(
+        ["rb-feat", "--repo", "testrepo", "--context", "goal: X", "--report-back"]
+    )
+    assert code == 1
+    assert "not running inside a cmux workspace" in err
+    assert not spawn_main.cmux_calls
+
+
+@pytest.mark.covers("spawn.report-back-refused~1")
+def test_report_back_without_a_task_errors(spawn_main):
+    code, _out, err = spawn_main(["rb-feat", "--repo", "testrepo", "--report-back"])
+    assert code == 2
+    assert "--report-back needs a task" in err
+    assert not spawn_main.cmux_calls
+
+
 # ── attach-path prompt delivery (cmux send) ───────────────────────────────
 
 
