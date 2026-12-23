@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.3.0](https://github.com/khivi/cockpit/compare/v5.2.1...v5.3.0) (2026-12-23)
+
+
+### Features
+
+* hand-off sessions report back, and no duplicate workspace on a held worktree ([#746](https://github.com/khivi/cockpit/issues/746)) ([ba645f7](https://github.com/khivi/cockpit/commit/ba645f76d74e2540dc47cbe8448fcb59fcf7bc93))
+
 ## [5.2.1](https://github.com/khivi/cockpit/compare/v5.2.0...v5.2.1) (2026-12-23)
 
 
