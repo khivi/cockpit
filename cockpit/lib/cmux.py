@@ -1072,8 +1072,10 @@ def set_session_color(ref: str, sidebar_color: str | None) -> None:
     body it would reach the model as text instead of running.
     """
     color = CMUX_TO_CLAUDE_COLOR.get(sidebar_color or "")
-    if color:
-        deliver_followup(ref, f"/color {color}", seed=False)
+    if color and deliver_followup(ref, f"/color {color}", seed=False):
+        # The first Enter can be eaten accepting the slash-command menu; an
+        # extra Enter on an empty composer is a no-op.
+        cmux("send-key", "--workspace", ref, "enter", check=False)
 
 
 def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:

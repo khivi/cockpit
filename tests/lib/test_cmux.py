@@ -3951,7 +3951,7 @@ def test_set_session_color_types_the_command_even_with_the_seed_template():
     calls: list[tuple] = []
     _color_with(_echoing_cmux(calls), "Teal")
     assert [c[-1] for c in calls if c[0] == "send"] == ["/color cyan"]
-    assert any(c[0] == "send-key" and "enter" in c for c in calls)
+    assert sum(c[0] == "send-key" and "enter" in c for c in calls) == 2
 
 
 @pytest.mark.parametrize("sidebar_color", [None, "", "Charcoal"])
