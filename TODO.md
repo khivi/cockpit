@@ -6,6 +6,12 @@
   edits it. Needs its own plan: map its phases and the state each hands the next
   before cutting.
 
+- **Split the two branchiest parsers.** `CockpitApp._gather_brief` (`tui/app.py`,
+  cyclomatic 50 over 111 lines) and `gh._pr_from_node` (cyclomatic 46 over 94 lines)
+  each read many optional payload fields inline. Pull them into per-field extractors,
+  behaviour unchanged. The `_commit_ci` lift in the "main went red" entry below is one
+  of `_pr_from_node`'s cuts.
+
 - **Regenerate `docs/cockpit-tui.png` from a script.** It is hand-captured, so every
   UI change leaves the README showing an old table. Render the TUI headlessly from
   fixture data (`App.run_test()` with injected ticks and `load_config`, as
