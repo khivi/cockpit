@@ -33,6 +33,7 @@ from cockpit.lib.git import (
     current_branch,
     delete_local_branch,
     exclude_plan_file,
+    fetch_missing_commit,
     has_remote_branch,
     head_contained_in,
     is_ancestor,
@@ -1930,3 +1931,35 @@ def test_user_name_reads_config_and_is_empty_when_unset(cockpit_repo, monkeypatc
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     assert gitlib.user_name(repo) == ""
+
+
+@pytest.mark.covers("teardown.autoclose-unfetched-head~1")
+def test_fetch_missing_commit_pulls_a_head_only_origin_holds(cockpit_repo) -> None:
+    """The merged head was pushed from elsewhere and its branch deleted; only a
+    `refs/pull/N/head`-style ref on origin still holds it."""
+    repo = cockpit_repo.repo
+    env = _committer_env()
+    other = cockpit_repo.repo.parent / "other"
+    subprocess.run(
+        ["git", "clone", "-q", str(cockpit_repo.origin), str(other)],
+        check=True,
+        env=env,
+    )
+    (other / "later").write_text("later")
+    subprocess.run(["git", "-C", str(other), "add", "later"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(other), "commit", "-q", "-m", "later"], check=True, env=env
+    )
+    subprocess.run(
+        ["git", "-C", str(other), "push", "-q", "origin", "HEAD:refs/pull/1/head"],
+        check=True,
+        env=env,
+    )
+    merge_head = subprocess.check_output(
+        ["git", "-C", str(other), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert head_contained_in(repo, merge_head) is False
+
+    fetch_missing_commit(repo, merge_head)
+
+    assert head_contained_in(repo, merge_head) is True

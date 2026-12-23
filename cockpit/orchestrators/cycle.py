@@ -142,6 +142,7 @@ from cockpit.lib.git import (
     branch_commits_ahead,
     delete_local_branch,
     fetch,
+    fetch_missing_commit,
     ff_default_branch_worktrees,
     has_remote_branch,
     has_unique_commits,
@@ -1852,6 +1853,8 @@ def _prepare_cycle(
             workspace_state_ok = False
         merged_branches = merged_fut.result()
         merged_branches_deep = merged_deep_fut.result()
+    for sha in {merged_branches[w.branch] for w in wts if w.branch in merged_branches}:
+        fetch_missing_commit(repo_path, sha)
 
     # Pass every local feature branch (mine + coworker). The per-branch leg
     # in list_relevant_prs fetches any-state PRs so the cache refreshes after
