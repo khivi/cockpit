@@ -95,8 +95,8 @@ def test_repo_scoping_matches_by_name_case_insensitively(capsys):
 
 
 def test_repo_scoping_falls_back_to_path_basename(capsys):
-    """`_repo_label`'s contract: no `name` → the path's basename, matching
-    `broadcast._repo_label` exactly."""
+    """`repo_label`'s contract: no `name` → the path's basename, matching
+    `broadcast`'s repo lookup exactly."""
     _write_cfg({"repos": [{"path": "/x/y/no-name-repo"}]})
     assert config_cmd.main(["inspect", "--repo", "no-name-repo"]) == 0
     out = capsys.readouterr().out

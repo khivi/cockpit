@@ -61,40 +61,19 @@ from cockpit.lib.cmux import (
     skip_summary,
     workspace_cwds,
 )
-from cockpit.lib.config import load_config
+from cockpit.lib.config import load_config, repo_label
 from cockpit.lib.git import repo_worktree_paths, worktrees
 
 
-def _repo_label(repo: dict) -> str:
-    """The repo's one identity — the same `name`-or-basename the table shows.
-
-    Deliberately ONE axis, not "name or basename" as alternatives: under a bare
-    clone every repo's path ends in `.bare`, so accepting the basename as a
-    second spelling makes `--repo .bare` match whichever bare repo happens to
-    come first in the config and silently broadcast into the wrong one.
-    """
-    return repo.get("name") or Path(os.path.expanduser(repo["path"])).name
-
-
 def _repo_paths(name: str) -> set[Path]:
-    """Every path a session in the configured repo `name` can be rooted at.
-
-    The cwd-not-prefix matching rule is `git.repo_worktree_paths`'; this only
-    resolves the *name* to a repo entry.
-
-    Raises `LookupError`, naming the configured repos, when nothing matches.
-    """
     repos = load_config().get("repos", [])
     for repo in repos:
-        # Casefolded: a config `name` is a display string ("Cockpit"), and
-        # failing a broadcast over its capital letter is a papercut with no
-        # upside.
-        if _repo_label(repo).casefold() == name.casefold():
+        if repo_label(repo).casefold() == name.casefold():
             path = Path(os.path.expanduser(repo["path"]))
             return repo_worktree_paths(
                 path, worktrees(path, repo.get("branch_prefix", ""))
             )
-    known = ", ".join(sorted(_repo_label(r) for r in repos))
+    known = ", ".join(sorted(repo_label(r) for r in repos))
     raise LookupError(f"unknown repo {name!r}; configured: {known or '(none)'}")
 
 
@@ -113,14 +92,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report which workspaces would receive the message without sending.",
     )
-    scope_group = p.add_mutually_exclusive_group()
-    scope_group.add_argument(
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
         "--repo",
         metavar="NAME",
         help="Only send to workspaces in this configured repo, named as the "
         "dashboard names it (case-insensitive). Default: every idle workspace.",
     )
-    scope_group.add_argument(
+    group.add_argument(
         "--worktree",
         metavar="PATH",
         help="Only send to the session(s) rooted at this worktree, matched by "
@@ -130,9 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = build_parser()
-    args = p.parse_args(argv)
-
+    args = build_parser().parse_args(argv)
     try:
         cwds = workspace_cwds()
     except CmuxUnavailable as e:
@@ -158,13 +135,9 @@ def main(argv: list[str] | None = None) -> int:
         scope = f" in {args.repo}"
     elif args.worktree:
         target = Path(os.path.expanduser(args.worktree)).resolve()
-        # A path that isn't a directory is a typo, and the alternative — an
-        # empty filter reported as "no other workspaces there" — reads as a
-        # quiet success on a message that reached nobody.
         if not target.is_dir():
             print(
-                f"cockpit broadcast: no such worktree: {args.worktree}",
-                file=sys.stderr,
+                f"cockpit broadcast: no such worktree: {args.worktree}", file=sys.stderr
             )
             return 2
         refs = refs_at(cwds, [target])
@@ -181,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         if nudge_if_idle(ref, text, dry=args.dry, tag="broadcast", skips=skips)
     )
 
+    # Only --worktree queues busy refs: one marker per ref would overwrite an `a` line in a fan-out.
     queued = []
     if target is not None and not args.dry:
         queued = [
@@ -193,8 +167,6 @@ def main(argv: list[str] | None = None) -> int:
             del skips[ref]
 
     if args.dry:
-        # Under `dry` nothing is sent, so eligibility is the complement of the
-        # skip set — not `sent`, which is empty by construction.
         print(
             f"cockpit broadcast: dry-run — {len(refs) - len(skips)}/{len(refs)} "
             f"workspace(s){scope} would receive it"
@@ -203,22 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cockpit broadcast: sent to {sent}/{len(refs)} workspace(s){scope}")
     if queued:
         print(f"  queued until idle ({len(queued)}): {', '.join(queued)}")
-    _print_skips(skips, retry=not args.dry)
+    if skips:
+        print(f"  skipped {len(skips)}{'' if args.dry else ' — re-run to retry'}:")
+        for reason, group_refs in skip_summary(skips):
+            print(f"    {reason} ({len(group_refs)}): {', '.join(group_refs)}")
     return 0
-
-
-def _print_skips(skips: dict[str, str], *, retry: bool) -> None:
-    """One line per skip reason, biggest group first, with its refs.
-
-    The grouping and its order are `cmux.skip_summary`'s, shared with the TUI's
-    fan-out toast; only the wording here is broadcast's own — a terminal has
-    room to name the refs, a toast does not.
-    """
-    if not skips:
-        return
-    print(f"  skipped {len(skips)}{' — re-run to retry' if retry else ''}:")
-    for reason, refs in skip_summary(skips):
-        print(f"    {reason} ({len(refs)}): {', '.join(refs)}")
 
 
 if __name__ == "__main__":

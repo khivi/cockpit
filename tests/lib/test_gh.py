@@ -31,6 +31,7 @@ from cockpit.lib.gh import (
     branch_dismisses_stale_reviews,
     default_branch,
     fetch_merged_branches,
+    fetch_pr_info,
     fetch_pr_state_for_branch,
     gh_env,
     gh_self_user,
@@ -122,6 +123,22 @@ def test_graphql_returns_data_when_no_errors():
     with patch("cockpit.lib.gh.run", return_value=payload):
         data = _graphql("query { mine }", {}, "")
     assert data == {"data": {"mine": {"nodes": []}}}
+
+
+def test_graphql_rejects_a_non_object_reply():
+    with (
+        patch("cockpit.lib.gh.run", return_value="[]"),
+        pytest.raises(RuntimeError, match="not an object"),
+    ):
+        _graphql("query { mine }", {}, "")
+
+
+def test_fetch_pr_info_rejects_a_non_object_reply():
+    with (
+        patch("cockpit.lib.gh.run", return_value="[]"),
+        pytest.raises(RuntimeError, match="not an object"),
+    ):
+        fetch_pr_info("1")
 
 
 def test_per_branch_leg_is_any_state():

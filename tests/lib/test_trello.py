@@ -396,6 +396,20 @@ def test_move_card_no_matching_list_is_false():
         assert move_card("aB3dZ9", "Done", key=KEY, token=TOKEN) is False
 
 
+def test_move_card_board_lists_failure_is_false_and_makes_no_put():
+    methods: list[str] = []
+
+    def fake_urlopen(req, timeout=None):
+        methods.append(req.method)
+        if "/boards/" in req.full_url:
+            raise TimeoutError()
+        return _FakeResp({"idBoard": "b1"})
+
+    with patch("cockpit.lib.trello.urllib.request.urlopen", side_effect=fake_urlopen):
+        assert move_card("aB3dZ9", "Done", key=KEY, token=TOKEN) is False
+    assert "PUT" not in methods
+
+
 def test_move_card_get_failure_is_false():
     with patch("cockpit.lib.trello.urllib.request.urlopen", side_effect=TimeoutError()):
         assert move_card("aB3dZ9", "Done", key=KEY, token=TOKEN) is False

@@ -2342,7 +2342,7 @@ def test_trello_card_routes_to_the_lone_repo_declaring_a_board(
 ):
     _set_config_key(cockpit_repo, "tickets", "trello")
     _set_repo_tickets(cockpit_repo, {"board": "Engineering"})
-    with patch("cockpit.lib.tickets.fetch_card_board") as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board") as fetch:
         code, out, _err = spawn_main([_TRELLO_URL])
     assert code == 0
     assert "on khivi/" in out
@@ -2359,7 +2359,7 @@ def test_trello_card_routing_makes_no_network_call_without_a_board(
     import cockpit.spawn as spawn
 
     monkeypatch.setattr(spawn, "discover_repo", lambda: None)
-    with patch("cockpit.lib.tickets.fetch_card_board") as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board") as fetch:
         code, _out, err = spawn_main([_TRELLO_URL])
     assert code != 0
     assert "cannot determine repo" in err
@@ -2387,7 +2387,7 @@ def test_trello_card_routing_narrows_by_board_when_several_declare_one(
     monkeypatch.setenv("TRELLO_API_TOKEN", "t")
 
     with patch(
-        "cockpit.lib.tickets.fetch_card_board", return_value="Engineering"
+        "cockpit.lib.trello.fetch_card_board", return_value="Engineering"
     ) as fetch:
         code, out, _err = spawn_main([_TRELLO_URL])
     assert code == 0
@@ -2421,7 +2421,7 @@ def test_trello_card_routing_inconclusive_fetch_warns_and_falls_back(
     import cockpit.spawn as spawn
 
     monkeypatch.setattr(spawn, "discover_repo", lambda: None)
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value=None):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value=None):
         code, _out, err = spawn_main([_TRELLO_URL])
     assert code != 0
     assert "matches multiple repos" in err
@@ -2442,7 +2442,7 @@ def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
 
     _set_config_key(cockpit_repo, "tickets", "trello")
     _set_repo_tickets(cockpit_repo, {"board": "Engineering"})
-    with patch("cockpit.lib.tickets.fetch_card_board") as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board") as fetch:
         assert route_ticket_repos(_TRELLO_URL) == ["testrepo"]
     fetch.assert_not_called()
 
@@ -2483,7 +2483,7 @@ def test_route_ticket_repos_keeps_both_board_declarers(cockpit_repo, tmp_path):
     )
     cfg_path.write_text(json.dumps(data))
 
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value=None):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value=None):
         survivors = route_ticket_repos(_TRELLO_URL)
 
     # Both, not one: `_trello_narrow_repos` never narrows to zero, so an
@@ -3392,3 +3392,25 @@ def test_succeeded_spawn_leaves_the_result_file_empty(
     code, _out, err = spawn_main(["fresh-branch", "--repo", "testrepo"])
     assert code == 0, err
     assert result.read_text() == ""
+
+
+def test_unknown_repo_msg_with_no_repos_configured_points_at_auto_register(
+    monkeypatch,
+):
+    import cockpit.spawn as spawn_mod
+
+    monkeypatch.setattr(spawn_mod, "load_config", lambda: {"repos": []})
+    msg = spawn_mod._unknown_repo_msg("x")
+    assert "no repos are configured" in msg
+    assert "Configured:" not in msg
+
+
+def test_unknown_repo_msg_caps_the_listed_repos_at_ten(monkeypatch):
+    import cockpit.spawn as spawn_mod
+
+    repos = [{"name": f"r{i}"} for i in range(12)]
+    monkeypatch.setattr(spawn_mod, "load_config", lambda: {"repos": repos})
+    msg = spawn_mod._unknown_repo_msg("x")
+    assert "Configured: r0, r1" in msg
+    assert "r9 (+2 more)." in msg
+    assert "r10" not in msg

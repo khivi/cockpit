@@ -53,3 +53,8 @@ def test_cli_routes_status_and_rejects_args(monkeypatch, tmp_path, capsys):
     assert cli.main(["status"]) == 0
     assert "parked repos" in capsys.readouterr().out
     assert cli.main(["status", "--x"]) == 2
+
+
+def test_help_prints_usage_and_exits_zero(capsys):
+    assert status.main(["--help"]) == 0
+    assert capsys.readouterr().out.startswith("usage: cockpit status")

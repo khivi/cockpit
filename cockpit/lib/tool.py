@@ -1,18 +1,3 @@
-"""Workspace-backend policy — which backend (cmux vs limux) is in effect.
-
-cmux and limux share most CLI verbs, but a handful diverge:
-  - `list-workspaces` JSON layout (`current_directory` vs `cwd`)
-  - `--json` flag position (global on limux, per-command on cmux)
-  - `new-workspace` flags (`--name` / `--focus` are cmux-only)
-  - `focus` verb (cmux-only; limux has no equivalent)
-
-This module owns only the *policy* decision: it resolves the configured
-backend and answers `is_cmux()` / `is_limux()`. It has no dependency on the
-cmux CLI wrapper. The per-backend *actions* that encode those divergences
-(`workspace_cwds`, `spawn_workspace`) live in `cockpit.lib.cmux` alongside the
-`cmux()` wrapper they drive — keeping this a leaf with no import cycle.
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -22,15 +7,9 @@ _VALID_TOOLS = frozenset({"cmux", "limux", "none", "auto"})
 
 
 def resolve_tool() -> str:
-    """Pick the workspace backend: 'cmux', 'limux', or 'none'.
-
-    Reads cfg['tool'] (cmux|limux|none|auto, default auto). 'auto' detects:
-    prefers cmux, falls back to limux, else 'none'. Resolved fresh each call
-    so tests can vary PATH / config across cases without cache leakage.
-    """
     from .config import load_config
 
-    explicit: str = str(load_config().get("tool", "auto"))
+    explicit = str(load_config().get("tool", "auto"))
     if explicit not in _VALID_TOOLS:
         print(
             f"cockpit: invalid 'tool' value {explicit!r} "
@@ -38,13 +17,9 @@ def resolve_tool() -> str:
             file=sys.stderr,
         )
         explicit = "auto"
-    if explicit in {"cmux", "limux", "none"}:
+    if explicit != "auto":
         return explicit
-    if shutil.which("cmux"):
-        return "cmux"
-    if shutil.which("limux"):
-        return "limux"
-    return "none"
+    return next((t for t in ("cmux", "limux") if shutil.which(t)), "none")
 
 
 def is_cmux() -> bool:
@@ -56,10 +31,4 @@ def is_limux() -> bool:
 
 
 def has_workspace_backend() -> bool:
-    """True when a workspace tool (cmux or limux) is resolved — i.e. not 'none'.
-
-    Workspace + worktree lifecycle (spawn, close, reap, autoclose's best-effort
-    workspace close) works on both backends; only pills/focus/color additionally
-    require cmux (see `is_cmux`). Resolved fresh each call, like `resolve_tool`.
-    """
     return resolve_tool() != "none"

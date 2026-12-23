@@ -141,6 +141,12 @@ def test_fetch_issue_timeout_returns_none():
         assert gh.fetch_issue("#1", repo_nwo="o/r") is None
 
 
+def test_run_bounds_the_child_with_the_module_timeout():
+    with patch.object(gh.subprocess, "run", return_value=_run("")) as run:
+        gh._run(["issue", "view", "1"], None)
+    assert run.call_args.kwargs["timeout"] == gh._TIMEOUT
+
+
 def test_fetch_issue_unparseable_ref_no_network():
     with patch.object(gh.subprocess, "run") as run:
         assert gh.fetch_issue("not-a-ref", repo_nwo="o/r") is None
