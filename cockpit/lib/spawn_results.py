@@ -27,6 +27,10 @@ from .config import COCKPIT_RUNTIME_DIR
 
 STATE_DIR = COCKPIT_RUNTIME_DIR / "spawn-results"
 
+# Set by the TUI on a spawn it launches: a path the child writes its error line
+# to on failure, since its stderr goes to `spawn.log`.
+SPAWN_RESULT_ENV = "COCKPIT_SPAWN_RESULT"
+
 
 @dataclass(frozen=True)
 class SpawnResult:

@@ -17,12 +17,14 @@ orchestration, not a leaf strategy.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import (
+    find_repos_by_ticket_key,
     github_dev_done,
     jira_api_token,
     jira_dev_done,
@@ -36,6 +38,7 @@ from .config import (
     linear_project,
     linear_team_keys,
     linear_token_env,
+    load_config,
     repo_tickets,
     trello_api_key,
     trello_api_token,
@@ -48,11 +51,17 @@ from .config import (
 )
 from .gh import pr_body
 from .github_issues import CONFIG_FIELDS as _GITHUB_CONFIG_FIELDS
-from .github_issues import fetch_issues, issue_url, parse_github_issue_refs
+from .github_issues import (
+    GITHUB_ISSUE_SHORTHAND_RE,
+    fetch_issues,
+    issue_url,
+    parse_github_issue_refs,
+)
 from .github_issues import fetch_my_open as _github_fetch_my_open
 from .github_issues import viewer_login as _github_viewer_login
 from .jira import CONFIG_FIELDS as _JIRA_CONFIG_FIELDS
 from .jira import (
+    JIRA_ISSUE_URL_RE,
     fetch_issue_statuses,
     fetch_issue_summaries,
     parse_jira_footer_links,
@@ -62,18 +71,22 @@ from .jira import fetch_my_open as _jira_fetch_my_open
 from .jira import fetch_myself as _jira_fetch_myself
 from .jira import verify_project_keys as _jira_verify_keys
 from .linear import CONFIG_FIELDS as _LINEAR_CONFIG_FIELDS
-from .linear import fetch_my_open as _linear_fetch_my_open
 from .linear import (
+    LINEAR_ISSUE_URL_RE,
+    LINEAR_RE_CI,
     fetch_ticket_project,
     fetch_ticket_states,
     fetch_ticket_titles,
     parse_linear_footer_links,
     parse_linear_footers,
 )
+from .linear import fetch_my_open as _linear_fetch_my_open
 from .linear import fetch_viewer_id as _linear_fetch_viewer_id
 from .linear import verify_team_keys as _linear_verify_keys
+from .slack import SLACK_URL_RE
 from .trello import CONFIG_FIELDS as _TRELLO_CONFIG_FIELDS
 from .trello import (
+    TRELLO_CARD_URL_RE,
     card_short_link,
     fetch_card_board,
     fetch_card_handles,
@@ -979,3 +992,140 @@ def provider_for(
     """The repo's `TicketProvider`, or None for `tickets: none` — the single
     entry point the slow tick uses instead of branching on the enum string."""
     return _PROVIDERS.get(repo_tickets(cfg, repo_entry))
+
+
+def _narrow_candidates(ref: str, candidates: list[dict], cfg: dict) -> list[dict]:
+    """Stage two of the two-stage route: the paid tiebreak, applied only to a
+    still-ambiguous set.
+
+    Split out from `_route_by_ticket` so a caller can have the surviving *set*
+    rather than only the verdict — the ticket inbox offers those survivors as a
+    picker, and re-deriving them would let the offer disagree with the route.
+    A single match still never pays a fetch, and `narrow_repos` never narrows to
+    zero.
+    """
+    if len(candidates) > 1:
+        provider = provider_for(cfg, candidates[0])
+        if provider is not None:
+            return provider.narrow_repos(ref, candidates, cfg)
+    return candidates
+
+
+def ticket_repo_candidates(mode: str, value: str, cfg: dict) -> list[dict]:
+    """The repos a ticket in `mode` could route to — stage one of the two-stage
+    route, free and offline, per provider.
+
+    One function because three callers must ask the identical question: `cockpit
+    new`, which may fall back to cwd discovery when the set can't be reduced;
+    the TUI's ticket inbox, which may not — it names no repo, so its cwd is the
+    *daemon's* and a fallback lands the worktree in whatever repo the daemon
+    happens to be standing in; and that inbox's routing markers, which paint the
+    same verdict a row ahead of the keypress. `route_ticket_repos` is the
+    inbox's entry point, `app._ticket_routes` the markers'.
+    """
+    if mode == "trello":
+        # A card short link carries no board, project or key prefix, so there is
+        # no free match to gate the fetch on — declaring `tickets.board` IS the
+        # opt-in, and with none declared the set is empty and no network is used.
+        return [r for r in cfg.get("repos", []) if trello_boards(cfg, r)]
+    if mode == "linear":
+        # `tickets.keys` serves Linear *and* Jira. Gated on a provider being
+        # configured on the **candidates**, not globally: a provider declared per
+        # repo or on a shared `orgs` block is invisible to a bare
+        # `provider_for(cfg)`, which switched routing off for exactly the configs
+        # that most need it.
+        cands = find_repos_by_ticket_key(value)
+        if any(provider_for(cfg, r) is not None for r in cands):
+            return cands
+    return []
+
+
+def route_ticket_repos(source: str) -> list[str]:
+    """Every repo name ticket `source` could route to, after both stages.
+
+    The whole of `cockpit new`'s ticket routing, minus the cwd fallback, exposed
+    for the one caller that has no meaningful cwd to fall back to. May pay one
+    provider `narrow_repos` round-trip, so call it off the UI thread.
+
+    The *set*, not the verdict, because the two ends of an ambiguity read
+    differently: one name routes, none means nothing claims the ticket and the
+    caller must refuse, and several is the case the ticket inbox answers with a
+    picker. Collapsing those last two to None (as this returned before) left the
+    picker re-deriving candidates the route had already narrowed, which is how
+    an offer and a route come to disagree.
+    """
+    cfg = load_config()
+    mode, value, _nwo_hint = detect_source(source)
+    cands = _narrow_candidates(value, ticket_repo_candidates(mode, value, cfg), cfg)
+    return [str(c["name"]) for c in cands if c.get("name")]
+
+
+# Any host: the `/pull/N`, `/issues/N` and `/actions/runs/N` path is the GitHub
+# signature, so GHE URLs classify like github.com ones. Non-capturing.
+_GITHUB_URL_PREFIX = r"https?://[^/\s]+"
+# Spawn-only: `github_issues.GITHUB_ISSUE_URL_RE` stays github.com-only, since
+# its `issue_url` builds github.com links.
+_ISSUE_URL_RE = re.compile(
+    rf"{_GITHUB_URL_PREFIX}/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE
+)
+
+
+def detect_source(value: str) -> tuple[str, str, str | None]:
+    """Classify positional into (mode, resolved_value, nwo_hint).
+
+    `nwo_hint` is `<owner>/<repo>` when a full GitHub URL was parsed, on
+    github.com or a GHE host (`git.url_host` gives the host), else None. The
+    caller uses it to route the spawn to the right configured repo when invoked
+    from outside its tree.
+
+    Modes:
+      - `pr`      : GitHub PR URL or `#N`. Bare integers stay `branch`.
+      - `gh-issue`: GitHub issue URL, or the `i#N` / `gh#N` shorthand. `value`
+                    is the issue number; `nwo_hint` is `<owner>/<repo>` for the
+                    URL form (the shorthand carries no repo, routed via --repo/cwd).
+                    A bare `#N` stays `pr` (PRs and issues share a number space).
+      - `actions` : GitHub Actions run URL (optionally job-scoped).
+                    `value` is `<run_id>` or `<run_id>:<job_id>`.
+      - `slack`   : Slack message/thread permalink. `value` is the URL verbatim
+                    (the spawned Claude reads the thread via the Slack MCP).
+      - `trello`  : Trello card URL (`trello.com/c/<shortLink>`). `value` is the
+                    URL verbatim (the spawned Claude reads the card via the
+                    Trello MCP; the branch is a codename, like `slack`).
+      - `linear`  : whole positional matches `[A-Z]{2,6}-\\d+` (case-insensitive),
+                    or a Linear / Jira issue URL — the key is pulled out of the
+                    path, so a URL needs no shape guard and covers keys the bare
+                    form can't (`R2D2-7`). Normalised to uppercase in `value`.
+                    Jira shares this mode: the keys have the same shape and the
+                    active provider picks the prompt (see the `mode == "linear"`
+                    branch in `main`).
+      - `branch`  : anything else; local/remote/new resolved by create_worktree.
+    """
+    m = re.match(rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/pull/(\d+)", value)
+    if m:
+        return "pr", m.group(2), m.group(1)
+    m = _ISSUE_URL_RE.fullmatch(value)
+    if m:
+        return "gh-issue", m.group(2), m.group(1)
+    m = re.match(
+        rf"{_GITHUB_URL_PREFIX}/([^/]+/[^/]+)/actions/runs/(\d+)"
+        r"(?:/attempts/\d+)?(?:/job/(\d+))?",
+        value,
+    )
+    if m:
+        run_id, job_id = m.group(2), m.group(3)
+        return "actions", f"{run_id}:{job_id}" if job_id else run_id, m.group(1)
+    if SLACK_URL_RE.match(value):
+        return "slack", value, None
+    if TRELLO_CARD_URL_RE.match(value):
+        return "trello", value, None
+    m = LINEAR_ISSUE_URL_RE.match(value) or JIRA_ISSUE_URL_RE.match(value)
+    if m:
+        return "linear", m.group(1).upper(), None
+    m = GITHUB_ISSUE_SHORTHAND_RE.fullmatch(value)
+    if m:
+        return "gh-issue", m.group(1), None
+    if re.fullmatch(r"#\d+", value):
+        return "pr", value.lstrip("#"), None
+    if LINEAR_RE_CI.fullmatch(value):
+        return "linear", value.upper(), None
+    return "branch", value, None

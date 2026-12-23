@@ -62,7 +62,7 @@ _KEY = r"[A-Za-z][A-Za-z0-9]*-[0-9]+"
 
 # The issue URL you actually have in the clipboard when you reach for
 # `cockpit new` / the TUI's `n` — the Jira analog of `linear.LINEAR_ISSUE_URL_RE`,
-# and classified into the same `linear` mode (see `spawn.detect_source`: a Jira
+# and classified into the same `linear` mode (see `tickets.detect_source`: a Jira
 # key and a Linear id share a shape, and the active provider picks the prompt).
 # Both Jira Cloud link shapes: the `/browse/PROJ-123` permalink and the
 # `/jira/software/[c/]projects/PROJ/issues/PROJ-123` board deep link. The key is

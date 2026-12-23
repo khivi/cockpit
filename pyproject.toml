@@ -62,9 +62,6 @@ exclude_also = [
 root_package = "cockpit"
 include_external_packages = true  # core-no-ui names `textual`
 
-# Known gap: cockpit.tui lazily imports cockpit.spawn (detect_source, route_ticket_repos, ...).
-# Command modules sit outside these layers, so that edge stays unguarded until spawn's
-# routing moves to lib; then forbid cockpit.tui from importing the command modules.
 [[tool.importlinter.contracts]]
 id = "layers"
 name = "cli > cockpit > tui > orchestrators > lib"
@@ -77,7 +74,7 @@ layers = [
     "cockpit.lib",
 ]
 
-# A new command module joins both command lists below.
+# A new command module joins all command lists below.
 [[tool.importlinter.contracts]]
 id = "core-no-commands"
 name = "lib and orchestrators never import command modules"
@@ -120,6 +117,23 @@ source_modules = [
     "cockpit.starship",
 ]
 forbidden_modules = ["cockpit.cli", "cockpit.cockpit", "cockpit.tui"]
+
+[[tool.importlinter.contracts]]
+id = "tui-no-commands"
+name = "the TUI never imports command modules"
+type = "forbidden"
+source_modules = ["cockpit.tui"]
+forbidden_modules = [
+    "cockpit.spawn",
+    "cockpit.close",
+    "cockpit.diff",
+    "cockpit.broadcast",
+    "cockpit.config_cmd",
+    "cockpit.ports_cmd",
+    "cockpit.status",
+    "cockpit.statusline",
+    "cockpit.starship",
+]
 
 [tool.mypy]
 explicit_package_bases = true
