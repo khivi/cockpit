@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.0](https://github.com/khivi/cockpit/compare/v5.1.1...v5.2.0) (2026-12-23)
+
+
+### Features
+
+* **spawn:** make auto_prompt false start every session blank ([#740](https://github.com/khivi/cockpit/issues/740)) ([4854332](https://github.com/khivi/cockpit/commit/48543328ef5c3993103d7f0d8c4f9f6bdac51330))
+
 ## [5.1.1](https://github.com/khivi/cockpit/compare/v5.1.0...v5.1.1) (2026-12-23)
 
 
