@@ -1941,7 +1941,7 @@ def test_fetch_missing_commit_pulls_a_head_only_origin_holds(cockpit_repo) -> No
     env = _committer_env()
     other = cockpit_repo.repo.parent / "other"
     subprocess.run(
-        ["git", "clone", "-q", str(cockpit_repo.origin), str(other)],
+        ["git", "clone", "-q", "-b", "main", str(cockpit_repo.origin), str(other)],
         check=True,
         env=env,
     )
