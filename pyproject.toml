@@ -74,6 +74,12 @@ layers = [
     "cockpit.lib",
 ]
 
+[[tool.importlinter.contracts]]
+id = "acyclic"
+name = "no cycles between sibling modules"
+type = "acyclic_siblings"
+ancestors = ["cockpit"]
+
 # A new command module joins all command lists below.
 [[tool.importlinter.contracts]]
 id = "core-no-commands"
