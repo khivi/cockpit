@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.1](https://github.com/khivi/cockpit/compare/v5.1.0...v5.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **cmux:** press Enter again after /color so the slash menu cannot swallow the submit ([#741](https://github.com/khivi/cockpit/issues/741)) ([ad824cd](https://github.com/khivi/cockpit/commit/ad824cde7cf273c6324315b8fbc063f74dcd734b))
+
 ## [5.1.0](https://github.com/khivi/cockpit/compare/v5.0.0...v5.1.0) (2026-12-22)
 
 
