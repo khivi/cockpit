@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.1](https://github.com/khivi/cockpit/compare/v5.2.0...v5.2.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **autoclose:** fetch a merged PR head missing locally before the merge check ([#744](https://github.com/khivi/cockpit/issues/744)) ([d762a9c](https://github.com/khivi/cockpit/commit/d762a9c1c1f069bafe658aeab48f6b1ef80cd743))
+
 ## [5.2.0](https://github.com/khivi/cockpit/compare/v5.1.1...v5.2.0) (2026-12-23)
 
 
