@@ -31,17 +31,19 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from cockpit.lib import ask_queue, diff_comments, seed_queue
+from cockpit.lib import ask_queue, diff_comments, seed_queue, transcript
 from cockpit.lib.cache import (
     delivered_ticket_ids,
     republish_pr_caches_from_disk,
     stamp_inbox_in_flight,
     write_diff_comments_cache,
     write_git_state_cache,
+    write_held_by_cache,
     write_ports_cache,
     write_session_answer_cache,
     write_session_wait_cache,
@@ -372,6 +374,44 @@ def _write_ports_cells(
         write_ports_cache(wt.path, sorted(by_cwd.get(wt.path.resolve(), ())))
 
 
+# A hold appears or clears up to this late, since transcripts are rescanned at most this often.
+_HELD_BY_TTL_SECONDS = 120.0
+_held_by_sessions: tuple[float, dict[str, list[Path]]] | None = None
+
+
+def _cached_session_cwds() -> dict[str, list[Path]] | None:
+    global _held_by_sessions
+    now = time.monotonic()
+    if (
+        _held_by_sessions is not None
+        and now - _held_by_sessions[0] < _HELD_BY_TTL_SECONDS
+    ):
+        return _held_by_sessions[1]
+    sessions = transcript.session_cwds()
+    if sessions is not None:
+        _held_by_sessions = (now, sessions)
+    return sessions
+
+
+def _write_held_by_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None:
+    """Write each worktree's `held-by` cell. Transcripts are read only when
+    some worktree has no workspace at its path; an unreadable projects dir
+    writes nothing, so a read failure never clears a hold."""
+    wts = list(wts)
+    covered = {c.resolve() for c in cwds.values()}
+    bare = {wt.path for wt in wts if wt.path.resolve() not in covered}
+    sessions = _cached_session_cwds() if bare else {}
+    if sessions is None:
+        return
+    for wt in wts:
+        host = (
+            transcript.held_by(wt.path, sessions, cwds.values())
+            if wt.path in bare
+            else None
+        )
+        write_held_by_cache(wt.path, str(host) if host else "")
+
+
 def _fast_tick(state: dict) -> None:
     """Cheap, local-only refresh: reconcile each workspace's name and sidebar
     colour to its worktree, write git-state cells for every worktree of every
@@ -473,6 +513,7 @@ def _fast_tick(state: dict) -> None:
         print(f"  queued ask delivered to {ref}", flush=True)
     _write_worktree_cells(pending)
     _write_session_wait_cells(pending, cwds)
+    _write_held_by_cells(pending, cwds)
     _write_session_answer_cells(pending)
     if cwds:
         with contextlib.suppress(CmuxUnavailable):

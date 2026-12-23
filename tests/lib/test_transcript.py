@@ -362,3 +362,136 @@ def test_has_reply_does_not_remember_a_false(project, tmp_path, monkeypatch):
     assert transcript.has_reply(cwd, projects) is False
     write("s1", _reply("hello"))
     assert transcript.has_reply(cwd, projects) is True
+
+
+def _session(projects, launch, *records, age_seconds=0.0, name="s"):
+    """A transcript filed under `launch`'s slug, as Claude Code files it."""
+    proj = projects / transcript._claude_project_slug(launch)
+    proj.mkdir(parents=True, exist_ok=True)
+    path = proj / f"{name}.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    if age_seconds:
+        stamp = time.time() - age_seconds
+        os.utime(path, (stamp, stamp))
+    return path
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_session_cwds_reads_newest_record_that_carries_a_cwd(tmp_path):
+    """The last line is often a snapshot or cost record with no `cwd`; the
+    session's current folder is the newest record that has one."""
+    projects, a, b = tmp_path / "p", tmp_path / "a", tmp_path / "b"
+    _session(
+        projects,
+        a,
+        {"type": "user", "cwd": str(a)},
+        {"type": "assistant", "cwd": str(b)},
+        {"type": "file-history-snapshot"},
+    )
+    assert transcript.session_cwds(projects) == {
+        transcript._claude_project_slug(a): [b]
+    }
+
+
+def test_session_cwds_tail_read_drops_the_partial_first_line(tmp_path):
+    """A transcript past the tail window is read from mid-line; the cut line is
+    dropped and the cwd still comes from the newest complete record."""
+    projects, a, b = tmp_path / "p", tmp_path / "a", tmp_path / "b"
+    pad = "x" * (transcript._TAIL_BYTES * 2)
+    _session(
+        projects,
+        a,
+        {"type": "user", "cwd": str(a), "pad": pad},
+        {"type": "assistant", "cwd": str(b)},
+    )
+    assert transcript.session_cwds(projects) == {
+        transcript._claude_project_slug(a): [b]
+    }
+
+
+def test_session_cwds_keeps_every_session_under_one_host(tmp_path):
+    """Two sessions launched from one folder are two answers, not one."""
+    projects, a, b = tmp_path / "p", tmp_path / "a", tmp_path / "b"
+    _session(projects, a, {"cwd": str(a)}, name="one")
+    _session(projects, a, {"cwd": str(b)}, name="two")
+    got = transcript.session_cwds(projects)
+    assert got is not None
+    assert sorted(got[transcript._claude_project_slug(a)]) == sorted([a, b])
+
+
+@pytest.mark.covers("spawn.held-elsewhere-own~1")
+def test_session_cwds_skips_transcripts_past_the_hold_window(tmp_path):
+    projects, a, b = tmp_path / "p", tmp_path / "a", tmp_path / "b"
+    _session(
+        projects,
+        a,
+        {"cwd": str(b)},
+        age_seconds=transcript.HOLD_WINDOW_SECONDS + 60,
+    )
+    _session(projects, a, {"type": "summary"}, name="no-cwd")
+    assert transcript.session_cwds(projects) == {}
+
+
+@pytest.mark.covers("spawn.held-elsewhere-unreadable~1")
+def test_session_cwds_none_when_projects_dir_cannot_be_listed(tmp_path):
+    """`None` is "couldn't ask"; a missing dir is "no sessions"."""
+    not_a_dir = tmp_path / "file"
+    not_a_dir.write_text("")
+    assert transcript.session_cwds(not_a_dir) is None
+    assert transcript.session_cwds(tmp_path / "missing") == {}
+
+
+def _held(tmp_path, session_cwd, *, launch=None, host_cwd=None):
+    a = tmp_path / "a"
+    wt = tmp_path / "wt"
+    for d in (a, wt):
+        d.mkdir(exist_ok=True)
+    launch = a if launch is None else launch
+    sessions = {transcript._claude_project_slug(launch): [session_cwd]}
+    hosts = [a if host_cwd is None else host_cwd]
+    return transcript.held_by(wt, sessions, hosts), a, wt
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_held_by_names_the_open_host_of_a_session_inside_the_worktree(tmp_path):
+    got, a, _ = _held(tmp_path, tmp_path / "wt" / "sub")
+    assert got == a.resolve()
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_held_by_releases_once_the_host_workspace_closes(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    got, _, _ = _held(tmp_path, tmp_path / "wt", host_cwd=other)
+    assert got is None
+
+
+@pytest.mark.covers("spawn.held-elsewhere-own~1")
+def test_held_by_ignores_a_session_rooted_at_the_worktree(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    got, _, _ = _held(tmp_path, wt, launch=wt, host_cwd=wt)
+    assert got is None
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_held_by_is_not_fooled_by_a_sibling_sharing_the_name_prefix(tmp_path):
+    """`/x/wt-other` is not under `/x/wt`: the test is path ancestry, never a
+    string prefix."""
+    sibling = tmp_path / "wt-other"
+    sibling.mkdir()
+    got, _, _ = _held(tmp_path, sibling)
+    assert got is None
+
+
+@pytest.mark.covers("spawn.held-elsewhere-own~1")
+def test_held_by_ignores_own_session_when_an_open_workspace_shares_its_slug(
+    tmp_path,
+):
+    """`wt.b` and `wt-b` slug alike; the worktree's own session must not read
+    as held by the unrelated workspace at `wt.b`."""
+    wt, lookalike = tmp_path / "wt-b", tmp_path / "wt.b"
+    wt.mkdir()
+    lookalike.mkdir()
+    sessions = {transcript._claude_project_slug(wt): [wt]}
+    assert transcript.held_by(wt, sessions, [lookalike]) is None

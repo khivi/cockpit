@@ -8,6 +8,7 @@ config" and "next cycle" lives here.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import subprocess
@@ -2453,6 +2454,29 @@ def _too_young_to_adopt(wt: Worktree, why: str) -> bool:
     return True
 
 
+def _held_elsewhere(
+    wt: Worktree,
+    why: str,
+    sessions: dict[str, list[Path]] | None,
+    cwds: dict[str, Path],
+) -> bool:
+    """True when a session started in another open workspace has `cd`'d into
+    `wt`. The host workspace's cwd never follows that `cd`, so path matching
+    alone reads `wt` as workspace-less and attaches a duplicate. `None`
+    sessions (transcripts unreadable) fail open, as `_too_young_to_adopt` does.
+    """
+    if not sessions:
+        return False
+    host = transcript.held_by(wt.path, sessions, cwds.values())
+    if host is None:
+        return False
+    print(
+        f"  {verb('skip')} {dim(f'{why} {wt.short} — held by the session in {host}')}",
+        flush=True,
+    )
+    return True
+
+
 def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
     """Spawn/create the workspaces and worktrees a cycle is missing:
 
@@ -2478,6 +2502,8 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
     if not repo_entry.get("use_worktree", True):
         return
     repo_name = repo_entry.get("name")
+    # Read only once a worktree is about to be attached — most ticks attach none.
+    read_sessions = functools.cache(transcript.session_cwds)
     matched, skipped_self = match_worktrees(ctx.prs, ctx.wts, ctx.self_user)
     for pr in skipped_self:
         _bg_spawn_pr(ctx, repo_name, pr.number, pr.branch, review=False)
@@ -2485,6 +2511,8 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
     for pr, wt in matched:
         if pr.number not in tracked_pr_numbers:
             if _too_young_to_adopt(wt, "pr-spawn"):
+                continue
+            if _held_elsewhere(wt, "pr-spawn", read_sessions(), ctx.cwds):
                 continue
             spawn_pr_workspace(
                 pr,
@@ -2559,6 +2587,8 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
             )
             continue
         if _too_young_to_adopt(wt, "orphan-spawn"):
+            continue
+        if _held_elsewhere(wt, "orphan-spawn", read_sessions(), ctx.cwds):
             continue
         spawn_orphan_workspace(
             wt,

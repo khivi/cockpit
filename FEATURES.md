@@ -231,6 +231,10 @@ can read from the repo itself. Give it a value —
 `--context 'the auth refactor'` — to focus what it carries. If the work belongs in another
 configured repo, bare `--context` spawns it there instead of in the current one.
 
+**Hand off and hear back.** Add `--report-back` and the new session is told to send its
+result to the workspace that started it. A busy session gets it once it goes idle. Without
+the flag, a new workspace reports nowhere.
+
 **Tickets find their repo.** `cockpit new PE-1234` goes to the repo that declares the `PE`
 team key. If several repos share that team, cockpit checks the ticket's project to pick
 one. If it still can't choose, it asks.
@@ -249,6 +253,8 @@ and is deleted with the worktree. Don't commit it.
 **Work you started elsewhere.** Cockpit also opens a workspace for any open PR of yours that
 has none, such as one from a cloud session, and for your own worktrees with no PR yet. It
 prompts Claude in each.
+A worktree that a session in another workspace has `cd`'d into gets no second workspace.
+Its row shows `⇢`, and `f` takes you to the session working in it.
 
 **Or start every session blank.** Set `"auto_prompt": false`, for one repo or for all, and
 Claude waits at an empty prompt however the workspace was opened: by cockpit, with `f` or `n`,

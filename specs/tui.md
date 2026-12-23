@@ -22,6 +22,10 @@
 - [table.answer-glyph~1] With no dialog open, the ✋ column shows ● for an
   unread answer and ○ for a read one. Its tooltip starts with "New answer"
   or "Last answer" and carries the body. A dialog glyph wins over both.
+- [table.held-glyph~1] A worktree held by a session from another workspace
+  shows ⇢ in the ✋ column, and its tooltip names the holder's cwd. `f` on it
+  focuses the holder instead of spawning. The daemon writes the `held-by` cell
+  each fast tick; an unreadable projects dir leaves the cell as it was.
 - [table.ticket-state~1] A ticket whose state is the repo's resolved
   dev-done state shows 🤝, and its resolved merge-done state shows 🟢,
   whatever the state is named. A state that could not be fetched shows a red

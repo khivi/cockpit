@@ -2931,6 +2931,84 @@ def test_spawn_missing_pr_match_skips_worktree_still_settling(tmp_path):
     sp.assert_called_once()
 
 
+def _held_ctx(tmp_path, *, prs=None, host_open=True):
+    """Session launched in `host`, now `cd`'d into worktree `wt` (records the
+    transcript where `session_cwds` will find it)."""
+    from cockpit.lib import transcript
+
+    host, wt = tmp_path / "host", tmp_path / "feat"
+    host.mkdir()
+    wt.mkdir()
+    proj = transcript.CLAUDE_PROJECTS_DIR / transcript._claude_project_slug(host)
+    proj.mkdir(parents=True)
+    (proj / "s.jsonl").write_text(json.dumps({"cwd": str(wt)}) + "\n")
+    ctx = _spawn_ctx(
+        tmp_path,
+        prs=prs,
+        wts=[Worktree(path=wt, branch="khivi/feat")],
+        cwds={"workspace:1": host} if host_open else {},
+    )
+    return ctx, host
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_spawn_missing_orphan_skips_worktree_held_by_another_session(tmp_path, capsys):
+    """A session started in another workspace has `cd`'d into the orphan; that
+    workspace's cwd never followed, so path matching alone attaches a duplicate."""
+    ctx, host = _held_ctx(tmp_path)
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace"),
+        patch.object(cycle, "spawn_orphan_workspace") as orphan,
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    orphan.assert_not_called()
+    out = capsys.readouterr().out
+    assert "orphan-spawn feat — held by the session in" in out
+    assert str(host.resolve()) in out
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_spawn_missing_pr_match_skips_worktree_held_by_another_session(tmp_path):
+    ctx, _ = _held_ctx(tmp_path, prs=[_pr_n(7, "khivi/feat")])
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace") as sp,
+        patch.object(cycle, "spawn_orphan_workspace"),
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    sp.assert_not_called()
+
+
+@pytest.mark.covers("spawn.held-elsewhere~1")
+def test_spawn_missing_spawns_once_the_holding_workspace_closes(tmp_path):
+    ctx, _ = _held_ctx(tmp_path, host_open=False)
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace"),
+        patch.object(cycle, "spawn_orphan_workspace") as orphan,
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    orphan.assert_called_once()
+
+
+@pytest.mark.covers("spawn.held-elsewhere-unreadable~1")
+def test_spawn_missing_held_check_fails_open_when_transcripts_unreadable(tmp_path):
+    ctx, _ = _held_ctx(tmp_path)
+    with (
+        patch.object(cycle, "_bg_spawn_pr"),
+        patch.object(cycle, "spawn_pr_workspace"),
+        patch.object(cycle, "spawn_orphan_workspace") as orphan,
+        patch.object(cycle.transcript, "session_cwds", return_value=None),
+        _aged(),
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    orphan.assert_called_once()
+
+
 def test_spawn_missing_unstattable_worktree_fails_open(tmp_path):
     """`worktree_age_seconds` returns `inf` when the path can't be stat'd. That
     must read as "old enough" and spawn — a filesystem hiccup withholding a

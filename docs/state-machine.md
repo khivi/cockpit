@@ -168,7 +168,9 @@ flowchart TD
   WT -->|yes| WS{"workspace<br/>attached?"}
   WS -->|no| AGE{"worktree age ≥<br/>adopt grace (120s)?"}
   AGE -->|"no (cockpit new<br/>still finishing)"| WAIT["skip attach this cycle<br/>(avoid duplicate workspace)"]
-  AGE -->|yes| CONV{"worktree has a prior<br/>Claude conversation?"}
+  AGE -->|yes| HELD{"a session from another<br/>open workspace has cd'd in?<br/>(transcript cwd)"}
+  HELD -->|yes| HSKIP["skip attach; fast tick<br/>writes held-by → row ⇢"]
+  HELD -->|"no / can't read"| CONV{"worktree has a prior<br/>Claude conversation?"}
   CONV -->|yes| RES["spawn workspace running<br/>claude --continue<br/>(no seed prompt, pills as usual)"]
   CONV -->|no| ATT["spawn workspace onto worktree<br/>(PR-matched or orphan, seeded prompt;<br/>auto_prompt false: no prompt;<br/>the TUI's f follows the same rule)"]
 
@@ -341,6 +343,12 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   birthtime read) is under the window. Only the
   *attach* is deferred; pills, cells and tracking are untouched. An unstattable
   path reads `inf` and spawns — it fails open.
+- **Held elsewhere** (`_held_elsewhere`, `transcript.held_by`): a Claude
+  session's Bash `cd` never moves its cmux workspace's cwd, so a session
+  launched in A that works in worktree B leaves B looking workspace-less. Both
+  attach paths skip B while a transcript filed under an open workspace's slug
+  has its newest `cwd` inside B, within `HOLD_WINDOW_SECONDS` (2h). Read only
+  for a worktree past every other gate; unreadable transcripts fail open.
 - **Orphan auto-spawn is `<self_user>/`-prefix gated**: review worktrees are
   never orphan-spawned. It is deduped by **path** (skip if the worktree's path
   is already a workspace cwd) and additionally **name-clash gated**: skip + log

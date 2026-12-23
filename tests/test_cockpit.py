@@ -1396,6 +1396,68 @@ def test_fast_tick_writes_session_wait_per_worktree_by_exact_cwd(tmp_path, monke
     assert written == {waiting: "question", quiet: ""}
 
 
+@pytest.mark.covers("table.held-glyph~1")
+def test_fast_tick_writes_held_by_for_a_worktree_another_session_is_in(
+    tmp_path, monkeypatch
+):
+    """The holder's cwd for the held worktree, "" for one with its own
+    workspace; an unreadable projects dir writes nothing, so a hold never clears
+    on a read failure."""
+    import cockpit.cockpit as cockpit
+    from cockpit.lib import transcript
+    from cockpit.lib.git import Worktree
+
+    importlib.reload(cockpit)
+    host, held, own = tmp_path / "host", tmp_path / "held", tmp_path / "own"
+    for d in (host, held, own):
+        d.mkdir()
+    proj = transcript.CLAUDE_PROJECTS_DIR / transcript._claude_project_slug(host)
+    proj.mkdir(parents=True)
+    (proj / "s.jsonl").write_text(_json.dumps({"cwd": str(held / "src")}) + "\n")
+    written: dict = {}
+    monkeypatch.setattr(cockpit, "write_held_by_cache", written.__setitem__)
+    wts = [Worktree(path=held, branch="a"), Worktree(path=own, branch="b")]
+    cwds = {"workspace:1": host, "workspace:2": own}
+
+    monkeypatch.setattr(cockpit, "_held_by_sessions", None)
+    cockpit._write_held_by_cells(wts, cwds)
+    assert written == {held: str(host.resolve()), own: ""}
+
+    written.clear()
+    monkeypatch.setattr(cockpit, "_held_by_sessions", None)
+    monkeypatch.setattr(transcript, "session_cwds", lambda: None)
+    cockpit._write_held_by_cells(wts, cwds)
+    assert written == {}
+
+
+@pytest.mark.covers("table.held-glyph~1")
+def test_held_by_transcript_read_is_cached_within_ttl_and_not_none(monkeypatch):
+    import cockpit.cockpit as cockpit
+    from cockpit.lib import transcript
+
+    importlib.reload(cockpit)
+    calls: list[int] = []
+
+    def fake_session_cwds():
+        calls.append(1)
+        return {} if len(calls) == 1 else None
+
+    monkeypatch.setattr(transcript, "session_cwds", fake_session_cwds)
+    monkeypatch.setattr(cockpit, "_held_by_sessions", None)
+    clock = [1000.0]
+    monkeypatch.setattr(cockpit.time, "monotonic", lambda: clock[0])
+
+    assert cockpit._cached_session_cwds() == {}
+    clock[0] += cockpit._HELD_BY_TTL_SECONDS - 1
+    assert cockpit._cached_session_cwds() == {}
+    assert len(calls) == 1
+
+    clock[0] += 2
+    assert cockpit._cached_session_cwds() is None
+    assert cockpit._cached_session_cwds() is None
+    assert len(calls) == 3
+
+
 @pytest.mark.covers("cache.session-answer~2")
 def test_fast_tick_writes_latest_answer_per_worktree_by_exact_cwd(
     tmp_path, monkeypatch

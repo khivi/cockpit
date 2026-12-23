@@ -6,9 +6,26 @@
   infinite. The worktree counts as old enough to adopt. A stat failure never
   silently mutes the callers. Both paths that attach a workspace to an existing
   worktree refuse a worktree younger than the grace.
+- [spawn.held-elsewhere~1] Given a session from another open workspace whose
+  newest transcript `cwd` is inside a worktree, no workspace attaches there. The skip
+  line names the holding workspace's cwd. Once that workspace closes, the next
+  cycle attaches as before. A sibling sharing the worktree's name prefix is
+  never held.
+- [spawn.held-elsewhere-own~1] Given a session rooted at the worktree itself,
+  or a transcript older than the hold window, the worktree is not held.
+- [spawn.held-elsewhere-unreadable~1] Given a projects dir that can't be
+  listed, the hold check reads as "couldn't ask" and the spawn proceeds. A
+  missing dir reads as no sessions.
 - [spawn.context-flag~1] Given a bare `--context` with no text, the spawn
   exits 2 and names the flag. It creates nothing. The CLI never synthesizes its
   own context.
+- [spawn.report-back~1] Given `cockpit new --report-back` inside a
+  workspace, the seed ends with a "Reporting back" section. It names the
+  caller's workspace cwd as cmux reports it. It gives the exact
+  `cockpit broadcast --worktree` command. Without the flag, no seed names a
+  reply address.
+- [spawn.report-back-refused~1] Given `--report-back` outside a workspace, or
+  with no `--context` and no `--` text, the spawn errors and creates nothing.
 - [spawn.coworker-pr~1] Given the same failing-CI PR tracked once as mine and
   once as a coworker's, only mine is nudged. Pills and tracking are identical.
   The send gates on `PR.mine`.

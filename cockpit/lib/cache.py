@@ -736,6 +736,12 @@ def write_session_answer_cache(
     atomic_write(cwd_cache("session-answer-state", cwd), state)
 
 
+def write_held_by_cache(cwd: os.PathLike[str] | str, host: str) -> None:
+    """Snapshot the cwd of the workspace whose session holds `cwd` (started
+    there, then `cd`'d in) into the `held-by` flat cell. "" when none."""
+    atomic_write(cwd_cache("held-by", cwd), host)
+
+
 def write_ports_cache(cwd: os.PathLike[str] | str, ports: list[int]) -> None:
     """Snapshot the dev-server ports cmux sees listening in `cwd`'s workspaces
     into the `ports` flat cell, space-separated. "" when none."""

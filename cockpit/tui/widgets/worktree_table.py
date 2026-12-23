@@ -295,6 +295,8 @@ _WAIT_GLYPHS: dict[str, tuple[str, str]] = {
     "plan": ("📋", "Waiting on plan approval"),
 }
 _ANSWER_UNREAD = "●"
+# A session started in another workspace has `cd`'d into this worktree.
+_HELD_ICON = "⇢"
 _ANSWER_READ = "○"
 
 # Worktree rows hang under their repo's header row. Both write into the same
@@ -693,13 +695,16 @@ def _dirty_cell(wt: Worktree) -> Text:
     return Text(" ").join(segs) if segs else Text("")
 
 
-def _session_wait_cell(raw: str, answer_state: str = "") -> Text:
+def _session_wait_cell(raw: str, answer_state: str = "", held_by: str = "") -> Text:
     """The ✋ column: the glyph for what the session's dialog waits on, from the
     daemon-written `session-wait` cell. With nothing waiting, ● marks an unread
-    answer and ○ a read one (`session-answer-state`)."""
+    answer and ○ a read one (`session-answer-state`), and ⇢ a worktree held by
+    another workspace's session (`held-by`)."""
     glyph = _WAIT_GLYPHS.get(raw)
     if glyph:
         return Text(glyph[0], style="bold yellow")
+    if held_by:
+        return Text(_HELD_ICON, style="bold magenta")
     read = answer_state.partition(" ")[0]
     if read == "unread":
         return Text(_ANSWER_UNREAD, style="bold cyan")
@@ -708,11 +713,16 @@ def _session_wait_cell(raw: str, answer_state: str = "") -> Text:
     return Text("")
 
 
-def _session_wait_tooltip(raw: str, answer: str, answer_state: str) -> str | None:
-    """What the session waits on, else its latest answer and how old it is."""
+def _session_wait_tooltip(
+    raw: str, answer: str, answer_state: str, held_by: str = ""
+) -> str | None:
+    """What the session waits on, else who holds the worktree, else its latest
+    answer and how old it is."""
     glyph = _WAIT_GLYPHS.get(raw)
     if glyph:
         return glyph[1]
+    if held_by:
+        return f"Worked on by the session in {held_by} — f focuses it"
     read, _, at = answer_state.partition(" ")
     if read not in ("unread", "read") or not answer:
         return None
@@ -1015,7 +1025,9 @@ def worktree_cells(
             review=bool(author),
             depth=depth,
         ),
-        _session_wait_cell(cell("session-wait"), cell("session-answer-state")),
+        _session_wait_cell(
+            cell("session-wait"), cell("session-answer-state"), cell("held-by")
+        ),
         Text(f"#{num}") if num else Text(""),
         _dirty_cell(wt),
         _diff_comments_cell(cell("diff-comments")),
@@ -1213,6 +1225,7 @@ def row_tooltips(
             cell("session-wait"),
             cell("session-answer"),
             cell("session-answer-state"),
+            cell("held-by"),
         ),
         None,  # PR #
         _dirty_tooltip(wt),
