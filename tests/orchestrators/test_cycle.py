@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
-import inspect
 import json
 import os
 import time
@@ -377,10 +376,30 @@ def _autoclose_merged(tmp_path):
 
 
 @pytest.mark.covers("teardown.prefs-do-not-hold~1")
-def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path):
-    # No prefs parameter means no mute or snooze can reach the autoclose decision.
-    assert "prefs" not in inspect.signature(cycle._maybe_autoclose).parameters
-    _autoclose_merged(tmp_path).assert_called_once()
+@pytest.mark.parametrize(
+    "pref",
+    [None, NudgePref(muted=True), NudgePref(snoozed=True, wake_on="0|")],
+    ids=["no-pref", "muted", "snoozed"],
+)
+def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path, pref):
+    wt_path = tmp_path / "repo-feat"
+    wt_path.mkdir()
+    pr = _pr("khivi/feat")
+    ctx = dataclasses.replace(
+        _stub_repo_cycle(tmp_path),
+        wts=[Worktree(path=wt_path, branch="khivi/feat", dirty_count=0)],
+        prs=[pr],
+        merged_branches={"khivi/feat": "deadbeef"},
+        prefs={} if pref is None else {pr.number: pref},
+    )
+    with (
+        patch.object(cycle, "_teardown_worktree") as teardown_mock,
+        patch.object(cycle, "is_ancestor", return_value=True),
+        patch.object(cycle, "has_unique_commits", return_value=False),
+        patch.object(cycle, "_reap_branch_refs"),
+    ):
+        cycle._reconcile_worktree_lifecycle(ctx, dry=False)
+    teardown_mock.assert_called_once()
 
 
 def _autoclose_with_session(tmp_path, reason):

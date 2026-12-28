@@ -603,7 +603,7 @@ def test_watch_with_setup_prints_each_startup_warning_once(
     monkeypatch.setattr(
         pf, "_warn_unauthenticated_hosts", lambda _c: daemon_runs.append("h")
     )
-    monkeypatch.setattr(cockpit, "_run_setup", lambda _a: None)
+    monkeypatch.setattr(cockpit, "_run_setup", lambda _a: daemon_runs.append("setup"))
     monkeypatch.setattr(cockpit, "_build_state", lambda _dry: {})
     monkeypatch.setattr(cockpit, "_watch", lambda *_a: 0)
     monkeypatch.setattr(cockpit, "repin_interpreter_if_stale", lambda: None)
@@ -611,7 +611,13 @@ def test_watch_with_setup_prints_each_startup_warning_once(
     assert cockpit.main(["--watch", "--setup"]) == 0
     err = capsys.readouterr().err
     assert err.count("no workspace tool on PATH") == 1
-    assert sorted(daemon_runs) == ["b", "h"]
+    assert daemon_runs == ["setup", "h", "b"]
+
+
+def test_main_without_watch_or_setup_exits():
+    with pytest.raises(SystemExit) as exc:
+        _reload_cockpit().main([])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize(
