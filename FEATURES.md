@@ -290,7 +290,7 @@ It is safe to leave on:
 - **Quiet only stops cockpit, not you.** Lines you type with `a` or `A` always go through.
   `A` on the snoozed pile sends one line to every session in it; the rows stay snoozed.
 
-From a shell, `cockpit nudge mute | unmute | snooze | wake | list | status | forget` does
+From a shell, `cockpit nudge mute | unmute | snooze | wake | list | status | clear` does
 the same for the current branch's PR, so a session can quiet its own PR. It takes no PR
 number: quiet another PR from its own worktree or the dashboard. In a stack, the row only moves
 when the stack's tip is snoozed; the command tells you which PR that is. Use `z` on the
@@ -533,8 +533,8 @@ your own local commits block it.
 
 **Merged PRs clean up on their own.** When a PR merges, its worktree and terminal close,
 with the same checks. A session that is mid-turn or waiting on a permission prompt is
-left alone until it stops. Mute the PR (`m`, or `cockpit nudge mute` in its worktree) to keep it; snoozing
-does not.
+left alone until it stops. Lock the worktree (`cockpit nudge lock` in it) to keep it; mute and
+snooze only silence nudges.
 
 ---
 

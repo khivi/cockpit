@@ -292,8 +292,8 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_forget(_args: argparse.Namespace) -> int:
-    pr, _repo, key = _resolve_pr("forget")
+def _cmd_clear(_args: argparse.Namespace) -> int:
+    pr, _repo, key = _resolve_pr("clear")
     if delete_pref(key):
         print(f"deleted nudge file for PR #{pr}")
     else:
@@ -347,11 +347,11 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="Show mute / last-nudge state for a PR.")
     status.set_defaults(func=_cmd_status)
 
-    forget = sub.add_parser(
-        "forget",
+    clear = sub.add_parser(
+        "clear",
         help="Delete the on-disk nudge file for a PR (clears rate-limit timer too).",
     )
-    forget.set_defaults(func=_cmd_forget)
+    clear.set_defaults(func=_cmd_clear)
 
     lock = sub.add_parser(
         "lock", help="`git worktree lock` this worktree, so close refuses it."

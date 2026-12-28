@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import inspect
 import json
 import os
 import time
@@ -352,7 +353,7 @@ def test_autoclose_dry_run_calls_neither(tmp_path):
     remove_mock.assert_not_called()
 
 
-def _autoclose_with_prefs(tmp_path, prefs):
+def _autoclose_merged(tmp_path):
     """Run `_maybe_autoclose` on one clean merged worktree (PR #1); return the
     `_teardown_worktree` mock."""
     wt_path = tmp_path / "repo-feat"
@@ -370,31 +371,16 @@ def _autoclose_with_prefs(tmp_path, prefs):
             merged_branches={"khivi/feat": "deadbeef"},
             cwds={},
             prs=[_pr("khivi/feat")],
-            prefs=prefs,
             dry=False,
         )
     return teardown_mock
 
 
-@pytest.mark.covers("teardown.mute-holds~1")
-def test_autoclose_skips_muted_merged_pr(tmp_path, capsys):
-    teardown_mock = _autoclose_with_prefs(tmp_path, {1: NudgePref(muted=True)})
-    teardown_mock.assert_not_called()
-    assert "skipped (muted #1)" in capsys.readouterr().out
-
-
-@pytest.mark.covers("teardown.mute-holds~1")
-@pytest.mark.parametrize(
-    "prefs",
-    [
-        pytest.param({1: NudgePref(snoozed=True)}, id="snoozed"),
-        pytest.param({}, id="no-pref"),
-        pytest.param({2: NudgePref(muted=True)}, id="other-pr-muted"),
-        pytest.param(None, id="prefs-omitted"),
-    ],
-)
-def test_autoclose_tears_down_when_not_muted(tmp_path, prefs):
-    _autoclose_with_prefs(tmp_path, prefs).assert_called_once()
+@pytest.mark.covers("teardown.mute-holds~2")
+def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path):
+    # No prefs parameter means no mute or snooze can reach the autoclose decision.
+    assert "prefs" not in inspect.signature(cycle._maybe_autoclose).parameters
+    _autoclose_merged(tmp_path).assert_called_once()
 
 
 def _autoclose_with_session(tmp_path, reason):
@@ -1750,7 +1736,6 @@ def test_reconcile_worktree_lifecycle_autocloses_then_reaps_branch_refs(tmp_path
         ctx.merged_branches,
         ctx.cwds,
         prs=ctx.prs,
-        prefs=ctx.prefs,
         dry=True,
     )
     reap.assert_called_once_with(ctx)

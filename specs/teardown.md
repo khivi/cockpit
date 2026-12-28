@@ -29,9 +29,9 @@
 - [teardown.autoclose-unfetched-head~1] Given a merged PR head missing from
   the local repo, the slow tick fetches it from origin by SHA. A worktree at
   or behind that head then autocloses.
-- [teardown.mute-holds~1] Given a clean worktree whose PR merged, autoclose
-  skips it while the PR is muted, mine or a coworker's, and logs the skip. A
-  snoozed PR, or one with no pref, is torn down as before.
+- [teardown.mute-holds~2] Given a clean worktree whose PR merged, autoclose
+  tears it down whether the PR is muted, snoozed or has no pref. Only
+  `git worktree lock` holds it.
 - [teardown.busy-defers~1] Given a clean worktree whose PR merged, autoclose
   defers while its workspace's session is mid-turn or awaiting permission, and
   logs the deferral. Any other session state, including no Claude session,

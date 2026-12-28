@@ -244,14 +244,14 @@ def test_cli_status_reports_last_nudge(nudges, nudge_cli, monkeypatch, capsys):
     assert "last nudge" in out
 
 
-def test_cli_forget_deletes_file(nudges, nudge_cli, monkeypatch, capsys):
+def test_cli_clear_deletes_file(nudges, nudge_cli, monkeypatch, capsys):
     nudges.save_pref(K(nudges, 70), nudges.NudgePref(muted=True))
     _on_pr(nudge_cli, monkeypatch, 70)
-    rc = nudge_cli.main(["forget"])
+    rc = nudge_cli.main(["clear"])
     assert rc == 0
     assert nudges.load_pref(K(nudges, 70)).muted is False
-    # Second forget reports the absence rather than erroring.
-    rc2 = nudge_cli.main(["forget"])
+    # Second clear reports the absence rather than erroring.
+    rc2 = nudge_cli.main(["clear"])
     assert rc2 == 0
     assert "no nudge file" in capsys.readouterr().out
 

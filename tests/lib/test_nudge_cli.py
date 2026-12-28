@@ -3,7 +3,7 @@
 CLI entry-point layer: mock at the `gh pr view` subprocess boundary (the
 transport `_infer_pr_number` shells out to). `tests/lib/test_nudges.py`
 already covers the underlying `nudges` behaviour (mute/unmute/list/status/
-forget) and stubs `_infer_pr_number` itself for its own tests — so the real
+clear) and stubs `_infer_pr_number` itself for its own tests — so the real
 gh-fallback subprocess path was never exercised. This file fills that gap
 plus a routing smoke test for every subcommand.
 """
@@ -139,7 +139,7 @@ def test_mute_rejects_invalid_duration(capsys):
 
 
 @pytest.mark.parametrize(
-    "verb", ["mute", "unmute", "snooze", "wake", "status", "forget"]
+    "verb", ["mute", "unmute", "snooze", "wake", "status", "clear"]
 )
 def test_per_pr_commands_take_no_pr_number(verb, capsys):
     with pytest.raises(SystemExit) as exc:
@@ -475,7 +475,7 @@ def test_a_merged_parent_is_not_a_chain(capsys):
         (["wake"], "_cmd_wake"),
         (["list"], "_cmd_list"),
         (["status"], "_cmd_status"),
-        (["forget"], "_cmd_forget"),
+        (["clear"], "_cmd_clear"),
     ],
 )
 def test_subcommand_routes_to_expected_handler(argv, func_name, monkeypatch):
