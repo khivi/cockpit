@@ -38,9 +38,9 @@ paths:
 
 ### `z` snooze
 
-- `z` writes `NudgePref.snoozed` plus three wake snapshots from the cached payload, resolved via `_cache_repo_name`, because the config `name` matches no file.
+- `z` writes `NudgePref.snoozed` plus three wake snapshots from a live `gh.fetch_wake_snapshot`, falling back to the cached payload resolved via `_cache_repo_name`, because the config `name` matches no file.
 - Keep mute and snooze as separate fields, **never** one tri-state, or the CLI's mute would self-clear. `z` clears any mute it lands on.
-- `cycle.py::_resolve_prefs` wakes a snooze on review activity (`wake_on`, from `total_from_others` not `unaddressed`), new work (`nudge_issue` differs from `wake_nudge`, non-empty), or a push to a PR I review (`head_oid` differs from `wake_head`, `not PR.mine` only). An empty snapshot wakes nothing.
+- `cycle.py::_resolve_prefs` wakes a snooze on review activity (`wake_on`, from `total_from_others` not `unaddressed`), new work (`nudge_issue` differs from `wake_nudge`, non-empty, confirmed by a live fetch because a CI rerun leaves the cached issue stale), or a push to a PR I review (`head_oid` differs from `wake_head`, `not PR.mine` only). An empty snapshot wakes nothing.
 - **Do not** fold `head_oid` into `wake_signature`, which my own PRs share. **Do not** give the snooze a time-based `until`.
 - A stacked chain snoozes and wakes as one unit: the pressed row's direction applies to every member (`app._apply_snooze`), membership comes from `worktree_table.chain_paths` read on the main thread in `action_snooze_row` (see Shared rules), and the wake half is `cycle.py::_wake_chains`. `cockpit nudge snooze` stays per-PR. **Do not** give the snoozed row a glyph to fix a half-snoozed chain.
 - A bare `cockpit nudge snooze` warns (`nudge_cli._warn_split_chain`). The tip comes from `stacks.py::chain_tip`. **Do not** re-derive a chain in `nudge_cli.py`. The warning fails silent on an absent cache.

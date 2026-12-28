@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
-import inspect
 import json
 import os
 import time
@@ -376,11 +375,31 @@ def _autoclose_merged(tmp_path):
     return teardown_mock
 
 
-@pytest.mark.covers("teardown.mute-holds~2")
-def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path):
-    # No prefs parameter means no mute or snooze can reach the autoclose decision.
-    assert "prefs" not in inspect.signature(cycle._maybe_autoclose).parameters
-    _autoclose_merged(tmp_path).assert_called_once()
+@pytest.mark.covers("teardown.prefs-do-not-hold~1")
+@pytest.mark.parametrize(
+    "pref",
+    [None, NudgePref(muted=True), NudgePref(snoozed=True, wake_on="0|")],
+    ids=["no-pref", "muted", "snoozed"],
+)
+def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path, pref):
+    wt_path = tmp_path / "repo-feat"
+    wt_path.mkdir()
+    pr = _pr("khivi/feat")
+    ctx = dataclasses.replace(
+        _stub_repo_cycle(tmp_path),
+        wts=[Worktree(path=wt_path, branch="khivi/feat", dirty_count=0)],
+        prs=[pr],
+        merged_branches={"khivi/feat": "deadbeef"},
+        prefs={} if pref is None else {pr.number: pref},
+    )
+    with (
+        patch.object(cycle, "_teardown_worktree") as teardown_mock,
+        patch.object(cycle, "is_ancestor", return_value=True),
+        patch.object(cycle, "has_unique_commits", return_value=False),
+        patch.object(cycle, "_reap_branch_refs"),
+    ):
+        cycle._reconcile_worktree_lifecycle(ctx, dry=False)
+    teardown_mock.assert_called_once()
 
 
 def _autoclose_with_session(tmp_path, reason):
@@ -6611,6 +6630,24 @@ def test_resolve_prefs_wakes_a_snooze_when_new_work_appears(tmp_path):
     assert prefs[7].snoozed is False
     assert prefs[7].wake_nudge == ""
     save.assert_called_once()
+
+
+def test_resolve_prefs_keeps_a_snooze_when_the_cached_issue_is_already_cleared(
+    tmp_path,
+):
+    # The cache still holds a CI failure a rerun cleared (a rerun leaves
+    # `updatedAt` alone), and the snooze baseline was read live as "".
+    pr = _snooze_pr()
+    pr.ci = "failed:2"
+    pref = NudgePref(snoozed=True, wake_on=cycle.wake_signature(0, ""), wake_nudge="")
+    with (
+        patch.object(cycle, "_load_nudge_pref", return_value=pref),
+        patch.object(cycle, "save_pref") as save,
+        patch.object(cycle, "fetch_wake_snapshot", return_value={"nudge": ""}),
+    ):
+        prefs = cycle._resolve_prefs("acme", [pr], tmp_path)
+    assert prefs[7].snoozed is True
+    save.assert_not_called()
 
 
 def test_resolve_prefs_keeps_a_snooze_set_on_top_of_an_existing_issue(tmp_path):

@@ -29,7 +29,7 @@
 - [teardown.autoclose-unfetched-head~1] Given a merged PR head missing from
   the local repo, the slow tick fetches it from origin by SHA. A worktree at
   or behind that head then autocloses.
-- [teardown.mute-holds~2] Given a clean worktree whose PR merged, autoclose
+- [teardown.prefs-do-not-hold~1] Given a clean worktree whose PR merged, autoclose
   tears it down whether the PR is muted, snoozed or has no pref. Only
   `git worktree lock` holds it.
 - [teardown.busy-defers~1] Given a clean worktree whose PR merged, autoclose
