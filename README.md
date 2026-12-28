@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/khivi/cockpit/actions/workflows/ci.yml/badge.svg)](https://github.com/khivi/cockpit/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A change lives in four places at once — a git worktree, a GitHub PR, a ticket, and usually a Slack thread — and nothing joins them but you. Cockpit is that join: a terminal UI with one row per change, showing all four live (CI, reviews, comments, dirty state, ticket status) and driven by keystroke.
+**Run ten Claude Code sessions without losing track of them.** Cockpit gives each session its own git worktree and keeps one row per change in a terminal UI. Each row shows the session, its GitHub PR, CI, reviews and ticket, live. The rows are sorted by whose turn it is, so the session that needs you is on top. [cockpit.khivi.com](https://cockpit.khivi.com)
 
 ![cockpit watch — every worktree, workspace, and PR in one table](docs/cockpit-tui.png)
 
-It orchestrates *context*, not agents. Cockpit doesn't plan work, split it up, or decide anything — you do that. What it takes off you is the clerical half of working on several things at once: which worktree that PR was cut from, which one is dirty, which review is waiting on you, which ticket nobody moved. The terminal in each worktree is running `claude`, but that's one more thing the row carries, not the thing being managed.
+Each change lives in four places at once: a git worktree, a GitHub PR, a ticket and often a Slack thread. Nothing joins them but you. Cockpit is that join. It coordinates *context*, not agents. It doesn't plan work, split it up or decide anything; you do that. It takes the clerical half of parallel work off you: which worktree that PR came from, which one is dirty, which review waits on you, which ticket nobody moved.
 
 It works in both directions. Point `cockpit new` at any one of the four — a branch name, `#42`, `PE-1234`, a Slack permalink — and it materialises the rest: worktree cut, terminal opened in it, PR picked up when it appears, ticket linked. The row then keeps itself true, re-derived every cycle from git + GitHub + your terminal backend — nothing is stored, so nothing drifts — until the PR merges and it tears the row down.
 
