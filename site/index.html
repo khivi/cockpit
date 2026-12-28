@@ -175,12 +175,6 @@ cockpit setup</pre>
     <span><a href="https://github.com/khivi/cockpit">github.com/khivi/cockpit</a> · <a href="https://github.com/khivi/cockpit/releases">Releases</a></span>
   </footer>
 </div>
-<script>
-document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{
-  try{await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);b.textContent='COPIED';b.dataset.done=''}
-  catch{b.textContent='SELECT IT'}
-  setTimeout(()=>{b.textContent='COPY';delete b.dataset.done},2000)
-}));
-</script>
+<script src="copy.js" defer></script>
 </body>
 </html>
