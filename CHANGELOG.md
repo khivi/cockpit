@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.3](https://github.com/khivi/cockpit/compare/v6.2.2...v6.2.3) (2026-12-28)
+
+
+### Documentation
+
+* record ACP-driven agents as closed unbuilt ([#762](https://github.com/khivi/cockpit/issues/762)) ([c67da4d](https://github.com/khivi/cockpit/commit/c67da4d74ee17a837460874d1bbe7bc57c7aa30c))
+
 ## [6.2.2](https://github.com/khivi/cockpit/compare/v6.2.1...v6.2.2) (2026-12-28)
 
 
