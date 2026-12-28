@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.0.0](https://github.com/khivi/cockpit/compare/v5.3.0...v6.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* `cockpit nudge forget` is now `cockpit nudge clear`. A muted PR's merged worktree now autocloses; `cockpit nudge lock` is the only hold.
+
+### Bug Fixes
+
+* rename nudge forget to clear, and stop mute holding merged worktrees ([#751](https://github.com/khivi/cockpit/issues/751)) ([bad2c2f](https://github.com/khivi/cockpit/commit/bad2c2f2e89f3890c42ac2b23a4554dd06df5d1d))
+* snooze snapshots live PR state so a just-posted review cannot wake it ([#750](https://github.com/khivi/cockpit/issues/750)) ([e462c02](https://github.com/khivi/cockpit/commit/e462c0270bf769e67fe7c62753efa22e78080472))
+
 ## [5.3.0](https://github.com/khivi/cockpit/compare/v5.2.1...v5.3.0) (2026-12-23)
 
 
