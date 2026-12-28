@@ -11,7 +11,7 @@ The site is the static files in `site/`. Netlify publishes that folder and nothi
 
 1. **Netlify:** do this only once `netlify.toml` is on `main`. Without it, an empty publish directory serves the repo root, source included. Leave Base directory empty in the UI: Netlify looks for `netlify.toml` in it. Add new site › Import an existing project › GitHub. Install the Netlify GitHub app on `khivi/cockpit` only. Production branch: `main`. Leave the build settings empty; `netlify.toml` sets them.
 2. **Netlify:** Deploy previews: set to "Don't deploy". Branch deploys: none. Domain management › Add `cockpit.khivi.com`.
-3. **DNS, in `khivi/website`:** add `CNAME("cockpit", "<site-name>.netlify.app.", CF_PROXY_ON)` to `infra/cloudflare/dnsconfig.js`, next to the `photos` record. It overrides the `*` wildcard. Run `./cloudflare.sh dns preview`, then `dns push`, then `verify`.
+3. **DNS, in `khivi/website`:** add `CNAME("cockpit", "<site-name>.netlify.app.")` to `infra/cloudflare/dnsconfig.js`, next to the `photos` record. Keep it DNS-only, with no `CF_PROXY_ON`: Netlify must see its own address to verify the domain and issue the certificate. A proxied record returns Cloudflare error 526. The record overrides the `*` wildcard. Run `./cloudflare.sh dns preview`, then `dns push`, then `verify`. Trust `verify` over `dig`: a network that intercepts port 53 can return the old wildcard answer.
 4. **First deploy:** trigger a deploy from the Netlify UI, or push to `main`. Wait for Netlify's certificate.
 5. **Check signed out:** `https://cockpit.khivi.com/`, a missing page (the 404), and the headers (`curl -sI https://cockpit.khivi.com/ | grep -i content-security`).
 6. **Repo homepage:** `gh repo edit khivi/cockpit --homepage https://cockpit.khivi.com`.
