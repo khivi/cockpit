@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.1](https://github.com/khivi/cockpit/compare/v6.2.0...v6.2.1) (2026-12-28)
+
+
+### Documentation
+
+* the cockpit.khivi.com DNS record is DNS-only, not proxied ([#757](https://github.com/khivi/cockpit/issues/757)) ([899bb46](https://github.com/khivi/cockpit/commit/899bb466a6be399294e6ac8f4bdc88bbe1a3dce1))
+
 ## [6.2.0](https://github.com/khivi/cockpit/compare/v6.1.0...v6.2.0) (2026-12-28)
 
 
