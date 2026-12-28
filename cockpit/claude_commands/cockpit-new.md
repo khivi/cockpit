@@ -44,8 +44,8 @@ how this session arrived at the goal, and anything about unrelated topics
 worked on here. Mark any claim this session assumed rather than checked as
 unverified, so it is not inherited as fact. Never carry a credential, token or
 personal data — the text is stored on disk and becomes the new session's first
-turn; name the env var instead of its value. 5–12 lines, and one honest line
-beats padding when there is little to hand over.
+turn; name the env var instead of its value. One honest line beats padding
+when there is little to hand over.
 
 **`--context '<text>'` scopes the hand-over, it does not replace it.** The text
 is what the caller knows the new workspace needs: keep it verbatim, then add
