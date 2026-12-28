@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.0](https://github.com/khivi/cockpit/compare/v6.0.0...v6.1.0) (2026-12-28)
+
+
+### Features
+
+* cockpit watch --setup runs setup before the daemon ([#753](https://github.com/khivi/cockpit/issues/753)) ([6b4ff7e](https://github.com/khivi/cockpit/commit/6b4ff7e1657572e60d6f0f018f7b4fb611480efa))
+
 ## [6.0.0](https://github.com/khivi/cockpit/compare/v5.3.0...v6.0.0) (2026-12-28)
 
 
