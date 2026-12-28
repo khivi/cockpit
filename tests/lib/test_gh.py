@@ -1509,3 +1509,41 @@ def test_list_open_pr_heads_skips_null_nodes():
     pages = [_page(nodes)]
     with patch("cockpit.lib.gh._graphql", side_effect=pages):
         assert list_open_pr_heads("o", "n") == [OpenPRHead(1, "coworker/a", "coworker")]
+
+
+@pytest.mark.covers("nudge.snooze-live~1")
+def test_fetch_wake_snapshot_reads_the_live_pr(monkeypatch):
+    from cockpit.lib.gh import fetch_wake_snapshot
+
+    node = _full_pr_node(
+        state="OPEN", reviewDecision="CHANGES_REQUESTED", author={"login": "vishal"}
+    )
+    seen: dict = {}
+
+    def fake_graphql(query, variables, host):
+        seen.update(query=query, variables=variables, host=host)
+        return {"data": {"repository": {"pullRequest": node}}}
+
+    monkeypatch.setattr("cockpit.lib.gh.repo_identity", lambda d: ("o", "n", "ghe.x"))
+    monkeypatch.setattr("cockpit.lib.gh._graphql", fake_graphql)
+    monkeypatch.setattr("cockpit.lib.gh.self_user_for_host", lambda h: "khivi")
+    assert fetch_wake_snapshot(Path("/x"), 683) == {
+        "total": 0,
+        "review": "CHANGES_REQUESTED",
+        "nudge": "",
+        "headRefOid": "cafef00d",
+    }
+    assert "pullRequest(number: 683)" in seen["query"]
+    assert seen["variables"] == {"owner": "o", "name": "n"}
+    assert seen["host"] == "ghe.x"
+
+
+@pytest.mark.covers("nudge.snooze-live~1")
+def test_fetch_wake_snapshot_is_none_when_gh_cannot_answer(monkeypatch):
+    from cockpit.lib.gh import fetch_wake_snapshot
+
+    def boom(_d):
+        raise RuntimeError("gh repo view failed")
+
+    monkeypatch.setattr("cockpit.lib.gh.repo_identity", boom)
+    assert fetch_wake_snapshot(Path("/x"), 683) is None

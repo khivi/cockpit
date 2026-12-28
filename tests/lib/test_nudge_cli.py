@@ -209,6 +209,7 @@ def _patched_snooze_collaborators(**overrides):
         "_resolve_pr": lambda verb: (7, "acme", "acme__7"),
         "load_pref": lambda key: NudgePref(),
         "current_branch": lambda cwd: "feature",
+        "fetch_wake_snapshot": lambda cwd, pr: None,
         "find_pr_payload_for_cwd": lambda cwd, branch: {
             "total": 3,
             "review": "APPROVED",
@@ -240,6 +241,35 @@ def test_snooze_stamps_wake_signature_and_kicks_daemon():
     assert saved_pref.wake_head == "cafe"
     restamp_pref.assert_called_once()
     kick_running.assert_called_once_with(quiet=True)
+
+
+@pytest.mark.covers("nudge.snooze-live~1")
+def test_snooze_snapshots_live_state_over_a_stale_cache():
+    # The cache still says REVIEW_REQUIRED from before my own review; snapshotting
+    # it made the next tick read my review as new activity and wake the snooze.
+    from cockpit.lib.nudges import wake_signature
+
+    live = {"total": 2, "review": "CHANGES_REQUESTED", "nudge": "", "headRefOid": "b0"}
+    with (
+        patch.multiple(
+            nudge_cli,
+            **_patched_snooze_collaborators(
+                fetch_wake_snapshot=lambda cwd, pr: live,
+                find_pr_payload_for_cwd=lambda cwd, branch: {
+                    "total": 2,
+                    "review": "REVIEW_REQUIRED",
+                    "headRefOid": "a0",
+                },
+            ),
+        ),
+        patch.object(nudge_cli, "save_pref") as save_pref,
+        patch.object(nudge_cli, "restamp_pref"),
+        patch.object(nudge_cli, "kick_running"),
+    ):
+        nudge_cli._cmd_snooze(Namespace())
+    saved = save_pref.call_args[0][1]
+    assert saved.wake_on == wake_signature(2, "CHANGES_REQUESTED")
+    assert saved.wake_head == "b0"
 
 
 def test_snooze_clears_an_existing_mute():

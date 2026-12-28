@@ -38,7 +38,7 @@ from pathlib import Path
 
 from .cache import find_pr_payload_for_cwd, load_pr_payloads_by_branch, restamp_pref
 from .daemon_signal import kick_running
-from .gh import repo_nwo
+from .gh import fetch_wake_snapshot, repo_nwo
 from .git import _git, current_branch, worktree_root
 from .nudges import (
     NudgePref,
@@ -225,7 +225,11 @@ def _cmd_snooze(_args: argparse.Namespace) -> int:
     was_snoozed = pref.snoozed
     cwd = _worktree_cwd()
     branch = current_branch(cwd)
-    payload = (find_pr_payload_for_cwd(cwd, branch) if branch else None) or {}
+    payload = (
+        fetch_wake_snapshot(cwd, pr)
+        or (find_pr_payload_for_cwd(cwd, branch) if branch else None)
+        or {}
+    )
     pref.snoozed = True
     # Re-snoozing an already-snoozed PR re-arms deliberately: it is the only
     # gesture that re-stamps the cells and kicks the daemon, so it has to stay
