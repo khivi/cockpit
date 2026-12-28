@@ -234,3 +234,12 @@
   missed nudge does), and honour `workspace_cwds(include_self=False)` or the daemon
   respawns itself and nothing survives to finish the job. (Was `docs/respawn.md`,
   deleted 2026-08-24.)
+
+- **ACP-driven agents** (from comparing pane-ade, 2026-12-28) — drive sessions over the
+  Agent Client Protocol (JSON-RPC over stdio) instead of Claude Code hooks, the
+  statusLine and typed nudges, so Codex or Gemini could run in a worktree. Not
+  building it. An ACP agent runs headless under the client, so cockpit would have to
+  become the chat UI and give up the real Claude Code TUI in a cmux workspace, its
+  slash commands, and features an adapter may lag behind. Reopen only if non-Claude
+  agents in worktrees become a goal; even then, per-agent hook equivalents in a
+  terminal keep cmux and are cheaper.
