@@ -25,6 +25,7 @@ Slack thread. Cockpit joins them, so you stop keeping track of them yourself.
 ## The dashboard
 
 Run `cockpit watch`. You get one row per change, across every repo you've registered.
+Add `--setup` to re-run `cockpit setup` before the dashboard starts.
 
 ![cockpit watch — every worktree, workspace, and PR in one table](docs/cockpit-tui.png)
 

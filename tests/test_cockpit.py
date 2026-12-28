@@ -557,6 +557,35 @@ def test_setup_reset_tears_down_and_resets_use_cship(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--watch", "--setup"], ["setup", "watch"]),
+        (["--watch"], ["watch"]),
+    ],
+)
+def test_watch_with_setup_runs_setup_then_the_daemon(
+    tmp_path, monkeypatch, argv, expected
+):
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    cockpit = _reload_cockpit()
+    calls: list[str] = []
+    monkeypatch.setattr(cockpit, "_run_setup", lambda _a: calls.append("setup"))
+    monkeypatch.setattr(cockpit, "_build_state", lambda _dry: {})
+
+    def fake_watch(*_a: object) -> int:
+        calls.append("watch")
+        return 0
+
+    monkeypatch.setattr(cockpit, "_watch", fake_watch)
+    monkeypatch.setattr(cockpit, "repin_interpreter_if_stale", lambda: None)
+    monkeypatch.setattr(cockpit, "claude_integration_present", lambda: False)
+    assert cockpit.main(argv) == 0
+    assert calls == expected
+
+
+@pytest.mark.parametrize(
     ("tool", "edits_cmux_config"),
     [("cmux", True), ("limux", False), ("none", False)],
 )

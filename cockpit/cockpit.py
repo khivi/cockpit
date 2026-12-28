@@ -13,6 +13,7 @@ Per cycle, for every repo registered in $COCKPIT_HOME/config.json:
 Modes:
   --watch         long-running daemon (Textual TUI); SIGUSR1 kicks a cycle
   --setup         re-run statusLine + Claude Code hooks/commands setup, then exit
+  --watch --setup run setup, then the daemon
 
 Sibling entry points (each script does one job):
   cockpit/statusline.py   statusLine shim — pipes Claude Code's stdin to cship
@@ -665,20 +666,41 @@ def _report_backend() -> None:
         print(f"workspace backend: {tool}")
 
 
+def _run_setup(args: argparse.Namespace) -> None:
+    if args.reset:
+        teardown_claude_integration()
+        save_config_value("use_cship", False)
+        print("reset: cleared prior setup — configuring fresh.")
+    _maybe_enable_statusline(install_deps=args.install_deps)
+    install_cship_default_config()
+    install_starship_default_config()
+    install_cship_statusline_if_configured(_statusline_command())
+    install_claude_hooks()
+    install_claude_commands()
+    if is_cmux():
+        disable_native_pr_row()
+    _report_backend()
+    if not load_config().get("use_cship"):
+        print(
+            "tip: enable the footer statusline any time by re-running "
+            "`cockpit setup` (or `cockpit setup --install-deps`)."
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument(
+    p.add_argument(
         "--watch",
         action="store_true",
         help="Run as a daemon. Tick rates come from config "
         "(slow_poll_interval_seconds + fast_poll_interval_seconds).",
     )
-    g.add_argument(
+    p.add_argument(
         "--setup",
         action="store_true",
-        help="Re-run setup only (cship.toml + starship.toml + statusLine + "
-        "Claude hooks + Claude commands), then exit. Interactive on a TTY.",
+        help="Re-run setup (cship.toml + starship.toml + statusLine + "
+        "Claude hooks + Claude commands), then exit, or with --watch start "
+        "the daemon. Interactive on a TTY.",
     )
     p.add_argument(
         "--install-deps",
@@ -709,6 +731,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     p = build_parser()
     args = p.parse_args(argv)
+    if not (args.watch or args.setup):
+        p.error("one of the arguments --watch --setup is required")
 
     require_git()
     require_gh()
@@ -717,25 +741,12 @@ def main(argv: list[str] | None = None) -> int:
     preflight(load_config(), for_setup=args.setup)
 
     if args.setup:
-        if args.reset:
-            teardown_claude_integration()
-            save_config_value("use_cship", False)
-            print("reset: cleared prior setup — configuring fresh.")
-        _maybe_enable_statusline(install_deps=args.install_deps)
-        install_cship_default_config()
-        install_starship_default_config()
-        install_cship_statusline_if_configured(_statusline_command())
-        install_claude_hooks()
-        install_claude_commands()
-        if is_cmux():
-            disable_native_pr_row()
-        _report_backend()
-        if not load_config().get("use_cship"):
-            print(
-                "tip: enable the footer statusline any time by re-running "
-                "`cockpit setup` (or `cockpit setup --install-deps`)."
-            )
-        return 0
+        _run_setup(args)
+        if not args.watch:
+            return 0
+        # Setup may have just installed cship/starship or the backend, so the
+        # daemon-only checks preflight skipped for setup run now.
+        preflight(load_config())
 
     if args.watch:
         # Heal a stale `{python}` pin left by a `brew upgrade` before rendering.
@@ -770,8 +781,6 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         state = _build_state(args.dry)
         return _watch(state, slow_secs, fast_secs)
-    # The mutually-exclusive group is required, so setup/watch are the only
-    # paths; both return above.
     return 0
 
 
