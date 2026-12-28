@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.4](https://github.com/khivi/cockpit/compare/v6.2.3...v6.2.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* address Entire review findings on merged PRs ([#764](https://github.com/khivi/cockpit/issues/764)) ([16408f5](https://github.com/khivi/cockpit/commit/16408f54d1ed15e18c72f7044f14e3fda4fa9c86))
+
 ## [6.2.3](https://github.com/khivi/cockpit/compare/v6.2.2...v6.2.3) (2026-12-28)
 
 
