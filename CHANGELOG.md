@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.2.2](https://github.com/khivi/cockpit/compare/v6.2.1...v6.2.2) (2026-12-28)
+
+
+### Documentation
+
+* drop the 5-12 line cap from the cockpit-new hand-over rule ([9898ee5](https://github.com/khivi/cockpit/commit/9898ee5287316d44c3ab1c8b61e959953886da0b))
+* drop the 5–12 line cap from the cockpit-new hand-over rule ([#759](https://github.com/khivi/cockpit/issues/759)) ([9898ee5](https://github.com/khivi/cockpit/commit/9898ee5287316d44c3ab1c8b61e959953886da0b))
+
 ## [6.2.1](https://github.com/khivi/cockpit/compare/v6.2.0...v6.2.1) (2026-12-28)
 
 
