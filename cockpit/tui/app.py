@@ -2314,7 +2314,8 @@ class CockpitApp(App[None]):
         # Silences the nudge like a mute AND sinks the row into the sidebar's
         # trailing `snoozed` fold — but expires on an *event*, not a clock. Both
         # wake snapshots (review activity + the PR's current actionable issue)
-        # are read from the daemon's cached PR payload (no `gh` here), and the
+        # come from a live `fetch_wake_snapshot` (the cached payload is only the
+        # fallback when gh can't answer), and the
         # slow tick clears the snooze as soon as the live PR disagrees with
         # either (`cycle._resolve_prefs`).
         #

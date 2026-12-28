@@ -585,6 +585,35 @@ def test_watch_with_setup_runs_setup_then_the_daemon(
     assert calls == expected
 
 
+def test_watch_with_setup_prints_each_startup_warning_once(
+    tmp_path, monkeypatch, capsys
+):
+    """The shared warnings run in the pre-setup preflight only; the post-setup
+    pass is just the daemon-only checks setup had skipped."""
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    cockpit = _reload_cockpit()
+    import cockpit.lib.preflight as pf
+
+    daemon_runs: list[str] = []
+    monkeypatch.setattr(
+        pf, "_validate_workspace_backend", lambda: daemon_runs.append("b")
+    )
+    monkeypatch.setattr(
+        pf, "_warn_unauthenticated_hosts", lambda _c: daemon_runs.append("h")
+    )
+    monkeypatch.setattr(cockpit, "_run_setup", lambda _a: None)
+    monkeypatch.setattr(cockpit, "_build_state", lambda _dry: {})
+    monkeypatch.setattr(cockpit, "_watch", lambda *_a: 0)
+    monkeypatch.setattr(cockpit, "repin_interpreter_if_stale", lambda: None)
+    monkeypatch.setattr(cockpit, "claude_integration_present", lambda: False)
+    assert cockpit.main(["--watch", "--setup"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("no workspace tool on PATH") == 1
+    assert sorted(daemon_runs) == ["b", "h"]
+
+
 @pytest.mark.parametrize(
     ("tool", "edits_cmux_config"),
     [("cmux", True), ("limux", False), ("none", False)],

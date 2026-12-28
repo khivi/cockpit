@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Static HTML/CSS in `site/`, no build step, deployed to GitHub Pages by a workflow.
+Static HTML/CSS in `site/`, no build step, published by Netlify (`netlify.toml`, `docs/site-publishing.md`).
 
 ## Users
 
@@ -61,7 +61,7 @@ Name: Cockpit (command `cockpit`). Voice: plain, direct, honest about trade-offs
 
 ## Evidence on Hand
 
-`docs/cockpit-tui.png` (1999x1357 TUI screenshot). README and FEATURES.md copy and terminal
+`docs/cockpit-tui.png` (2000x1450 TUI screenshot). README and FEATURES.md copy and terminal
 snippets. No testimonials, star counts, user numbers or benchmarks: do not fabricate any.
 
 ## Product Principles

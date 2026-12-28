@@ -128,6 +128,7 @@ from cockpit.lib.gh import (
     OpenPRHead,
     branch_dismisses_stale_reviews,
     fetch_merged_branches,
+    fetch_wake_snapshot,
     head_is_foreign,
     is_dependabot,
     list_open_pr_heads,
@@ -1653,7 +1654,20 @@ def _repo_name_color(repo_entry: dict) -> Colorizer:
     return CMUX_COLOR_ANSI.get(repo_entry.get("sidebar_color") or "", bold)
 
 
-def _resolve_prefs(repo_name: str, prs: list[PR]) -> dict[int, NudgePref]:
+def _live_nudge(repo_path: Path | None, pr: PR) -> str | None:
+    """The PR's issue as GitHub says now, or the cached one when there is no repo
+    to ask. The cache can hold a CI failure a rerun already cleared (a rerun does
+    not move `updatedAt`), while the snooze baseline was read live. None when gh
+    cannot answer."""
+    if repo_path is None:
+        return pr.nudge_issue
+    live = fetch_wake_snapshot(repo_path, pr.number)
+    return None if live is None else str(live.get("nudge") or "")
+
+
+def _resolve_prefs(
+    repo_name: str, prs: list[PR], repo_path: Path | None = None
+) -> dict[int, NudgePref]:
     """Load every PR's nudge pref for this cycle, waking any expired snooze.
 
     A snooze (TUI `z`) says "I've read this — come back when it's my turn
@@ -1700,7 +1714,9 @@ def _resolve_prefs(repo_name: str, prs: list[PR]) -> dict[int, NudgePref]:
             if pref.wake_on != wake_signature(pr.total_from_others, pr.review_decision):
                 reason = "review activity"
             elif pr.nudge_issue and pr.nudge_issue != pref.wake_nudge:
-                reason = pr.nudge_issue
+                live = _live_nudge(repo_path, pr)
+                if live and live != pref.wake_nudge:
+                    reason = live
             elif (
                 not pr.mine
                 and pref.wake_head
@@ -1886,7 +1902,7 @@ def _prepare_cycle(
     # Resolve nudge prefs once per cycle — the single point of mute-state I/O.
     # Everything downstream (write_pr_cache, write_worktree_pr_cache, apply_pills,
     # status_pills) reads from this dict. See AGENTS.md "PR cache writers".
-    prefs = _resolve_prefs(f"{owner}/{name}", prs)
+    prefs = _resolve_prefs(f"{owner}/{name}", prs, repo_path)
     mine = sum(1 for pr in prs if pr.author == self_user)
     coworker_relevant = len(prs) - mine
     feature_wts = [w for w in wts if w.branch not in MAIN_BRANCHES]

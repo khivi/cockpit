@@ -376,7 +376,7 @@ def _autoclose_merged(tmp_path):
     return teardown_mock
 
 
-@pytest.mark.covers("teardown.mute-holds~2")
+@pytest.mark.covers("teardown.prefs-do-not-hold~1")
 def test_autoclose_tears_down_regardless_of_nudge_prefs(tmp_path):
     # No prefs parameter means no mute or snooze can reach the autoclose decision.
     assert "prefs" not in inspect.signature(cycle._maybe_autoclose).parameters
@@ -6611,6 +6611,24 @@ def test_resolve_prefs_wakes_a_snooze_when_new_work_appears(tmp_path):
     assert prefs[7].snoozed is False
     assert prefs[7].wake_nudge == ""
     save.assert_called_once()
+
+
+def test_resolve_prefs_keeps_a_snooze_when_the_cached_issue_is_already_cleared(
+    tmp_path,
+):
+    # The cache still holds a CI failure a rerun cleared (a rerun leaves
+    # `updatedAt` alone), and the snooze baseline was read live as "".
+    pr = _snooze_pr()
+    pr.ci = "failed:2"
+    pref = NudgePref(snoozed=True, wake_on=cycle.wake_signature(0, ""), wake_nudge="")
+    with (
+        patch.object(cycle, "_load_nudge_pref", return_value=pref),
+        patch.object(cycle, "save_pref") as save,
+        patch.object(cycle, "fetch_wake_snapshot", return_value={"nudge": ""}),
+    ):
+        prefs = cycle._resolve_prefs("acme", [pr], tmp_path)
+    assert prefs[7].snoozed is True
+    save.assert_not_called()
 
 
 def test_resolve_prefs_keeps_a_snooze_set_on_top_of_an_existing_issue(tmp_path):

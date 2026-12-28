@@ -79,7 +79,7 @@ from cockpit.lib.config import (
 from cockpit.lib.daemon import reassert_pidfile
 from cockpit.lib.gh import gh_self_user, require_gh
 from cockpit.lib.git import Worktree, require_git, worktrees
-from cockpit.lib.preflight import preflight
+from cockpit.lib.preflight import preflight, preflight_daemon_checks
 from cockpit.lib.tool import is_cmux
 from cockpit.orchestrators.cycle import cycle_all, restore_trailing_folds
 from cockpit.orchestrators.ticket_inbox import active_ids as active_ticket_ids
@@ -746,7 +746,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         # Setup may have just installed cship/starship or the backend, so the
         # daemon-only checks preflight skipped for setup run now.
-        preflight(load_config())
+        preflight_daemon_checks(load_config())
 
     if args.watch:
         # Heal a stale `{python}` pin left by a `brew upgrade` before rendering.

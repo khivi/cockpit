@@ -821,30 +821,10 @@ def preflight(cfg: dict, *, for_setup: bool = False) -> None:
 
     _warn_cockpit_not_on_path()
 
-    # `cockpit setup` may be about to install cship/starship (interactive opt-in
-    # or --install-deps), so it must not hard-fail on their absence here.
-    if not for_setup and cfg.get("use_cship"):
-        _cship_install = {
-            "cship": "curl -fsSL https://cship.dev/install.sh | bash  (macOS + Linux)",
-            "starship": "https://starship.rs",
-        }
-        for binary in CSHIP_BINARIES:
-            if shutil.which(binary) is None:
-                _die(
-                    f"use_cship=true but `{binary}` is not on PATH. "
-                    f"Install it — {_cship_install.get(binary, binary)} — "
-                    "or turn the footer off with `cockpit setup --reset`, "
-                    "which clears the statusLine too (a hand-edit to "
-                    "use_cship=false leaves it wired to a shim that needs "
-                    "cship)."
-                )
-
     validate_config(cfg)
     _warn_sync_conflicts()
     _warn_legacy_runtime_state()
     _warn_unresolvable_base(cfg)
-    if not for_setup:
-        _warn_unauthenticated_hosts(cfg)
 
     if cfg.get("tool", "auto") == "auto":
         resolved = resolve_tool()
@@ -867,7 +847,29 @@ def preflight(cfg: dict, *, for_setup: bool = False) -> None:
                 flush=True,
             )
 
-    # Daemon-only: `cockpit setup` may be about to install/upgrade the backend,
-    # and the two probe subprocesses shouldn't ride every non-daemon entry.
     if not for_setup:
-        _validate_workspace_backend()
+        preflight_daemon_checks(cfg)
+
+
+def preflight_daemon_checks(cfg: dict) -> None:
+    """Checks `cockpit setup` skips: it may be about to install cship/starship
+    or the backend. `main` reruns them alone after setup, so the shared
+    warnings in `preflight` are not repeated."""
+    if cfg.get("use_cship"):
+        _cship_install = {
+            "cship": "curl -fsSL https://cship.dev/install.sh | bash  (macOS + Linux)",
+            "starship": "https://starship.rs",
+        }
+        for binary in CSHIP_BINARIES:
+            if shutil.which(binary) is None:
+                _die(
+                    f"use_cship=true but `{binary}` is not on PATH. "
+                    f"Install it — {_cship_install.get(binary, binary)} — "
+                    "or turn the footer off with `cockpit setup --reset`, "
+                    "which clears the statusLine too (a hand-edit to "
+                    "use_cship=false leaves it wired to a shim that needs "
+                    "cship)."
+                )
+
+    _warn_unauthenticated_hosts(cfg)
+    _validate_workspace_backend()
