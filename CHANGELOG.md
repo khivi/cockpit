@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.0](https://github.com/khivi/cockpit/compare/v6.1.0...v6.2.0) (2026-12-28)
+
+
+### Features
+
+* landing page at cockpit.khivi.com ([#755](https://github.com/khivi/cockpit/issues/755)) ([6331659](https://github.com/khivi/cockpit/commit/6331659b43ad5775c880fbecdae150e83f277162))
+
 ## [6.1.0](https://github.com/khivi/cockpit/compare/v6.0.0...v6.1.0) (2026-12-28)
 
 
