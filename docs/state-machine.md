@@ -197,7 +197,7 @@ flowchart TD
   C["Worktree / workspace cleanup"] --> K{"state?"}
 
   K -->|"MERGED / branch gone"| AC{"autoclose<br/>blockers?"}
-  AC -->|"dirty · locked · open PR (reused branch) · muted ·<br/>draft · ci≠green · unaddressed"| SK["skip (log reason),<br/>keep worktree"]
+  AC -->|"dirty · locked · open PR (reused branch) ·<br/>draft · ci≠green · unaddressed"| SK["skip (log reason),<br/>keep worktree"]
   AC -->|"clean & merged"| TD["teardown(worktree_path=…):<br/>workspace → worktree → branch* → cache<br/>(re-reads dirty at removal)"]
 
   K -->|"no open PR"| OP["orphan: pills only<br/>(no nudge, no close)"]

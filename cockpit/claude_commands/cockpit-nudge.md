@@ -1,6 +1,6 @@
 ---
-description: "Inspect or change cockpit's nudge mutes/snoozes for a PR (mute, unmute, snooze, wake, list, status, forget, lock, unlock)."
-argument-hint: "mute|unmute|snooze|wake|list|status|forget|lock|unlock [--until 2h] [--reason ...]"
+description: "Inspect or change cockpit's nudge mutes/snoozes for a PR (mute, unmute, snooze, wake, list, status, clear, lock, unlock)."
+argument-hint: "mute|unmute|snooze|wake|list|status|clear|lock|unlock [--until 2h] [--reason ...]"
 allowed-tools: Bash(cockpit nudge:*)
 disable-model-invocation: true
 ---
@@ -31,7 +31,7 @@ Reference (see `cockpit nudge --help` for the full list):
 - `wake` — clear a snooze early.
 - `list` — show currently muted PRs.
 - `status` — show mute / snooze / last-nudge state for one PR.
-- `forget` — delete the PR's nudge file, clearing the rate-limit timer
+- `clear` — delete the PR's nudge file, clearing the rate-limit timer
   along with the mute.
 - `lock [--reason ...]` / `unlock` — `git worktree lock`/`unlock` the cwd's
   worktree. A locked worktree shows 🔒 and close refuses it. Takes no PR.
@@ -40,7 +40,7 @@ Every per-PR command acts on the current branch's PR; there is no PR argument.
 When it can't be inferred, run it from the PR's worktree or use the dashboard.
 The TUI's `m` (mute) and `z` (snooze) cover the same prefs on the
 cursor row — this is the shell route, and the only one offering `list`,
-`status` and `forget`. Run it from inside the PR's worktree: `snooze`/`wake`
+`status` and `clear`. Run it from inside the PR's worktree: `snooze`/`wake`
 read the cached PR snapshot for the cwd to build the wake signature.
 
 Unlike `z`, these are per-PR: on a stacked PR they write only this branch's PR
