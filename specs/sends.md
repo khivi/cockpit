@@ -106,6 +106,9 @@
 - [nudge.wake-signature~1] `wake_signature` takes exactly `total_from_others`
   and `review_decision`. A head oid cannot change it without becoming a
   parameter. Its output is sensitive to both parameters.
+- [nudge.snooze-live~1] Given a cached PR payload older than GitHub's review
+  state, a snooze records the live state. The next tick does not wake it. When
+  gh cannot answer, the snapshot comes from the cached payload.
 - [nudge.chain-snooze~1] Given `z` pressed on a chain member below the tip,
   the app writes the pref of every member with the direction of the pressed
   row. The write includes wake snapshots. Membership comes from the render's

@@ -100,7 +100,13 @@ from cockpit.lib.config import (
 from cockpit.lib.daemon import release_pidfile
 from cockpit.lib.daemon_signal import enqueue
 from cockpit.lib.events import watch_workspace_events
-from cockpit.lib.gh import PR, head_is_foreign, repo_nwo, self_user_for_host
+from cockpit.lib.gh import (
+    PR,
+    fetch_wake_snapshot,
+    head_is_foreign,
+    repo_nwo,
+    self_user_for_host,
+)
 from cockpit.lib.git import (
     Worktree,
     log_since,
@@ -2276,7 +2282,11 @@ class CockpitApp(App[None]):
             # the nwo (`_cache_repo_name`). Keying by the label misses every file,
             # so `wake_on` would be built from an empty payload ("0|") and the very
             # next slow tick would wake the snooze it just set.
-            payload = find_pr_payload(wt.branch, self._cache_repo_name(repo)) or {}
+            payload = (
+                fetch_wake_snapshot(wt.path, pr)
+                or find_pr_payload(wt.branch, self._cache_repo_name(repo))
+                or {}
+            )
             pref.snoozed = True
             pref.wake_on = wake_signature(
                 int(payload.get("total") or 0), str(payload.get("review") or "")

@@ -51,6 +51,8 @@ def _isolate(monkeypatch, tmp_path):
     # `f` asks gh who owns a payload-less head; never reach real gh.
     monkeypatch.setattr("cockpit.tui.app.head_is_foreign", lambda *_a: False)
     monkeypatch.setattr("cockpit.tui.app.self_user_for_host", lambda _h: "me")
+    # `z` snapshots live PR state; tests that care re-patch it.
+    monkeypatch.setattr("cockpit.tui.app.fetch_wake_snapshot", lambda *_a: None)
     # `_cache_repo_name` shells out to `gh repo view` for the PR-cache key; stub
     # it so no test hits the network (the nwo tests re-patch with their own).
     monkeypatch.setattr("cockpit.tui.app.repo_nwo", lambda p: ("acme", Path(p).name))
@@ -4651,3 +4653,36 @@ def test_tick_output_is_neutralized_before_the_log_and_overlay():
     )
     line = q.get_nowait()
     assert "\x1b]" not in line and "\x1b[33m" in line
+
+
+@pytest.mark.covers("nudge.snooze-live~1")
+async def test_snooze_snapshots_live_state_over_a_stale_cache(monkeypatch, tmp_path):
+    from cockpit.lib.nudges import NudgePref
+
+    app, _ = _make_app()
+    repo = {"name": "beta", "path": str(tmp_path)}
+    wt = Worktree(path=tmp_path / "wt", branch="feat")
+    saved: dict[str, NudgePref] = {}
+    monkeypatch.setattr(
+        "cockpit.tui.app.find_pr_payload",
+        lambda *a, **k: {"total": 2, "review": "REVIEW_REQUIRED"},
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.fetch_wake_snapshot",
+        lambda path, pr: {"total": 2, "review": "CHANGES_REQUESTED", "headRefOid": "b0"}
+        if (path, pr) == (wt.path, 683)
+        else None,
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.save_pref", lambda key, pref: saved.__setitem__(key, pref)
+    )
+    monkeypatch.setattr(
+        app, "_resolve_row_pref", lambda p, verb: (repo, wt, 683, "k", NudgePref())
+    )
+    monkeypatch.setattr(app, "_notify", lambda *a, **k: None)
+    monkeypatch.setattr(app, "call_from_thread", lambda fn, *a, **k: None)
+
+    CockpitApp._toggle_snooze.__wrapped__(app, str(wt.path))  # type: ignore[attr-defined]
+
+    assert saved["k"].wake_on == "2|CHANGES_REQUESTED"
+    assert saved["k"].wake_head == "b0"

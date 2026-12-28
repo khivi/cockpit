@@ -1378,3 +1378,32 @@ def list_relevant_prs(
     return _one_pr_per_branch(
         [cache[num][0] for num in light_by_number if num in cache]
     )
+
+
+def fetch_wake_snapshot(repo_dir: Path, number: int) -> dict | None:
+    """One PR's live wake fields, payload-shaped (`total`, `review`, `nudge`,
+    `headRefOid`), or None when gh cannot answer.
+
+    A snooze must snapshot what GitHub says now: the cached payload can predate a
+    review the user just posted, and the next tick would read that review as new
+    activity and wake the snooze it just set."""
+    try:
+        owner, name, host = repo_identity(repo_dir)
+        data = _graphql(
+            "query ($owner: String!, $name: String!) { repository(owner: $owner, "
+            f"name: $name) {{ pullRequest(number: {int(number)}) {{ {_PR_FIELDS} }} }} }}",
+            {"owner": owner, "name": name},
+            host,
+        )
+    except (RuntimeError, json.JSONDecodeError):
+        return None
+    node = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
+    pr = _pr_from_node(node, self_user_for_host(host)) if node else None
+    if pr is None:
+        return None
+    return {
+        "total": pr.total_from_others,
+        "review": pr.review_decision,
+        "nudge": pr.nudge_issue,
+        "headRefOid": pr.head_oid or "",
+    }
