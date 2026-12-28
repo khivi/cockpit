@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cockpit: run many Claude Code sessions without losing track</title>
+<meta name="description" content="A terminal dashboard with one row per change: git worktree, Claude Code session, GitHub PR and ticket, live. It tells you which session needs you.">
+<meta property="og:title" content="Cockpit: ten Claude sessions, one drawer">
+<meta property="og:description" content="One row per change: worktree, Claude session, PR and ticket, sorted by whose turn it is.">
+<meta property="og:image" content="https://cockpit.khivi.com/cockpit-tui.png">
+<meta property="og:url" content="https://cockpit.khivi.com/">
+<meta name="theme-color" content="#2e1b0e">
+<link rel="preload" href="fonts/young-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <span>cockpit</span>
+    <nav aria-label="Primary">
+      <a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md">Guide</a>
+      <a href="https://github.com/khivi/cockpit">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="drawer">
+      <span class="plate" aria-hidden="true">COCKPIT</span>
+      <div class="hero">
+        <div>
+          <h1>Ten Claude sessions. One drawer.</h1>
+          <p class="lede">Run a Claude Code session in every git worktree. Cockpit keeps one card per change, with its PR, CI, reviews and ticket, and pulls up the one that needs you.</p>
+          <div class="card guide">
+            <span class="tab">START HERE</span>
+            <div class="cmd"><code id="install">brew install cockpit</code><button class="copy" type="button" data-copy="install">COPY</button></div>
+            <p class="also">First <code>brew tap khivi/cockpit</code>, then <code>cockpit setup</code> and <code>cockpit watch</code>. <a href="#install-all">Other ways</a></p>
+          </div>
+        </div>
+
+        <div>
+          <div class="fan" aria-label="Example session cards">
+            <article class="card hot">
+              <span class="stamp">YOUR TURN</span><span class="flag" aria-hidden="true"></span>
+              <div class="head">khivi/fix-login</div>
+              <div class="rule"></div>
+              #417 · <span class="state red">CI failing</span> · 2 open threads<br>
+              session idle at its prompt, nudged<br>
+              <span class="see">see also: PE-1234 · Slack thread</span>
+            </article>
+            <article class="card back c3">
+              <div class="head">khivi/search-index</div><div class="rule"></div>
+              #409 · waiting on a reviewer
+            </article>
+            <article class="card back c2">
+              <div class="head">khivi/billing-retry</div><div class="rule"></div>
+              #412 · <span class="state green">CI passing</span> · approved
+            </article>
+            <article class="card back c1">
+              <div class="head">review: #405 add rate limits</div><div class="rule"></div>
+              coworker PR · review drafted, not posted
+            </article>
+            <div class="empty">empty slot: cockpit new &lt;anything&gt;</div>
+          </div>
+        </div>
+      </div>
+      <p class="synthetic">Example cards. Branches and numbers are made up.</p>
+    </div>
+
+    <section aria-labelledby="real">
+      <h2 id="real">In your terminal, it's a table</h2>
+      <p class="intro">Every repo you register, one row per change, sorted by whose turn it is. Rows are re-read from git, GitHub and your terminal every cycle. Nothing is stored, so nothing drifts.</p>
+      <figure class="shot">
+        <img src="cockpit-tui.png" width="2000" height="1450" loading="lazy" alt="cockpit watch: a table of worktrees grouped by repo, each row showing branch, PR number, CI, review state and ticket.">
+        <figcaption>cockpit watch with demo repos and people. f focuses a session, p opens the PR, a sends it a line.</figcaption>
+      </figure>
+    </section>
+
+    <section aria-labelledby="how">
+      <h2 id="how">What it does for each card</h2>
+      <p class="intro">Cockpit does the clerical half of parallel work. You still plan, read diffs and merge.</p>
+      <div class="index">
+        <article class="card">
+          <span class="tab">START</span>
+          <h3>One argument starts anything</h3>
+          <div>
+            <p>Give it a branch, a PR, an issue, a ticket, a Slack link or a failed CI run. It cuts the worktree, opens a terminal there and briefs Claude.</p>
+<pre>cockpit new PE-1234
+cockpit new '#42'
+cockpit new https://…slack.com/archives/…</pre>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#starting-work-one-argument-any-source">Starting work</a></span>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tab">NUDGE</span>
+          <h3>Red CI gets fixed while you're elsewhere</h3>
+          <div>
+            <p>When your PR has failing CI, open review threads or a conflict, cockpit tells that worktree's session what to fix. Only when it is idle at its prompt. Never mid-turn, never at a permission prompt, and only for your own PRs.</p>
+            <p><code>m</code> mutes a PR. <code>z</code> snoozes it until someone else acts.</p>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#the-nudge">The nudge</a></span>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tab">BROADCAST</span>
+          <h3>One line to every idle session</h3>
+          <div>
+<pre>cockpit broadcast /compact</pre>
+            <p>Busy sessions and ones at a permission prompt are skipped and listed.</p>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#reaching-every-session-at-once">Broadcast</a></span>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tab">TICKETS</span>
+          <h3>Tickets move on merge</h3>
+          <div>
+            <p>Linear, Jira, GitHub Issues and Trello appear on the card, plus an inbox of work you haven't started.</p>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#tickets">Tickets</a></span>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tab">REVIEW</span>
+          <h3>A review waiting on each coworker PR</h3>
+          <div>
+            <p>Turn on <code>review_prs</code> and a review agent drafts one per coworker PR. Nothing is posted without you.</p>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#reviewing-your-teams-prs">Reviewing</a></span>
+          </div>
+        </article>
+        <article class="card">
+          <span class="tab">CLOSE</span>
+          <h3>Closing refuses to lose work</h3>
+          <div>
+            <p><code>c</code> closes a worktree and its terminal, but not while it holds unpushed or uncommitted work. Merged PRs clean themselves up.</p>
+            <span class="see"><a href="https://github.com/khivi/cockpit/blob/main/FEATURES.md#closing-up">Closing up</a></span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="limits">
+      <h2 id="limits">What it won't do</h2>
+      <p class="intro">Cockpit takes the bookkeeping off you. It doesn't take the judgment.</p>
+      <ul class="limits">
+        <li><b>Review is still on you.</b> Ten rows means ten diffs to read. Five to ten live rows is realistic.</li>
+        <li><b>It doesn't orchestrate agents.</b> No planning, splitting or assigning. If you want an overnight queue, this is the wrong tool.</li>
+        <li><b>A nudged agent may take shortcuts.</b> Red CI at 2am gets fixed, sometimes by weakening a test. Read what it did.</li>
+        <li><b>It doesn't post for you.</b> No auto-approvals, auto-comments or auto-merges.</li>
+        <li><b>You bring the terminal.</b> It drives cmux on macOS or limux on Linux. Without one, the table still works.</li>
+        <li><b>It doesn't phone home.</b> It talks to git, <code>gh</code>, your terminal and your tracker.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="install-all" class="close">
+      <div>
+        <h2 id="install-all">Open the drawer</h2>
+        <p class="intro">Needs git 2.30+, an authenticated <code>gh</code> and Claude Code. MIT licensed.</p>
+      </div>
+      <div>
+        <div class="card">
+          <div class="head">Homebrew</div><div class="rule"></div>
+<pre>brew tap khivi/cockpit
+brew trust khivi/cockpit
+brew install cockpit
+cockpit setup</pre>
+        </div>
+        <div class="card">
+          <div class="head">Any platform, Python 3.12+</div><div class="rule"></div>
+<pre>pipx install cmux-cockpit
+cockpit setup</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>cockpit · MIT</span>
+    <span><a href="https://github.com/khivi/cockpit">github.com/khivi/cockpit</a> · <a href="https://github.com/khivi/cockpit/releases">Releases</a></span>
+  </footer>
+</div>
+<script src="copy.js" defer></script>
+</body>
+</html>
