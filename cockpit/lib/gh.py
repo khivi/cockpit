@@ -985,7 +985,7 @@ def _unaddressed(pr_node: dict, pr_author: str) -> tuple[int, int]:
 _DECISION_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 
 
-def _review_decision(pr_node: dict, pr_author: str) -> str:
+def _review_decision(pr_node: dict, pr_author: str, only_reviewer: str = "") -> str:
     """GitHub's `reviewDecision`, derived from the reviews when it reports none.
 
     GitHub returns a **null** decision on PRs that carry a real approval —
@@ -1000,7 +1000,19 @@ def _review_decision(pr_node: dict, pr_author: str) -> str:
     which the review list alone can express. Like GitHub's own decision, the
     fallback ignores reviewers who cannot push: on a public repo anyone can
     submit a review.
+
+    `only_reviewer` (the `self_approval_only` config on a PR I review) replaces
+    all of that with that login's own latest verdict, reported decision included.
     """
+    if only_reviewer:
+        mine = [
+            r.get("state")
+            for r in pr_node["reviews"]["nodes"]
+            if ((r.get("author") or {}).get("login")) == only_reviewer
+            and r.get("state") in _DECISION_STATES
+        ]
+        last = mine[-1] if mine else ""
+        return last if last in ("APPROVED", "CHANGES_REQUESTED") else "REVIEW_REQUIRED"
     reported = pr_node.get("reviewDecision")
     if reported:
         return str(reported)
@@ -1049,7 +1061,9 @@ def _workflow_run(suite: dict) -> tuple[tuple, int] | None:
     return (workflow, wf_run.get("event")), number
 
 
-def _pr_from_node(n: dict, self_user: str = "") -> PR | None:
+def _pr_from_node(
+    n: dict, self_user: str = "", self_approval_only: bool = False
+) -> PR | None:
     author = (n.get("author") or {}).get("login")
     if not author:
         return None
@@ -1116,6 +1130,9 @@ def _pr_from_node(n: dict, self_user: str = "") -> PR | None:
         else:
             ci = "passed"
     unresolved, total = _unaddressed(n, author)
+    # An unknown `self_user` (caller didn't pass one) means we can't prove the
+    # PR is a coworker's, so it keeps the author-mode default.
+    mine = not self_user or author == self_user
     return PR(
         number=n["number"],
         title=n["title"],
@@ -1125,7 +1142,9 @@ def _pr_from_node(n: dict, self_user: str = "") -> PR | None:
         url=n["url"],
         author=author,
         is_draft=n["isDraft"],
-        review_decision=_review_decision(n, author),
+        review_decision=_review_decision(
+            n, author, self_user if self_approval_only and not mine else ""
+        ),
         mergeable=n.get("mergeable") or "UNKNOWN",
         ci=ci,
         unaddressed=unresolved,
@@ -1135,9 +1154,7 @@ def _pr_from_node(n: dict, self_user: str = "") -> PR | None:
         body=n.get("body") or "",
         head_oid=n.get("headRefOid"),
         base=n.get("baseRefName") or "",
-        # An unknown `self_user` (caller didn't pass one) means we can't prove the
-        # PR is a coworker's, so it keeps the author-mode default.
-        mine=not self_user or author == self_user,
+        mine=mine,
         node_id=n.get("id") or "",
         merge_state=n.get("mergeStateStatus") or "",
         can_update_branch=bool(n.get("viewerCanUpdateBranch")),
@@ -1276,6 +1293,7 @@ def _hydrate_stale(
     light_by_number: dict[int, str],
     cache: dict[int, tuple[PR, str]],
     host: str = "",
+    self_approval_only: bool = False,
 ) -> None:
     # PR numbers are ints from prior GraphQL responses; safe to interpolate.
     alias_lines = [
@@ -1291,7 +1309,7 @@ def _hydrate_stale(
     repo = heavy_data["data"]["repository"]
     for i, num in enumerate(stale):
         node = repo.get(f"pr{i}")
-        pr = _pr_from_node(node, self_user) if node else None
+        pr = _pr_from_node(node, self_user, self_approval_only) if node else None
         if pr:
             cache[num] = (pr, light_by_number.get(num, ""))
 
@@ -1346,6 +1364,7 @@ def list_relevant_prs(
     branches: list[str],
     cache: dict[int, tuple[PR, str]] | None = None,
     host: str = "",
+    self_approval_only: bool = False,
 ) -> list[PR]:
     """My open PRs (by author search) + newest PR for each local worktree
     branch (any state — OPEN, MERGED, or CLOSED), at most one per head branch.
@@ -1371,7 +1390,16 @@ def list_relevant_prs(
         cache = {}
     stale = _identify_stale(light_by_number, cache)
     if stale:
-        _hydrate_stale(owner, name, self_user, stale, light_by_number, cache, host)
+        _hydrate_stale(
+            owner,
+            name,
+            self_user,
+            stale,
+            light_by_number,
+            cache,
+            host,
+            self_approval_only=self_approval_only,
+        )
     for num in list(cache):
         if num not in light_by_number:
             del cache[num]
@@ -1380,7 +1408,9 @@ def list_relevant_prs(
     )
 
 
-def fetch_wake_snapshot(repo_dir: Path, number: int) -> dict | None:
+def fetch_wake_snapshot(
+    repo_dir: Path, number: int, self_approval_only: bool = False
+) -> dict | None:
     """One PR's live wake fields, payload-shaped (`total`, `review`, `nudge`,
     `headRefOid`), or None when gh cannot answer.
 
@@ -1398,7 +1428,11 @@ def fetch_wake_snapshot(repo_dir: Path, number: int) -> dict | None:
     except (RuntimeError, json.JSONDecodeError):
         return None
     node = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
-    pr = _pr_from_node(node, self_user_for_host(host)) if node else None
+    pr = (
+        _pr_from_node(node, self_user_for_host(host), self_approval_only)
+        if node
+        else None
+    )
     if pr is None:
         return None
     return {

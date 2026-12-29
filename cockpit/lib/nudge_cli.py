@@ -37,6 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .cache import find_pr_payload_for_cwd, load_pr_payloads_by_branch, restamp_pref
+from .config import self_approval_only
 from .daemon_signal import kick_running
 from .gh import fetch_wake_snapshot, repo_nwo
 from .git import _git, current_branch, worktree_root
@@ -226,7 +227,7 @@ def _cmd_snooze(_args: argparse.Namespace) -> int:
     cwd = _worktree_cwd()
     branch = current_branch(cwd)
     payload = (
-        fetch_wake_snapshot(cwd, pr)
+        fetch_wake_snapshot(cwd, pr, self_approval_only())
         or (find_pr_payload_for_cwd(cwd, branch) if branch else None)
         or {}
     )

@@ -113,6 +113,7 @@ from cockpit.lib.config import (
     linear_team_keys,
     review_command,
     review_external,
+    self_approval_only,
     stable_python,
     ticket_close_on_merge,
     trello_api_key,
@@ -1869,7 +1870,13 @@ def _prepare_cycle(
     branches = sorted({w.branch for w in wts if w.branch not in MAIN_BRANCHES})
     try:
         prs = list_relevant_prs(
-            owner, name, self_user, branches, cache=pr_cache, host=host
+            owner,
+            name,
+            self_user,
+            branches,
+            cache=pr_cache,
+            host=host,
+            self_approval_only=self_approval_only(cfg),
         )
     except RuntimeError as e:
         print(

@@ -126,6 +126,7 @@
   },
   "use_cship": false,
   "use_slack": false,
+  "self_approval_only": false,
   "tool": "auto",
   "theme": "dark",
   "tui_theme": "textual-dark",

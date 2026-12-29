@@ -499,6 +499,9 @@ session, already reviewing it when you arrive.
 - **Someone else's PR never runs its own hooks.** A session on a PR you didn't author
   ignores that branch's `.claude/` settings and hooks. This also covers `cockpit new`
   on a coworker's PR without `--review`.
+- **Approved means you approved.** Set `"self_approval_only": true` and a coworker's PR
+  shows approved only once your own review approves it. Another reviewer's approval
+  leaves it waiting on you.
 - **Keep tools off everywhere.** List permission rules in `deny_tools`, such as
   `["mcp__slack"]`, globally or per repo. Every session cockpit starts denies them.
 

@@ -49,6 +49,14 @@
   only reviews from an owner, member or collaborator. A stranger's approval or
   change request never sets the verdict.
 
+- [gh.self-approval-only~1] With `self_approval_only` on, a PR the user does not
+  author reads as approved only when the user's own latest decision review
+  approves it. The user's change request reads as changes requested. Any other
+  reviewer's verdict, and GitHub's reported decision, leave it awaiting review.
+
+- [gh.self-approval-only-scope~1] With `self_approval_only` off, or on the
+  user's own PR, the review decision is GitHub's, unchanged.
+
 - [gh.trusted-commenter~1] On the user's own PR, a thread comment or review
   counts toward `unaddressed` only from an owner, member, collaborator, bot or
   null author. Anyone else's comment is dropped before counting. Their reply

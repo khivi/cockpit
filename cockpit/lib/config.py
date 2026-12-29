@@ -893,6 +893,17 @@ def statusline_hidden(cfg: dict | None = None) -> set[str]:
     return {x.strip() for x in raw if isinstance(x, str) and x.strip()}
 
 
+def self_approval_only(cfg: dict | None = None) -> bool:
+    """Whether a PR I review reads as approved only on my own approval.
+
+    Off (default), a coworker's PR shows GitHub's decision. On, it shows my
+    latest decision review alone: someone else's approval leaves it awaiting me.
+    """
+    if cfg is None:
+        cfg = load_config()
+    return bool(cfg.get("self_approval_only"))
+
+
 def use_slack() -> bool:
     """Whether Slack-thread spawn sources are enabled (default: False).
 
