@@ -42,7 +42,7 @@ def test_mixed_idle_busy_reports_skipped_and_still_sends(monkeypatch, capsys):
         lambda *, include_self=False: _cwds("workspace:idle", "workspace:busy"),
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         if ref == "workspace:idle":
             return True
         skips["workspace:busy"] = "mid-turn"
@@ -66,7 +66,7 @@ def test_dry_run_sends_nothing(monkeypatch, capsys):
     )
     calls = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         calls.append((ref, message, dry, tag))
         return False  # nudge_if_idle always returns False under dry=True
 
@@ -94,7 +94,7 @@ def test_dry_run_counts_eligible_from_the_skip_set_not_the_return(monkeypatch, c
         ),
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         if ref == "workspace:c":
             skips[ref] = "parked"
         return False  # dry: nothing is ever actually sent
@@ -122,7 +122,7 @@ def test_skips_grouped_by_reason_largest_first(monkeypatch, capsys):
         "workspace:4": "parked",
     }
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         skips[ref] = reasons[ref]
         return False
 
@@ -166,7 +166,7 @@ def test_message_passed_through_verbatim(monkeypatch):
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         seen.append(message)
         return True
 
@@ -215,7 +215,7 @@ def test_repo_scopes_the_fan_out_to_that_repos_worktrees(monkeypatch, tmp_path, 
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         seen.append(ref)
         return True
 
@@ -335,7 +335,7 @@ def test_repo_dry_run_reports_the_scoped_denominator(monkeypatch, tmp_path, caps
         },
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         if ref == "workspace:root":
             skips[ref] = "mid-turn"
         return False
@@ -404,7 +404,6 @@ def test_nudge_called_with_broadcast_tag(monkeypatch):
             tag="broadcast",
             skips={},
             ttl=broadcast.ASK_TTL,
-            uuid=None,
         )
     ]
 
@@ -535,7 +534,7 @@ def _busy_worktree(monkeypatch, tmp_path, reason):
         lambda *, include_self=False: {"workspace:a": target},
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         skips[ref] = reason
         return False
 
@@ -561,7 +560,7 @@ def test_plain_text_is_sent_behind_the_marker(monkeypatch):
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None):
         seen.append(message)
         return True
 
@@ -640,75 +639,3 @@ def test_worktree_lists_a_busy_session_as_skipped_without_the_mod(
     assert "queued until idle" not in out
     assert "mid-turn (1): workspace:a" in out
     assert not deliver.all_entries()
-
-
-def test_n_ref_broadcast_lists_workspaces_once(monkeypatch):
-    """The fan-out resolves every ref's uuid in one `workspace.list`, and
-    each send gets its own."""
-    import json
-
-    from cockpit.lib import cmux as cmux_mod
-
-    refs = ["workspace:1", "workspace:2", "workspace:3"]
-    monkeypatch.setattr(
-        broadcast, "workspace_cwds", lambda *, include_self=False: _cwds(*refs)
-    )
-    monkeypatch.setattr(cmux_mod.tool, "is_limux", lambda: False)
-    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
-    monkeypatch.setattr(broadcast, "_mod_queue", lambda: True)
-    listings: list[tuple] = []
-
-    def fake_cmux(*args, **kw):
-        listings.append(args)
-        return json.dumps(
-            {"workspaces": [{"ref": r, "id": f"U-{i}"} for i, r in enumerate(refs)]}
-        )
-
-    monkeypatch.setattr(cmux_mod, "cmux", fake_cmux)
-    seen: dict[str, str | None] = {}
-
-    def fake_nudge(ref, message, *, uuid=None, **k):
-        seen[ref] = uuid
-        return True
-
-    monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
-
-    assert broadcast.main(["/compact"]) == 0
-
-    assert len(listings) == 1
-    assert seen == {"workspace:1": "U-0", "workspace:2": "U-1", "workspace:3": "U-2"}
-
-
-def test_broadcast_without_the_mod_lists_no_workspaces(monkeypatch):
-    """Without the mod nothing queues, so the typed sends need no uuid and the
-    fan-out makes no `workspace.list` call."""
-    import json
-
-    from cockpit.lib import cmux as cmux_mod
-
-    refs = ["workspace:1", "workspace:2", "workspace:3"]
-    monkeypatch.setattr(
-        broadcast, "workspace_cwds", lambda *, include_self=False: _cwds(*refs)
-    )
-    monkeypatch.setattr(cmux_mod.tool, "is_limux", lambda: False)
-    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
-    monkeypatch.setattr(broadcast, "_mod_queue", lambda: False)
-    listings: list[tuple] = []
-
-    def fake_cmux(*args, **kw):
-        listings.append(args)
-        return json.dumps({"workspaces": []})
-
-    monkeypatch.setattr(cmux_mod, "cmux", fake_cmux)
-    seen: dict[str, str | None] = {}
-
-    def fake_nudge(ref, message, *, uuid=None, **k):
-        seen[ref] = uuid
-        return True
-
-    monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
-
-    assert broadcast.main(["/compact"]) == 0
-
-    assert not [a for a in listings if a[:2] == ("rpc", "workspace.list")]
-    assert seen == {r: None for r in refs}

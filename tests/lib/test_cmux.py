@@ -3953,21 +3953,6 @@ def test_route_cmux_lookup_failure_is_queued_not_typed(monkeypatch):
     assert cmux_mod._route("workspace:1") == ""
 
 
-def test_nudge_given_a_uuid_skips_the_workspace_lookup():
-    with (
-        patch("cockpit.lib.cmux.cmux", return_value=_idle_status_lines()),
-        patch("cockpit.lib.cmux.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux._mod_queue", return_value=True),
-        patch("cockpit.lib.cmux.workspace_uuid") as uuid_of,
-        patch("cockpit.lib.cmux.deliver.entries", return_value=[]),
-        patch("cockpit.lib.cmux.deliver.enqueue", return_value="p") as enqueue,
-    ):
-        assert nudge_if_idle("workspace:1", "fix CI", tag="t", uuid="U-9") is True
-
-    uuid_of.assert_not_called()
-    assert enqueue.call_args.args[0] == "U-9"
-
-
 @pytest.mark.covers("spawn.seed-undelivered~1")
 @pytest.mark.parametrize("orphan", [False, True])
 @pytest.mark.parametrize("delivered", [True, False])

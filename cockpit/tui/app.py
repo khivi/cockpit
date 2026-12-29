@@ -65,7 +65,6 @@ from cockpit.lib.cmux import (
     LOOP_ICON,
     LOOP_KEY,
     CmuxUnavailable,
-    _mod_queue,
     cmux,
     cmux_close_workspace_best_effort,
     fan_out_text,
@@ -82,7 +81,6 @@ from cockpit.lib.cmux import (
     workspace_cwds,
     workspace_is_idle,
     workspace_names,
-    workspace_uuids,
 )
 from cockpit.lib.config import (
     COCKPIT_HOME,
@@ -1266,8 +1264,6 @@ class CockpitApp(App[None]):
         # Marked here, not in the draft, so a retry marks it once.
         sent_text = fan_out_text(text)
         skips: dict[str, str] = {}
-        # Only a queued send reads the uuid; the typed path never looks one up.
-        uuids = workspace_uuids(refs) if is_cmux() and _mod_queue() else {}
         sent = sum(
             1
             for ref in refs
@@ -1277,7 +1273,6 @@ class CockpitApp(App[None]):
                 tag=tag,
                 skips=skips,
                 ttl=ASK_TTL,
-                uuid=uuids.get(ref),
             )
         )
         # A busy session's miss is queued rather than left for a retry, and so

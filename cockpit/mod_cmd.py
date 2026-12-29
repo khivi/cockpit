@@ -205,12 +205,12 @@ def footer(cwd: str, sid: str) -> dict:
     from cockpit.lib.cache import _SGR_RE, cwd_cache, read_text
     from cockpit.lib.config import mod_toasts, statusline_hidden
     from cockpit.lib.gh import ACTION_TEXT
-    from cockpit.lib.git import find_worktree_root
+    from cockpit.lib.git import worktree_root
 
     # SGR colour plus OSC 8 link sequences; only `short` and `action` draw plain text.
     _ANSI = re.compile(_SGR_RE.pattern + r"|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)")
     base = Path(cwd)
-    root = find_worktree_root(base) if base.is_dir() else None
+    root = worktree_root(base) if base.is_dir() else None
     hidden = statusline_hidden()
     values: dict[str, str] = {}
     for name in LINE1_FIELDS + LINE2_FIELDS:

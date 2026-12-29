@@ -50,10 +50,8 @@ import os
 import sys
 from pathlib import Path
 
-from cockpit.lib import tool
 from cockpit.lib.cmux import (
     CmuxUnavailable,
-    _mod_queue,
     fan_out_text,
     nudge_if_idle,
     queue_delivery,
@@ -61,7 +59,6 @@ from cockpit.lib.cmux import (
     rest_pending,
     skip_summary,
     workspace_cwds,
-    workspace_uuids,
 )
 from cockpit.lib.config import load_config
 from cockpit.lib.deliver import ASK_TTL
@@ -178,8 +175,6 @@ def main(argv: list[str] | None = None) -> int:
 
     text = fan_out_text(args.message)
     skips: dict[str, str] = {}
-    # Only a queued send reads the uuid; the typed path never looks one up.
-    uuids = workspace_uuids(refs) if tool.is_cmux() and _mod_queue() else {}
     sent = sum(
         1
         for ref in refs
@@ -190,7 +185,6 @@ def main(argv: list[str] | None = None) -> int:
             tag="broadcast",
             skips=skips,
             ttl=ASK_TTL,
-            uuid=uuids.get(ref),
         )
     )
 

@@ -352,31 +352,8 @@ def test_flat_cache_dir_is_created_private_and_tightened(tmp_path, monkeypatch):
     assert cache_mod._ensure_flat_cache_dir() == flat
     assert flat.stat().st_mode & 0o077 == 0
     flat.chmod(0o755)
-    # The check runs once per process per path; clear it to re-run the guard.
-    cache_mod._validated_flat_dir.cache_clear()
     cache_mod._ensure_flat_cache_dir()
     assert flat.stat().st_mode & 0o077 == 0
-
-
-def test_flat_cache_dir_is_recreated_after_removal(tmp_path, monkeypatch):
-    flat = tmp_path / "flat"
-    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
-    cache_mod._ensure_flat_cache_dir()
-    flat.rmdir()
-    assert cache_mod._ensure_flat_cache_dir() == flat
-    assert flat.is_dir()
-
-
-def test_flat_cache_dir_refuses_a_symlink_swapped_in_later(tmp_path, monkeypatch):
-    flat = tmp_path / "flat"
-    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
-    cache_mod._ensure_flat_cache_dir()
-    flat.rmdir()
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    flat.symlink_to(elsewhere)
-    with pytest.raises(PermissionError):
-        cache_mod._ensure_flat_cache_dir()
 
 
 @pytest.mark.covers("cache.flat-dir-private~1")

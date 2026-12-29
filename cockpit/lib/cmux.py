@@ -880,37 +880,27 @@ def spawn_workspace(name: str, cwd: Path, command: str) -> str | None:
     return wait_for_new_workspace_ref(before)
 
 
-def workspace_uuids(refs: Iterable[str]) -> dict[str, str]:
-    """`{ref: cmux UUID}` for the `refs` the listing can resolve, from ONE
-    `workspace.list` call (a fan-out resolves its refs once, not per ref).
+def workspace_uuid(ref: str) -> str | None:
+    """The cmux UUID of workspace `ref`, or None when it cannot be resolved.
 
     A ref is a `workspace:N` ref or the UUID itself. On limux the UUID is the
-    `workspace:<uuid>` ref's own suffix. Empty on `tool: none` or when the cmux
-    listing cannot answer; an unresolved ref is absent.
+    `workspace:<uuid>` ref's own suffix. None on `tool: none` or when the cmux
+    listing cannot answer.
     """
-    refs = list(refs)
     if tool.is_limux():
-        return {r: u for r in refs if (u := r.removeprefix("workspace:"))}
+        return ref.removeprefix("workspace:") or None
     if not tool.is_cmux():
-        return {}
+        return None
     try:
         data = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
     except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
-        return {}
+        return None
     workspaces = data.get("workspaces", []) if isinstance(data, dict) else []
-    by_key: dict[str, str] = {}
-    for ws in reversed(workspaces):  # first match wins, as a forward scan did
+    for ws in workspaces:  # first match wins
         uuid = ws.get("id")
-        if isinstance(uuid, str):
-            by_key[uuid] = uuid
-            if isinstance(ws.get("ref"), str):
-                by_key[ws["ref"]] = uuid
-    return {r: by_key[r] for r in refs if r in by_key}
-
-
-def workspace_uuid(ref: str) -> str | None:
-    """The cmux UUID of workspace `ref`, or None (see `workspace_uuids`)."""
-    return workspace_uuids([ref]).get(ref)
+        if isinstance(uuid, str) and ref in (uuid, ws.get("ref")):
+            return uuid
+    return None
 
 
 def _mod_queue() -> bool:
@@ -977,7 +967,6 @@ def _route(
     deliver_id: str | None = None,
     *,
     limux: bool = False,
-    uuid: str | None = None,
 ) -> str | None:
     """The one queued vs typed decision: the queue key, or None to type.
 
@@ -985,14 +974,13 @@ def _route(
     only with the mod installed: cmux keys on the workspace UUID, and `""`
     means queued but the lookup failed, so the send fails rather than types.
     limux queues (under the ref's own UUID) only when the caller passes
-    `limux`; nudges, asks and broadcast leave it typed. A fan-out passes the
-    `uuid` it resolved once, which skips the per-ref lookup."""
+    `limux`; nudges, asks and broadcast leave it typed."""
     if deliver_id:
         return deliver_id
     if not _mod_queue():
         return None
     if tool.is_cmux():
-        return uuid or workspace_uuid(ref) or ""
+        return workspace_uuid(ref) or ""
     if limux and tool.is_limux():
         return workspace_uuid(ref)
     return None
@@ -1305,7 +1293,6 @@ def nudge_if_idle(
     skips: dict[str, str] | None = None,
     ttl: float = deliver.NUDGE_TTL,
     on_delivered: Callable[[], None] | None = None,
-    uuid: str | None = None,
 ) -> bool:
     """Queue `message` for workspace `ref` if it's idle and not parked.
 
@@ -1347,9 +1334,6 @@ def nudge_if_idle(
     never stack sends on one session. `record_nudge` and `on_delivered` run once
     the mod takes the entry; an entry that expires runs neither. On limux it is
     typed, and both run at once.
-
-    `uuid` is `ref`'s workspace UUID when a fan-out already resolved it with
-    `workspace_uuids`; without it the lookup runs here.
     """
     if pref_key is not None:
         from . import nudges
@@ -1374,7 +1358,7 @@ def nudge_if_idle(
     has_idle_pill = _has_pill(status_lines, "idle")
     if native == "Idle" and not has_idle_pill and not dry:
         _set_status(ref, "idle", "idle", GREY)
-    route = _route(ref, uuid=uuid)
+    route = _route(ref)
     queued = route is not None
     if route and deliver.pending(route):
         if skips is not None:

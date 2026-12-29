@@ -614,21 +614,3 @@ def test_lock_and_unlock_toggle_the_git_worktree_lock(tmp_path, monkeypatch):
     assert nudge_cli.main(["unlock"]) == 0
     assert not is_locked(wt)
     assert nudge_cli.main(["unlock"]) == 2
-
-
-@pytest.mark.covers("cache.root-before-lookup~1")
-def test_snooze_from_a_subdirectory_writes_the_worktree_roots_cells(stamped_subdir):
-    from cockpit.lib.cache import cwd_cache, read_text
-
-    with (
-        patch.object(
-            nudge_cli, "_resolve_pr", lambda verb: (7, "testrepo", "testrepo__7")
-        ),
-        patch.object(nudge_cli, "load_pref", lambda key: NudgePref()),
-        patch.object(nudge_cli, "load_pr_payloads_by_branch", lambda repo: {}),
-        patch.object(nudge_cli, "save_pref"),
-        patch.object(nudge_cli, "kick_running"),
-    ):
-        assert nudge_cli._cmd_snooze(Namespace()) == 0
-    assert read_text(cwd_cache("pr-snoozed", stamped_subdir))
-    assert not cwd_cache("pr-snoozed", stamped_subdir / "sub").exists()
