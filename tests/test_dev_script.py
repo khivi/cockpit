@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -106,7 +109,7 @@ def _sandbox_config(repo: Path) -> dict:
 
 def test_refuses_setup(fake_repo):
     """`cockpit setup` bakes this worktree's .venv/bin/python into
-    ~/.claude/settings.json and ~/.config/starship.toml — both OUTSIDE the
+    ~/.claude/settings.json — both OUTSIDE the
     sandbox, so COCKPIT_HOME does not contain the damage. It is the one
     irreversible mistake here (the "footer disappeared" bug), so it must be
     refused rather than merely not-suggested."""
@@ -272,3 +275,123 @@ def test_scrub_drops_the_keys_that_actually_start_agents(fake_repo):
 
     assert "fast_skills" not in entry
     assert "slow_skills" not in entry
+
+
+def _worktree_python(repo: Path) -> None:
+    """--claude runs the snippet through this worktree's .venv python, which
+    imports cockpit.lib.config from the worktree. Stand in for the venv with a
+    wrapper around the test interpreter and copy the package in."""
+    shutil.copytree(
+        SCRIPT.parent / "cockpit",
+        repo / "cockpit",
+        ignore=shutil.ignore_patterns("__pycache__", "node_modules"),
+    )
+    venv_bin = repo / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    py = venv_bin / "python"
+    py.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    py.chmod(0o755)
+
+
+def _fake_claude(tmp_path: Path) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "claude"
+    stub.write_text(
+        '#!/bin/sh\nfor a; do echo "ARG:$a"; done\n'
+        'echo "HOME_ENV:$COCKPIT_HOME"\n'
+        'echo "TMPDIR_ENV:$TMPDIR"\n'
+        'echo "RUNTIME_ENV:$COCKPIT_RUNTIME_DIR"\n'
+    )
+    stub.chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+@pytest.mark.covers("dev-script.claude-sandbox~1")
+def test_claude_mode_refuses_without_a_seeded_sandbox(fake_repo, tmp_path, monkeypatch):
+    """--claude reuses the sandbox a running dev daemon owns; with none, the
+    mod would read state nothing writes."""
+    repo, real_home = fake_repo
+    monkeypatch.setenv("PATH", _fake_claude(tmp_path)["PATH"])
+    res = _run(repo, real_home, "--claude")
+    assert res.returncode == 2
+    assert "ARG:" not in res.stdout
+
+
+@pytest.mark.covers("dev-script.claude-sandbox~1")
+def test_claude_mode_refuses_without_the_worktree_venv(
+    fake_repo, tmp_path, monkeypatch
+):
+    """The mod-entry rules are read from this worktree's cockpit.lib.config
+    through its .venv, so a missing venv must refuse, not fall back to python3."""
+    repo, real_home = fake_repo
+    _run(repo, real_home, "--", "--version")
+    monkeypatch.setenv("PATH", _fake_claude(tmp_path)["PATH"])
+
+    res = _run(repo, real_home, "--claude")
+
+    assert res.returncode == 2
+    assert ".venv/bin/python" in res.stderr
+    assert "ARG:" not in res.stdout
+
+
+@pytest.mark.covers("dev-script.claude-sandbox~1")
+def test_claude_mode_loads_this_worktrees_mod_against_the_sandbox(
+    fake_repo, tmp_path, monkeypatch
+):
+    """The session-only --settings must point the mod and COCKPIT_ARGV at this
+    worktree, and the env at the sandbox, without re-seeding it."""
+    repo, real_home = fake_repo
+    _run(repo, real_home, "--", "--version")
+    _worktree_python(repo)
+    marker = repo / ".cockpit-dev" / "cache" / "keep.json"
+    marker.write_text("{}")
+    monkeypatch.setenv("PATH", _fake_claude(tmp_path)["PATH"])
+
+    res = _run(repo, real_home, "--claude", "-c")
+
+    args = [
+        ln.removeprefix("ARG:")
+        for ln in res.stdout.splitlines()
+        if ln.startswith("ARG:")
+    ]
+    assert args[0] == "--settings" and args[2:] == ["-c"]
+    env = json.loads(args[1])["env"]
+    assert env["CLAUDE_CODE_PLUGIN_DIRS"] == f"{repo}/cockpit/mod"
+    assert json.loads(env["COCKPIT_ARGV"])[0] == f"{repo}/.venv/bin/python"
+    sandbox = f"{repo}/.cockpit-dev"
+    assert f"HOME_ENV:{sandbox}" in res.stdout
+    assert f"TMPDIR_ENV:{sandbox}/tmp" in res.stdout
+    assert f"RUNTIME_ENV:{sandbox}/runtime" in res.stdout
+    assert marker.exists()
+
+
+@pytest.mark.covers("dev-script.claude-sandbox~1")
+def test_claude_mode_keeps_other_mods_and_drops_stale_cockpit_mod(
+    fake_repo, tmp_path, monkeypatch
+):
+    """The session-only plugin dirs keep the user's other mods from
+    ~/.claude/settings.json and replace any stale cockpit/mod with this one."""
+    repo, real_home = fake_repo
+    _run(repo, real_home, "--", "--version")
+    _worktree_python(repo)
+    fake_home = tmp_path / "home"
+    (fake_home / ".claude").mkdir(parents=True)
+    (fake_home / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/x/other-mod:/old/cockpit/mod"}}
+        )
+    )
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.delenv("CLAUDE_CODE_PLUGIN_DIRS", raising=False)
+    monkeypatch.setenv("PATH", _fake_claude(tmp_path)["PATH"])
+
+    res = _run(repo, real_home, "--claude")
+
+    args = [
+        ln.removeprefix("ARG:")
+        for ln in res.stdout.splitlines()
+        if ln.startswith("ARG:")
+    ]
+    env = json.loads(args[1])["env"]
+    assert env["CLAUDE_CODE_PLUGIN_DIRS"] == f"/x/other-mod:{repo}/cockpit/mod"

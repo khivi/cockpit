@@ -15,7 +15,15 @@ worktree's build against it.
 ./dev.sh                 # your real repos + a copy of your real PR cache, read-only
 ./dev.sh --empty         # no repos — layout and keybinding work
 ./dev.sh -- nudge list   # any other subcommand, same sandbox
+./dev.sh --claude        # second pane: claude loading this worktree's mod, same sandbox
 ```
+
+`--claude` layers a session-only `--settings` over `~/.claude/settings.json`,
+so the real file is untouched. It needs a seeded sandbox, so start `./dev.sh`
+first. Restarting `./dev.sh` wipes that sandbox and ends a running `--claude`
+session. A pre-mod install's hooks still merge in. The footer's PR cells stay
+empty, because `--dry` skips the republish. Mod slash commands run
+`cockpit new`/`close` directly, bypassing `dev.sh`'s refusals: real git.
 
 `watch` is a Textual TUI and needs a terminal. If you're in a session without
 one, tell the user to run it themselves — suggest they type `! ./dev.sh` so the
@@ -31,7 +39,7 @@ state:
 |---|---|
 | `COCKPIT_HOME` | `config.json`, PR cache |
 | `COCKPIT_RUNTIME_DIR` | `cockpit.pid`, close-request queue — a **separate** variable, because these are machine-local and deliberately do not follow `COCKPIT_HOME` |
-| `TMPDIR` | statusline/starship flat cells (they live in `$TMPDIR/cockpit-cache`, not under `COCKPIT_HOME`) |
+| `TMPDIR` | footer flat cells (they live in `$TMPDIR/cockpit-cache`, not under `COCKPIT_HOME`) |
 | `tool: none` | every cmux write — spawn, close, rename, set-color, workspace-group, `send` |
 | `--dry` | teardown, autoclose, `git branch -D`, tracker writes, spawn, nudge, the fast tick's cmux rename/recolour, and the row keys that reach outside (`n`/`f`/`h`/`a`, which refuse) |
 
@@ -48,7 +56,7 @@ coverage:**
 ## Never run `cockpit setup` from a worktree
 
 `dev.sh` refuses it, exit 2. Setup bakes `sys.executable` — here
-`.venv/bin/python` — into `~/.claude/settings.json` and `~/.config/starship.toml`,
+`.venv/bin/python` — into `~/.claude/settings.json`,
 both *outside* the sandbox. When the worktree is removed, the interpreter goes
 with it and the user's statusline dies. That's the "footer disappeared" bug in
 AGENTS.md's `{python}` pin invariant. The fix is re-running the brew-installed

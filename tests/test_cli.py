@@ -44,9 +44,7 @@ def test_shims_dispatch_despite_being_off_the_usage_line(monkeypatch, sub, capsy
     """The two tuples differ only in what `_usage` advertises — a shim left out
     of `_SUBCOMMANDS` must still route, or every installed settings.json /
     starship.toml command string breaks."""
-    monkeypatch.setattr("cockpit.statusline.main", lambda: 0)
-    monkeypatch.setattr("cockpit.starship.main", lambda argv: 0)
-    monkeypatch.setattr("os.execvp", lambda *a: 0)
+    monkeypatch.setattr("cockpit.mod_cmd.main", lambda argv: 0)
     assert cli.main([sub, "warm"]) == 0
     assert "unknown subcommand" not in capsys.readouterr().err
 
@@ -89,50 +87,22 @@ def test_daemon_subcommands_translate_to_flags(monkeypatch, sub, flag):
     assert seen["argv"] == [flag]
 
 
-def test_statusline_routes_to_statusline_module(monkeypatch):
-    called = []
-
-    def fake():
-        called.append(True)
-        return 0
-
-    monkeypatch.setattr("cockpit.statusline.main", fake)
-    assert cli.main(["statusline"]) == 0
-    assert called == [True]
-
-
-def test_starship_passes_field_with_prog(monkeypatch):
+def test_mod_passes_rest(monkeypatch):
     seen = {}
 
     def fake(argv):
         seen["argv"] = argv
         return 0
 
-    monkeypatch.setattr("cockpit.starship.main", fake)
+    monkeypatch.setattr("cockpit.mod_cmd.main", fake)
+    assert cli.main(["mod", "state", "busy"]) == 0
+    assert seen["argv"] == ["state", "busy"]
+
+
+def test_starship_is_a_silent_retired_shim(capsys):
     assert cli.main(["starship", "model"]) == 0
-    assert seen["argv"] == ["cockpit-starship", "model"]
-
-
-def test_idle_pill_execs_bundled_script(monkeypatch):
-    seen = {}
-
-    def fake_execvp(file, args):
-        seen["file"] = file
-        seen["args"] = args
-
-    monkeypatch.setattr("os.execvp", fake_execvp)
-    assert cli.main(["idle-pill", "prompt"]) == 0
-    assert seen["file"] == "bash"
-    assert seen["args"][0] == "bash"
-    assert seen["args"][1].endswith("cockpit/hooks/cmux-idle-pill.sh")
-    assert seen["args"][2] == "prompt"
-
-
-def test_idle_pill_missing_script_is_not_fatal(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "__file__", "/nonexistent/cli.py")
-    # No os.execvp patch: the missing-script guard must return before exec.
-    assert cli.main(["idle-pill", "stop"]) == 0
-    assert "idle-pill script missing" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == ""
 
 
 def test_nudge_passes_rest(monkeypatch):

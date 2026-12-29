@@ -2,9 +2,10 @@
 
 ## The idle gate
 
-- [send.one-line~1] Given a message with a real newline or the two-character
-  `\n` spelling, the send path collapses it to one line before the send. A
-  plain message passes through untouched.
+- [send.one-line~2] On limux, given a message with a real newline or the
+  two-character `\n` spelling, the typed send collapses it to one line. A
+  plain message passes through untouched. On cmux the queued entry keeps the
+  message whole.
 - [idle-gate.needs-input~1] Given native `Needs input` and no `idle=` pill,
   `nudge_if_idle` refuses the send.
 - [idle-gate.blocked~1] Given a `blocked=` pill, `nudge_if_idle` refuses the
@@ -22,25 +23,98 @@
 - [idle-gate.verdict~1] For every gate case, the verdict of
   `rest_skip_reason` matches whether `nudge_if_idle` would deliver. The display
   caller never disagrees with the decision.
-- [idle-pill.liveness~1] Given `CMUX_WORKSPACE_ID` absent from the id-carrying
-  workspace listing, the hook exits silently. A mere prefix of a live id counts
-  as absent. A live id passes through to the pill write.
-- [idle-pill.blocked~1] Given the `blocked` phase, the hook sets `blocked=`
-  and clears `idle=`. The `prompt` and `stop` phases clear `blocked=`. The
-  `blocked` phase prints nothing to stdout.
-- [idle-pill.blocked-reason~1] The `blocked=` value names the dialog:
-  `question` for `AskUserQuestion`, `plan` for `ExitPlanMode`, else
-  `permission`, including an unparsable payload.
-- [idle-pill.resume~1] The `resume` phase clears `blocked=` when it is up and
-  writes nothing when it is not. It never touches `idle=`.
-- [idle-pill.background~1] Given a `Stop` payload with a running `subagent` or
-  `workflow` background task, the hook clears `idle=`. A running `shell` task
-  or a finished task does not stop the pill write.
-- [idle-pill.builtin~1] Given a `prompt` payload whose first word is a built-in
-  slash command that runs no model turn, the hook leaves `idle=` and `blocked=`
-  in place. Any other prompt, including a custom `/command`, clears both.
-- [idle-pill.isolated-python~1] Run from a cwd holding a planted json module, no phase
-  of the hook imports it. The hook's Python helpers ignore the cwd.
+
+## Delivery
+
+- [deliver.enqueue~2] An entry is written atomically under the workspace's
+  UUID, named by a nanosecond stamp and the writer's pid. It carries
+  `wait_idle`, which holds the entry until the session is idle. A ref with no UUID queues
+  nothing. A `--dry` nudge writes nothing.
+- [deliver.surface-queue~1] A spawn on cmux queues its seed texts under
+  `<workspace-uuid>/<surface-uuid>/` while the new workspace has one surface,
+  else under the workspace's UUID. Pending, confirm and prune see both
+  depths, and a key with `..`, an empty part or a third part is refused.
+- [deliver.pending-gate~1] Given a ref that still holds an entry,
+  `nudge_if_idle` refuses with "delivery pending" and writes no second entry.
+- [deliver.confirm~2] `on_delivered` runs once the mod settles the entry
+  `.done` before its expiry. It never runs for an expired entry the daemon pruned.
+- [deliver.confirm-inflight~2] While the mod's `.sending` claim stands
+  (the entry renamed), `on_delivered` does not run and `nudge_if_idle` still
+  refuses the ref with "delivery pending".
+- [deliver.confirm-stale-sending~2] A `.sending`, `.done` or `.failed` file
+  older than `FAILED_MARKER_TTL` is pruned, and its `on_delivered` never runs.
+  A stale `.sending` is a failed send.
+- [deliver.confirm-failed~1] An entry the mod settled `.failed` is dropped
+  without `on_delivered`, and the file is deleted.
+- [deliver.no-mod~2] Given cmux or limux with no cockpit mod installed,
+  nothing is queued, and a nudge is typed, as on `tool: none`.
+- [deliver.no-mod-ask~1] Given cmux with no cockpit mod installed, a busy ask
+  or broadcast is not queued. The TUI keeps the draft. Broadcast lists the
+  workspace as skipped.
+- [deliver.ttl~1] PR nudges and diff notes queue with 120s. Asks, broadcasts
+  and seeds queue with 600s.
+- [deliver.nudge-waits-idle~1] A queued nudge carries `wait_idle`, so the mod
+  holds it until the session is idle. Follow-ups and seeds do not.
+- [mod.deliver-once~3] The mod claims an entry by renaming it to
+  `<entry>.sending` before it sends. It sends once. It sends nothing and
+  writes no state file when the rename rejects.
+- [mod.deliver-inflight~3] The mod renames `<entry>.sending` to
+  `<entry>.done` once the send settles. A failed send renames it to
+  `<entry>.failed`. Neither leaves a `.sending`.
+- [mod.deliver-expiry~1] An expired entry is neither sent nor deleted by the
+  mod. A fresh entry behind it is still sent.
+- [mod.deliver-command~1] A `command` entry goes to `$.command.run` only while
+  the session is idle. While it waits, nothing queued behind it is sent.
+- [mod.deliver-ask-expiry~1] An `ask` entry is not submitted while the session is
+  busy. It expires on its TTL like any entry.
+- [mod.deliver-id~1] Given `COCKPIT_DELIVER_ID`, the mod polls that queue
+  instead of `CMUX_WORKSPACE_ID`'s. Pills still key on `CMUX_WORKSPACE_ID`
+  alone.
+- [mod.deliver-surface~1] The mod polls `<CMUX_WORKSPACE_ID>/<CMUX_SURFACE_ID>`
+  and the bare workspace queue. An entry under another surface's directory is
+  left alone.
+- [mod.deliver-seed~1] A spawn's queued `/color`, prefix command and body run
+  in that order, each once. The body is submitted byte-identical, even while
+  the prefix turn is busy.
+- [mod.deliver-submit~1] A prompt the engine or a hook drops is a failed send:
+  `<entry>.failed`, never delivered. A queued
+  `/cockpit-diff apply` holds its claim until its prompt has entered.
+- [mod.deliver-seed-wait~1] (untested: test engine hides submit wait) A seed
+  prompt submits with `wait: false` and enters a running turn. An entry with
+  `wait_idle` keeps the default and waits for idle.
+- [mod.commands~1] Each `/cockpit-*` command runs only its own subcommand,
+  with argv. Quotes, `;` and `$(...)` arrive as literal characters. Any other
+  command passes to the engine untouched.
+- [mod.commands-broadcast~1] `/cockpit-broadcast` passes its leading
+  `--dry`, `--repo NAME` and `--worktree PATH` as flags, and everything after
+  them as one message argument behind `--`.
+- [mod.commands-clash~1] Given a command name Claude Code refuses to
+  register, the mod skips that command. The band, the pills and the queue poll
+  still start, and the other commands still register.
+- [mod.commands-turn~2] `/cockpit-new` with a bare or valued `--context`
+  (the value focuses the hand-over), and `/cockpit-diff apply`, submit a prompt instead of running the CLI. A queued
+  `/cockpit-diff apply` reaches the mod's own handler.
+- [mod.toast-transition~1] A change in the PR's CI (to failing), review
+  (approved or changes requested) or state (merged or closed) shows one toast.
+  A poll with no change shows none.
+- [mod.toast-first-poll~1] The first poll after the session starts records the
+  PR's state and shows no toast. A different PR number re-records the same way.
+- [mod.toast-off~1] With `mod_toasts: false`, no toast shows.
+
+## Mod pills
+
+- [mod.state-busy~1] `cockpit mod state busy` clears `idle=` and `blocked=`.
+- [mod.state-waiting~1] `cockpit mod state waiting` clears `idle=` and sets
+  `blocked=`: `question` for `AskUserQuestion`, `plan` for `ExitPlanMode`,
+  else `permission`.
+- [mod.stop-idle~2] `cockpit mod stop` clears `blocked=` and sets `idle=`,
+  whatever session crons or background tasks (subagent, workflow, shell) are
+  running: a session parked at its prompt stays nudgeable.
+- [mod.state-liveness~2] With no `CMUX_WORKSPACE_ID`, or one cmux no longer
+  lists, no pill verb writes a pill and none retries.
+- [mod.fast-skill-env~2] A `fast_skills` child runs without
+  `CMUX_WORKSPACE_ID` or `COCKPIT_DELIVER_ID`. A `slow_skills` session keeps
+  `CMUX_WORKSPACE_ID`.
 
 ## Automatic sends
 
@@ -50,24 +124,13 @@
 - [diff-nudge.scope~1] (untested: design rationale) The hand-over reaches only
   the session in the worktree that holds the notes. It never generalises into a
   fan-out.
-- [seed-queue.stale~1] Given a queued seed body older than `STALE_SECONDS`,
-  the prune drops it unsent. A fresh marker survives.
-- [ask-queue.queue~1] Given an `a` refusal that `rest_pending` reads as busy,
-  the app queues the line for that workspace and drops the draft. The toast
-  names the gate's reason. A `parked` refusal queues nothing and keeps the
+- [ask-queue.queue~2] Given an `a` refusal that `rest_pending` reads as busy,
+  the app queues the line past the gate with the ask TTL. It drops the draft.
+  The toast names the gate's reason. A `parked` refusal queues nothing and keeps the
   draft.
 - [ask-queue.fan-out~1] Given a header or snoozed-fold fan-out with busy
   sessions, the app queues the line for each busy ref. A queued ref leaves the
   retry set. Other misses stay in it.
-- [ask-queue.deliver~1] Given a queued line, the fast tick sends it through
-  `nudge_if_idle` with no `pref_key`. An accepted send retires the marker. A
-  refused or dry send keeps it.
-- [ask-queue.ref-moved~1] Given a queued line whose ref is gone or now sits at
-  a different cwd, the drain drops the line unsent.
-- [ask-queue.separate~1] Given a pending seed body and a queued line for the
-  same ref, each queue keeps its own marker.
-- [ask-queue.stale~1] Given a queued line older than `ask_queue.STALE_SECONDS`,
-  the prune drops it unsent. A fresh marker survives.
 - [orphan.no-nudge~1] Given a worktree with no PR, the orphan refresh applies
   its pills and sends nothing. No orphan nudge exists. No config key for one
   exists.
@@ -81,8 +144,8 @@
   `.bare`, `--repo .bare` resolves to neither. The path basename is not a
   second spelling of the name. An unknown name exits 2 and lists the configured
   repos.
-- [broadcast.queue~1] Given `--worktree` and a busy session, broadcast queues
-  the line in `ask_queue` for that worktree. It reports the line as queued, not
+- [broadcast.queue~2] Given `--worktree` and a busy session, broadcast queues
+  the line past the gate for that worktree, with the ask TTL. It reports the line as queued, not
   skipped. A `parked` refusal queues nothing. A dry run queues nothing. The
   other scopes queue nothing.
 - [broadcast.marker~2] Given a plain-text line, every fan-out (`cockpit

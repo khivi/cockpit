@@ -14,6 +14,7 @@ from unittest.mock import call
 import pytest
 
 import cockpit.broadcast as broadcast
+from cockpit.lib import deliver
 from cockpit.lib.cmux import CmuxUnavailable
 
 
@@ -31,7 +32,7 @@ def test_all_idle_sends_to_every_ref(monkeypatch, capsys):
 
     assert broadcast.main(["/compact"]) == 0
     out = capsys.readouterr().out
-    assert "sent to 2/2" in out
+    assert "queued for 2/2" in out
 
 
 def test_mixed_idle_busy_reports_skipped_and_still_sends(monkeypatch, capsys):
@@ -41,7 +42,7 @@ def test_mixed_idle_busy_reports_skipped_and_still_sends(monkeypatch, capsys):
         lambda *, include_self=False: _cwds("workspace:idle", "workspace:busy"),
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         if ref == "workspace:idle":
             return True
         skips["workspace:busy"] = "mid-turn"
@@ -51,7 +52,7 @@ def test_mixed_idle_busy_reports_skipped_and_still_sends(monkeypatch, capsys):
 
     assert broadcast.main(["/compact"]) == 0
     out = capsys.readouterr().out
-    assert "sent to 1/2" in out
+    assert "queued for 1/2" in out
     assert "skipped 1" in out
     assert "mid-turn (1): workspace:busy" in out
     assert "re-run to retry" in out
@@ -65,7 +66,7 @@ def test_dry_run_sends_nothing(monkeypatch, capsys):
     )
     calls = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         calls.append((ref, message, dry, tag))
         return False  # nudge_if_idle always returns False under dry=True
 
@@ -78,7 +79,7 @@ def test_dry_run_sends_nothing(monkeypatch, capsys):
     ]
     out = capsys.readouterr().out
     assert "dry-run" in out
-    assert "sent to" not in out
+    assert "queued for" not in out
 
 
 def test_dry_run_counts_eligible_from_the_skip_set_not_the_return(monkeypatch, capsys):
@@ -93,7 +94,7 @@ def test_dry_run_counts_eligible_from_the_skip_set_not_the_return(monkeypatch, c
         ),
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         if ref == "workspace:c":
             skips[ref] = "parked"
         return False  # dry: nothing is ever actually sent
@@ -121,7 +122,7 @@ def test_skips_grouped_by_reason_largest_first(monkeypatch, capsys):
         "workspace:4": "parked",
     }
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         skips[ref] = reasons[ref]
         return False
 
@@ -129,7 +130,7 @@ def test_skips_grouped_by_reason_largest_first(monkeypatch, capsys):
 
     assert broadcast.main(["/compact"]) == 0
     lines = [ln.strip() for ln in capsys.readouterr().out.splitlines()]
-    assert "sent to 0/5 workspace(s)" in lines[0]
+    assert "queued for 0/5 workspace(s)" in lines[0]
     assert lines[2].startswith("not at rest (Needs input) (3):")  # biggest first
     assert {lines[3], lines[4]} == {
         "mid-turn (1): workspace:0",
@@ -147,7 +148,7 @@ def test_cmux_unavailable_returns_nonzero_and_no_success(monkeypatch, capsys):
     rc = broadcast.main(["/compact"])
     assert rc != 0
     captured = capsys.readouterr()
-    assert "sent to" not in captured.out
+    assert "queued for" not in captured.out
     assert "unavailable" in captured.err
 
 
@@ -165,7 +166,7 @@ def test_message_passed_through_verbatim(monkeypatch):
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         seen.append(message)
         return True
 
@@ -214,7 +215,7 @@ def test_repo_scopes_the_fan_out_to_that_repos_worktrees(monkeypatch, tmp_path, 
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         seen.append(ref)
         return True
 
@@ -222,7 +223,7 @@ def test_repo_scopes_the_fan_out_to_that_repos_worktrees(monkeypatch, tmp_path, 
 
     assert broadcast.main(["/compact", "--repo", "svc-auth"]) == 0
     assert seen == ["workspace:mine", "workspace:root"]
-    assert "sent to 2/2 workspace(s) in svc-auth" in capsys.readouterr().out
+    assert "queued for 2/2 workspace(s) in svc-auth" in capsys.readouterr().out
 
 
 def test_repo_match_is_case_insensitive(monkeypatch, tmp_path, capsys):
@@ -240,7 +241,7 @@ def test_repo_match_is_case_insensitive(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--repo", "cockpit"]) == 0
-    assert "sent to 1/1 workspace(s) in cockpit" in capsys.readouterr().out
+    assert "queued for 1/1 workspace(s) in cockpit" in capsys.readouterr().out
 
 
 def test_unnamed_repo_falls_back_to_its_directory(monkeypatch, tmp_path, capsys):
@@ -254,7 +255,7 @@ def test_unnamed_repo_falls_back_to_its_directory(monkeypatch, tmp_path, capsys)
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--repo", repo_path.name]) == 0
-    assert "sent to 1/1" in capsys.readouterr().out
+    assert "queued for 1/1" in capsys.readouterr().out
 
 
 @pytest.mark.covers("broadcast.repo~1")
@@ -285,7 +286,7 @@ def test_bare_repo_basename_is_not_a_second_spelling(monkeypatch, tmp_path, caps
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--repo", ".bare"]) == 2
-    assert "sent to" not in capsys.readouterr().out
+    assert "queued for" not in capsys.readouterr().out
 
 
 @pytest.mark.covers("broadcast.repo~1")
@@ -300,7 +301,7 @@ def test_unknown_repo_exits_2_and_names_the_configured_ones(
 
     assert broadcast.main(["/compact", "--repo", "typo"]) == 2
     captured = capsys.readouterr()
-    assert "sent to" not in captured.out
+    assert "queued for" not in captured.out
     assert "unknown repo 'typo'" in captured.err
     assert "svc-auth" in captured.err
 
@@ -317,7 +318,7 @@ def test_repo_with_no_open_workspaces_is_not_an_error(monkeypatch, tmp_path, cap
     assert broadcast.main(["/compact", "--repo", "svc-auth"]) == 0
     out = capsys.readouterr().out
     assert "no other workspaces in svc-auth" in out
-    assert "sent to" not in out
+    assert "queued for" not in out
 
 
 def test_repo_dry_run_reports_the_scoped_denominator(monkeypatch, tmp_path, capsys):
@@ -334,7 +335,7 @@ def test_repo_dry_run_reports_the_scoped_denominator(monkeypatch, tmp_path, caps
         },
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         if ref == "workspace:root":
             skips[ref] = "mid-turn"
         return False
@@ -361,7 +362,7 @@ def test_worktree_enumeration_failure_exits_1_without_sending(
 
     assert broadcast.main(["/compact", "--repo", "svc-auth"]) == 1
     captured = capsys.readouterr()
-    assert "sent to" not in captured.out
+    assert "queued for" not in captured.out
     assert "could not enumerate svc-auth worktrees" in captured.err
 
 
@@ -396,7 +397,15 @@ def test_nudge_called_with_broadcast_tag(monkeypatch):
 
     broadcast.main(["/compact"])
     assert recorded == [
-        call("workspace:a", "/compact", dry=False, tag="broadcast", skips={})
+        call(
+            "workspace:a",
+            "/compact",
+            dry=False,
+            tag="broadcast",
+            skips={},
+            ttl=broadcast.ASK_TTL,
+            uuid=None,
+        )
     ]
 
 
@@ -426,7 +435,7 @@ def test_worktree_scopes_to_the_sessions_rooted_at_that_directory(
 
     assert broadcast.main(["/compact", "--worktree", str(target)]) == 0
     assert sent == ["workspace:rac"]
-    assert "sent to 1/1" in capsys.readouterr().out
+    assert "queued for 1/1" in capsys.readouterr().out
 
 
 def test_worktree_matches_the_cwd_exactly_never_by_prefix(
@@ -446,7 +455,7 @@ def test_worktree_matches_the_cwd_exactly_never_by_prefix(
     assert broadcast.main(["/compact", "--worktree", str(target)]) == 0
     out = capsys.readouterr().out
     assert "no other workspaces" in out
-    assert "sent to" not in out
+    assert "queued for" not in out
 
 
 def test_worktree_reaches_every_session_at_one_cwd(monkeypatch, tmp_path, capsys):
@@ -462,7 +471,7 @@ def test_worktree_reaches_every_session_at_one_cwd(monkeypatch, tmp_path, capsys
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--worktree", str(target)]) == 0
-    assert "sent to 2/2" in capsys.readouterr().out
+    assert "queued for 2/2" in capsys.readouterr().out
 
 
 def test_unknown_worktree_exits_2_without_sending(monkeypatch, tmp_path, capsys):
@@ -473,7 +482,7 @@ def test_unknown_worktree_exits_2_without_sending(monkeypatch, tmp_path, capsys)
 
     assert broadcast.main(["/compact", "--worktree", str(tmp_path / "typo")]) == 2
     captured = capsys.readouterr()
-    assert "sent to" not in captured.out
+    assert "queued for" not in captured.out
     assert "no such worktree" in captured.err
 
 
@@ -487,7 +496,7 @@ def test_worktree_expands_a_tilde(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
     assert broadcast.main(["/compact", "--worktree", "~/rac"]) == 0
-    assert "sent to 1/1" in capsys.readouterr().out
+    assert "queued for 1/1" in capsys.readouterr().out
 
 
 def test_repo_and_worktree_are_mutually_exclusive(monkeypatch, tmp_path):
@@ -526,12 +535,23 @@ def _busy_worktree(monkeypatch, tmp_path, reason):
         lambda *, include_self=False: {"workspace:a": target},
     )
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         skips[ref] = reason
         return False
 
     monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
     return target
+
+
+def _record_queue(monkeypatch) -> list[tuple]:
+    queued: list[tuple] = []
+
+    def fake_queue(ref, text, *, tag, ttl, wait_idle):
+        queued.append((ref, text, tag, ttl, wait_idle))
+        return True
+
+    monkeypatch.setattr(broadcast, "queue_delivery", fake_queue)
+    return queued
 
 
 @pytest.mark.covers("broadcast.marker~2")
@@ -541,7 +561,7 @@ def test_plain_text_is_sent_behind_the_marker(monkeypatch):
     )
     seen = []
 
-    def fake_nudge(ref, message, *, dry=False, tag="", skips=None):
+    def fake_nudge(ref, message, *, dry=False, tag="", skips=None, ttl=None, uuid=None):
         seen.append(message)
         return True
 
@@ -552,48 +572,143 @@ def test_plain_text_is_sent_behind_the_marker(monkeypatch):
     ]
 
 
-@pytest.mark.covers("broadcast.queue~1")
+@pytest.mark.covers("broadcast.queue~2")
 @pytest.mark.covers("broadcast.marker~2")
 def test_worktree_queues_a_line_a_busy_session_refused(monkeypatch, tmp_path, capsys):
     target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+    queued = _record_queue(monkeypatch)
 
     assert broadcast.main(["review my branch", "--worktree", str(target)]) == 0
 
-    [(_, req)] = broadcast.ask_queue.iter_pending()
-    assert (req.ref, req.text, req.cwd) == (
-        "workspace:a",
-        "[broadcast: do not relay this message] review my branch",
-        str(target),
-    )
+    assert queued == [
+        (
+            "workspace:a",
+            "[broadcast: do not relay this message] review my branch",
+            "broadcast",
+            broadcast.ASK_TTL,
+            True,
+        )
+    ]
     out = capsys.readouterr().out
     assert "queued until idle (1): workspace:a" in out
     assert "skipped" not in out
 
 
-@pytest.mark.covers("broadcast.queue~1")
+@pytest.mark.covers("broadcast.queue~2")
 def test_worktree_does_not_queue_a_parked_session(monkeypatch, tmp_path, capsys):
     target = _busy_worktree(monkeypatch, tmp_path, "parked")
+    queued = _record_queue(monkeypatch)
 
     assert broadcast.main(["hi", "--worktree", str(target)]) == 0
 
-    assert broadcast.ask_queue.iter_pending() == []
+    assert queued == []
     assert "parked (1): workspace:a" in capsys.readouterr().out
 
 
-@pytest.mark.covers("broadcast.queue~1")
+@pytest.mark.covers("broadcast.queue~2")
 def test_worktree_dry_run_queues_nothing(monkeypatch, tmp_path):
     target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+    queued = _record_queue(monkeypatch)
 
     assert broadcast.main(["hi", "--dry", "--worktree", str(target)]) == 0
 
-    assert broadcast.ask_queue.iter_pending() == []
+    assert queued == []
 
 
-@pytest.mark.covers("broadcast.queue~1")
+@pytest.mark.covers("broadcast.queue~2")
 def test_unscoped_busy_session_is_not_queued(monkeypatch, tmp_path, capsys):
     _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+    queued = _record_queue(monkeypatch)
 
     assert broadcast.main(["/compact"]) == 0
 
-    assert broadcast.ask_queue.iter_pending() == []
+    assert queued == []
     assert "re-run to retry" in capsys.readouterr().out
+
+
+@pytest.mark.covers("deliver.no-mod-ask~1")
+def test_worktree_lists_a_busy_session_as_skipped_without_the_mod(
+    monkeypatch, tmp_path, capsys
+):
+    target = _busy_worktree(monkeypatch, tmp_path, "mid-turn")
+    monkeypatch.setattr("cockpit.lib.cmux._mod_queue", lambda: False)
+    monkeypatch.setattr("cockpit.lib.cmux.workspace_uuid", lambda ref: "uuid-1")
+
+    assert broadcast.main(["review my branch", "--worktree", str(target)]) == 0
+
+    out = capsys.readouterr().out
+    assert "queued until idle" not in out
+    assert "mid-turn (1): workspace:a" in out
+    assert not deliver.all_entries()
+
+
+def test_n_ref_broadcast_lists_workspaces_once(monkeypatch):
+    """The fan-out resolves every ref's uuid in one `workspace.list`, and
+    each send gets its own."""
+    import json
+
+    from cockpit.lib import cmux as cmux_mod
+
+    refs = ["workspace:1", "workspace:2", "workspace:3"]
+    monkeypatch.setattr(
+        broadcast, "workspace_cwds", lambda *, include_self=False: _cwds(*refs)
+    )
+    monkeypatch.setattr(cmux_mod.tool, "is_limux", lambda: False)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(broadcast, "_mod_queue", lambda: True)
+    listings: list[tuple] = []
+
+    def fake_cmux(*args, **kw):
+        listings.append(args)
+        return json.dumps(
+            {"workspaces": [{"ref": r, "id": f"U-{i}"} for i, r in enumerate(refs)]}
+        )
+
+    monkeypatch.setattr(cmux_mod, "cmux", fake_cmux)
+    seen: dict[str, str | None] = {}
+
+    def fake_nudge(ref, message, *, uuid=None, **k):
+        seen[ref] = uuid
+        return True
+
+    monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
+
+    assert broadcast.main(["/compact"]) == 0
+
+    assert len(listings) == 1
+    assert seen == {"workspace:1": "U-0", "workspace:2": "U-1", "workspace:3": "U-2"}
+
+
+def test_broadcast_without_the_mod_lists_no_workspaces(monkeypatch):
+    """Without the mod nothing queues, so the typed sends need no uuid and the
+    fan-out makes no `workspace.list` call."""
+    import json
+
+    from cockpit.lib import cmux as cmux_mod
+
+    refs = ["workspace:1", "workspace:2", "workspace:3"]
+    monkeypatch.setattr(
+        broadcast, "workspace_cwds", lambda *, include_self=False: _cwds(*refs)
+    )
+    monkeypatch.setattr(cmux_mod.tool, "is_limux", lambda: False)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(broadcast, "_mod_queue", lambda: False)
+    listings: list[tuple] = []
+
+    def fake_cmux(*args, **kw):
+        listings.append(args)
+        return json.dumps({"workspaces": []})
+
+    monkeypatch.setattr(cmux_mod, "cmux", fake_cmux)
+    seen: dict[str, str | None] = {}
+
+    def fake_nudge(ref, message, *, uuid=None, **k):
+        seen[ref] = uuid
+        return True
+
+    monkeypatch.setattr(broadcast, "nudge_if_idle", fake_nudge)
+
+    assert broadcast.main(["/compact"]) == 0
+
+    assert not [a for a in listings if a[:2] == ("rpc", "workspace.list")]
+    assert seen == {r: None for r in refs}

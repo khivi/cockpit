@@ -7,39 +7,26 @@ Owns:
     load, so every downstream `repo_entry.get(...)` gains an org rung for free
   - state-dir bootstrap (copies config.example.json on first run)
   - discover_repo(): resolve cwd to a registered repo entry
-  - install_cship_statusline_if_configured(): declarative statusLine writer,
-    gated on `use_cship`. Points Claude Code's statusLine at the `cship`
-    binary directly; hard-errors when the flag is set but cship isn't on PATH.
-    Invoked only by `cockpit setup`, not by --watch.
-  - install_cship_default_config(): rewrite ~/.config/cship.toml from the
-    bundled default. Invoked only by `cockpit setup`, not by --watch — so reconcile cycles never touch ~/.config/cship.toml. Local
-    edits to ~/.config/cship.toml survive across daemon restarts; running
-    `cockpit setup` deliberately clobbers them back to the bundled default.
-  - install_starship_default_config(): same contract for ~/.config/starship.toml.
-    cship resolves that file itself (STARSHIP_CONFIG -> $XDG_CONFIG_HOME ->
-    ~/.config) and spawns starship against a temp copy of it, so any [custom.*]
-    rendering depends on this file existing — and on cship's discovery landing
-    here, which `lib.cship.invoke_cship` pins.
+  - install_mod() / uninstall_mod() / migrate_claude_integration(): the one
+    ~/.claude/settings.json entry that loads the cockpit mod, and the removal
+    of a pre-mod install's hooks, statusLine and command files.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from .git import main_worktree_path, url_host
-from .jira import JIRA_API_TOKEN_ENV
-from .linear import LINEAR_API_KEY_ENV
-from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -101,41 +88,28 @@ COCKPIT_RUNTIME_DIR = (
 )
 PID_FILE = COCKPIT_RUNTIME_DIR / "cockpit.pid"
 CONFIG_EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.json"
-CSHIP_DEFAULT_TOML = Path(__file__).resolve().parent.parent / "defaults" / "cship.toml"
-STARSHIP_DEFAULT_TOML = (
-    Path(__file__).resolve().parent.parent / "defaults" / "starship.toml"
-)
+
+
+def stable_brew_path(path: str) -> str:
+    """Map a brew `Cellar/<formula>/<version>/...` path to its `opt/<formula>/...`
+    symlink, which `brew upgrade` leaves in place. Other paths pass through."""
+    m = re.match(r"(.*)/Cellar/([^/]+)/[^/]+/(.+)", path)
+    if not m:
+        return path
+    prefix, formula, rest = m.groups()
+    opt = f"{prefix}/opt/{formula}/{rest}"
+    return opt if Path(opt).exists() else path
 
 
 def stable_python(executable: str = sys.executable) -> str:
     """The interpreter path to bake into on-disk configs or to launch a detached
-    child from a long-running process. A brew install runs
-    from `<prefix>/Cellar/<formula>/<version>/...`, which `brew upgrade` deletes;
-    `<prefix>/opt/<formula>/...` is brew's version-independent symlink to it."""
-    m = re.match(r"(.*)/Cellar/([^/]+)/[^/]+/(.+)", executable)
-    if not m:
-        return executable
-    prefix, formula, rest = m.groups()
-    opt = f"{prefix}/opt/{formula}/{rest}"
-    return opt if Path(opt).exists() else executable
+    child from a long-running process."""
+    return stable_brew_path(executable)
 
 
-# Render command substituted for __COCKPIT_STARSHIP__ in the seeded
-# starship.toml. Uses the running interpreter + module dispatch so it resolves
-# regardless of whether `cockpit` is on PATH in starship's render environment.
-# Re-run `cockpit setup` to re-pin if it ever points at a stale (e.g. removed
-# worktree venv) interpreter. `-P`: starship and the statusLine run in the
-# shell's or session's cwd, often a PR head, and `-m` would import a planted
-# top-level `cockpit/` package from it.
-STARSHIP_CMD = f"{stable_python()} -P -m cockpit.cli starship"
-STARSHIP_PLACEHOLDER = "__COCKPIT_STARSHIP__"
-STARSHIP_THEME_PLACEHOLDER = "__COCKPIT_THEME__"
 VALID_THEMES = ("dark", "light")
-# Every statusline field name — one per `[custom.*]` module in starship.toml and
-# one per non-`warm` subcommand in `starship.py::main`. `statusline_hide` lists a
-# subset to suppress; preflight validates entries against this set.
-# `test_statusline_fields_match_toml_modules` asserts this stays in sync with the
-# shipped starship.toml.
+# Every footer field name — one per key of `footer_fields.py::FIELDS`. `statusline_hide` lists a subset to
+# suppress; preflight validates entries against this set.
 STATUSLINE_FIELDS = frozenset(
     {
         "model",
@@ -167,7 +141,7 @@ def resolve_theme(cfg: dict | None = None) -> str:
     """Return the validated `theme` from config ("dark" | "light").
 
     Anything missing or unrecognized falls back to "dark" — the palette tuned
-    for dark terminal backgrounds (see cockpit/defaults/starship.toml). `cfg`
+    for dark terminal backgrounds. `cfg`
     is accepted so callers that already hold a loaded config avoid a second read.
     """
     theme = (cfg if cfg is not None else load_config()).get("theme", "dark")
@@ -178,7 +152,7 @@ def resolve_tui_theme(cfg: dict | None = None) -> str:
     """Return the configured Textual theme name for the `cockpit watch` TUI.
 
     Distinct from `theme`: that is the dark|light palette tuning the cmux pills
-    (`lib.colors`) and the starship/cship footer (`resolve_theme` → TOML), both
+    (`lib.colors`) and the mod's footer (`resolve_theme`), both
     rendered *outside* this process. `tui_theme` names a *Textual* theme (e.g.
     "textual-dark", "nord", "gruvbox") styling only the TUI's own chrome. The
     two are intentionally independent. The name is NOT validated here — the
@@ -218,7 +192,7 @@ def save_tui_theme(name: str) -> None:
 def save_config_value(key: str, value: Any) -> None:
     """Atomically set a single top-level `config.json` key, preserving all other
     keys, and drop the per-process cache. Used by interactive `cockpit setup` to
-    persist a feature toggle the user opts into (e.g. `use_cship`). No-op when
+    persist a feature toggle the user opts into. No-op when
     the value is unchanged. Same read-modify-write contract as `save_tui_theme`.
     """
     try:
@@ -880,8 +854,8 @@ def update_branch_method(cfg: dict, repo_entry: dict | None = None) -> str:
 def statusline_hidden(cfg: dict | None = None) -> set[str]:
     """Statusline field names the user has hidden (global, default none).
 
-    Each entry is a `cockpit starship <name>` field (see `STATUSLINE_FIELDS`);
-    the dispatcher skips a listed field so its footer segment renders empty.
+    Each entry is a footer field (see `STATUSLINE_FIELDS`);
+    `footer_fields.field` skips a listed field so its footer segment renders empty.
     Lets a user drop pills they don't care about (e.g. `cost`, `session-time`,
     `rate-limit`). Non-string / unknown entries are ignored here — preflight
     hard-fails on them so a typo surfaces at daemon start rather than silently.
@@ -925,6 +899,11 @@ def use_slack() -> bool:
     return bool(load_config().get("use_slack", False))
 
 
+def mod_toasts() -> bool:
+    """Whether the mod toasts PR-state changes (default: True)."""
+    return load_config().get("mod_toasts", True) is not False
+
+
 def linear_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
     """Name of the Linear workflow state that the `devdone=` pill keys off
     (default: "Dev Done"). Matched case-insensitively against the ticket's live
@@ -961,6 +940,8 @@ def linear_token_env(cfg: dict | None = None, repo_entry: dict | None = None) ->
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
+    from .linear import LINEAR_API_KEY_ENV
+
     return LINEAR_API_KEY_ENV
 
 
@@ -1004,6 +985,8 @@ def jira_token_env(cfg: dict | None = None, repo_entry: dict | None = None) -> s
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
+    from .jira import JIRA_API_TOKEN_ENV
+
     return JIRA_API_TOKEN_ENV
 
 
@@ -1120,6 +1103,8 @@ def trello_key_env(cfg: dict | None = None, repo_entry: dict | None = None) -> s
     val = _tickets_field(cfg, repo_entry, "key_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
+    from .trello import TRELLO_API_KEY_ENV
+
     return TRELLO_API_KEY_ENV
 
 
@@ -1131,6 +1116,8 @@ def trello_token_env(cfg: dict | None = None, repo_entry: dict | None = None) ->
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
+    from .trello import TRELLO_API_TOKEN_ENV
+
     return TRELLO_API_TOKEN_ENV
 
 
@@ -1155,17 +1142,6 @@ _CREDENTIAL_ENV_READERS = (
     trello_token_env,
 )
 
-# The names cockpit uses when nothing is configured — always treated as
-# credential-bearing, even if some repo points its own field elsewhere.
-_DEFAULT_CREDENTIAL_ENVS = frozenset(
-    {
-        LINEAR_API_KEY_ENV,
-        JIRA_API_TOKEN_ENV,
-        TRELLO_API_KEY_ENV,
-        TRELLO_API_TOKEN_ENV,
-    }
-)
-
 
 def credential_env_names(cfg: dict | None = None) -> set[str]:
     """Every env var *name* that holds a ticket-provider credential under `cfg`.
@@ -1187,124 +1163,154 @@ def credential_env_names(cfg: dict | None = None) -> set[str]:
     orgs = cfg.get("orgs")
     if isinstance(orgs, dict):
         sources += [o for o in orgs.values() if isinstance(o, dict)]
-    return set(_DEFAULT_CREDENTIAL_ENVS) | {
+    from .jira import JIRA_API_TOKEN_ENV
+    from .linear import LINEAR_API_KEY_ENV
+    from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
+
+    # Names cockpit uses when nothing is configured: always credential-bearing,
+    # even if some repo points its own field elsewhere.
+    defaults = {
+        LINEAR_API_KEY_ENV,
+        JIRA_API_TOKEN_ENV,
+        TRELLO_API_KEY_ENV,
+        TRELLO_API_TOKEN_ENV,
+    }
+    return defaults | {
         reader(cfg, src) for reader in _CREDENTIAL_ENV_READERS for src in sources
     }
 
 
-def _read_current_statusline(settings_path: Path) -> str | None:
-    if not settings_path.exists():
-        return ""
+# Claude Code reaches cockpit through one mod, loaded by path from the
+# installed package. `setup` writes two `env` entries in ~/.claude/settings.json
+# and `teardown` removes them; nothing else under `~/.claude` is cockpit's.
+MOD_DIRS_ENV = "CLAUDE_CODE_PLUGIN_DIRS"
+MOD_ARGV_ENV = "COCKPIT_ARGV"
+_MOD_SUFFIX = "/cockpit/mod"
+
+
+def mod_dir() -> Path:
+    """The shipped mod, under brew's unversioned `opt/` path when installed from
+    a Cellar, so `brew upgrade` cannot dangle the settings entry."""
+    return Path(stable_brew_path(str(Path(__file__).resolve().parent.parent / "mod")))
+
+
+def _settings_path() -> Path:
+    return Path.home() / ".claude" / "settings.json"
+
+
+def _load_settings(path: Path) -> tuple[str | None, dict | None]:
+    """(original text, parsed object); parsed is None when the file is not a
+    JSON object, which every writer here refuses to rewrite."""
+    if not path.exists():
+        return None, {}
+    original = path.read_text()
     try:
-        data: dict = json.loads(settings_path.read_text())
-        command: str = data.get("statusLine", {}).get("command", "")
-        return command
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(original) if original.strip() else {}
+    except json.JSONDecodeError:
+        return original, None
+    return original, data if isinstance(data, dict) else None
+
+
+def _is_cockpit_mod_part(part: str) -> bool:
+    return part.rstrip("/").endswith(_MOD_SUFFIX)
+
+
+def _write_settings(path: Path, original: str | None, data: dict) -> bool:
+    new_text = json.dumps(data, indent=2) + "\n"
+    if new_text == original:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if original is not None:
+        _backup_settings(path, original)
+    _atomic_write_text(path, new_text)
+    return True
+
+
+# A settings transform edits the parsed object in place and returns the line to
+# print once the file is written, or None when it changed nothing. `data` is None
+# for a malformed file, which no transform may touch.
+_Transform = Callable[[dict | None, Path], str | None]
+
+
+def _edit_settings(path: Path, *transforms: _Transform) -> bool:
+    """Load settings.json once, apply `transforms` in order, write once (one
+    backup) only if the text changed. True iff the file was written."""
+    original, data = _load_settings(path)
+    messages = [m for t in transforms if (m := t(data, path))]
+    if data is None or not messages or not _write_settings(path, original, data):
+        return False
+    for m in messages:
+        print(m)
+    return True
+
+
+def _add_mod_entry(refused: list[bool] | None = None) -> _Transform:
+    def transform(data: dict | None, path: Path) -> str | None:
+        env = data.get("env", {}) if data is not None else None
+        current = env.get(MOD_DIRS_ENV, "") if isinstance(env, dict) else None
+        if data is None or not isinstance(env, dict) or not isinstance(current, str):
+            print(
+                f"cockpit: {path} has no usable `env.{MOD_DIRS_ENV}` string; "
+                "left untouched — fix it by hand and re-run `cockpit setup`",
+                file=sys.stderr,
+            )
+            if refused is not None:
+                refused.append(True)
+            return None
+        parts = [p for p in current.split(":") if p and not _is_cockpit_mod_part(p)]
+        env[MOD_DIRS_ENV] = ":".join([*parts, str(mod_dir())])
+        env[MOD_ARGV_ENV] = json.dumps([stable_python(), "-P", "-m", "cockpit.cli"])
+        data["env"] = env
+        return f"wrote cockpit mod entry -> {path}"
+
+    return transform
+
+
+def _drop_mod_entry(data: dict | None, path: Path) -> str | None:
+    if data is None or not isinstance(data.get("env"), dict):
         return None
+    env = data["env"]
+    current = env.get(MOD_DIRS_ENV)
+    if isinstance(current, str):
+        parts = [p for p in current.split(":") if p and not _is_cockpit_mod_part(p)]
+        if parts:
+            env[MOD_DIRS_ENV] = ":".join(parts)
+        else:
+            env.pop(MOD_DIRS_ENV)
+    env.pop(MOD_ARGV_ENV, None)
+    if not env:
+        data.pop("env")
+    return f"removed cockpit mod entry -> {path}"
 
 
-def _write_statusline(settings_path: Path, statusline_command: str) -> None:
-    """Write `statusline_command` into Claude Code's statusLine, backing up first."""
-    data: dict = {}
-    if settings_path.exists():
-        backup = settings_path.with_name(
-            f"{settings_path.name}.bak.{datetime.now():%Y%m%d%H%M%S}"
-        )
-        backup.write_text(settings_path.read_text())
-        try:
-            data = json.loads(settings_path.read_text())
-        except json.JSONDecodeError:
-            data = {}
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
-    data["statusLine"] = {"type": "command", "command": statusline_command}
-    settings_path.write_text(json.dumps(data, indent=2) + "\n")
-    print(f"wrote claude statusLine -> {statusline_command}")
+def install_mod(settings_path: Path | None = None) -> bool:
+    """Point `CLAUDE_CODE_PLUGIN_DIRS` at `mod_dir()` and write `COCKPIT_ARGV`.
+
+    Replaces a stale `/cockpit/mod` part (an old Cellar or worktree path) and
+    keeps every other part. A malformed file or a non-string value is left
+    untouched. True iff the file changed.
+    """
+    refused: list[bool] = []
+    if _edit_settings(settings_path or _settings_path(), _add_mod_entry(refused)):
+        return True
+    if not refused:
+        print("cockpit mod entry unchanged")
+    return False
 
 
-# Claude Code hooks cockpit owns — exactly the three that drive the `idle=` and
-# `blocked=` pills `nudge_if_idle` reads. Commands resolve off PATH (the
-# installed `cockpit` console script); there is no plugin root to interpolate.
-#
-# Deliberately NOT here, and do not re-add without a reader to point at:
-#   - `Stop -> cockpit statusline`. That command is `statusline.py::main`:
-#     stash-then-render-via-cship. A Stop payload carries no `model` /
-#     `context_window` / `cost` / `rate_limits`, so of the six session cells
-#     `lib.claude.stash_from_stdin` can write it reached only `transcript-path`
-#     — which the statusLine command itself already writes on every render —
-#     while paying a full cship + starship + starship.py×8 render whose stdout
-#     Claude Code discards. A duplicate write behind a ~10-subprocess no-op.
-#   - the three `loop=` hooks (`PreToolUse(ScheduleWakeup|CronCreate|CronUpdate)`
-#     -> loop-set, `PreToolUse(CronDelete)` / `SessionEnd` -> loop-clear).
-#     Nothing read that pill: `nudge_if_idle` gates on native `Running`, the
-#     `idle=` pill and `parked=`, never on `loop=`. /loop suppression comes from
-#     the Stop handler *withholding* `idle=` when the last turn armed a wakeup
-#     (`cockpit/hooks/cmux-idle-pill.sh`), which is unaffected by their removal.
-_COCKPIT_HOOKS: dict[str, list[dict]] = {
-    "Stop": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill stop || true"},
-            ],
-        }
-    ],
-    # An API error ends the turn with `StopFailure` instead of `Stop`.
-    "StopFailure": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill stop || true"},
-            ],
-        }
-    ],
-    "UserPromptSubmit": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill prompt || true"}
-            ],
-        }
-    ],
-    # A tool finishing means any dialog was answered; clears `blocked=` only.
-    "PostToolUse": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill resume || true"},
-            ],
-        }
-    ],
-    "PostToolUseFailure": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill resume || true"},
-            ],
-        }
-    ],
-    "PermissionRequest": [
-        {
-            "matcher": "",
-            "hooks": [
-                {"type": "command", "command": "cockpit idle-pill blocked || true"}
-            ],
-        }
-    ],
-}
+def uninstall_mod(settings_path: Path | None = None) -> bool:
+    """Inverse of `install_mod`: drop cockpit's parts and `COCKPIT_ARGV`, then any
+    key and `env` left empty. True iff the file changed."""
+    return _edit_settings(settings_path or _settings_path(), _drop_mod_entry)
 
 
-# Ownership test for the install/uninstall sweep — never a bare substring match,
-# so an unrelated hook that merely mentions "cockpit statusline" (e.g. in an
-# echo) isn't swept up as cockpit-owned. `statusline` stays in the alternation
-# even though no hook installs it any more: that is how an older install's
-# `Stop -> cockpit statusline` gets cleaned out.
+# Ownership test for the pre-mod hook sweep — never a bare substring match, so
+# an unrelated hook that merely mentions "cockpit statusline" isn't swept up.
 _COCKPIT_HOOK_CMD_RE = re.compile(r"^cockpit (statusline|idle-pill)(\s|$)")
 
 
 def _is_cockpit_hook_group(group: dict) -> bool:
-    """True if a settings.json hook group is one cockpit owns — any of its
-    commands invoke `cockpit statusline` / `cockpit idle-pill` as the command
-    itself."""
+    """True if a settings.json hook group is one a pre-mod cockpit installed."""
     for h in group.get("hooks", []):
         cmd = str(h.get("command", "")).strip()
         if _COCKPIT_HOOK_CMD_RE.match(cmd):
@@ -1312,125 +1318,124 @@ def _is_cockpit_hook_group(group: dict) -> bool:
     return False
 
 
-def claude_integration_present(settings_path: Path | None = None) -> bool:
-    """True iff cockpit's hooks are already wired into ~/.claude/settings.json —
-    i.e. the user has run `cockpit setup`. `cockpit watch` uses this to *re-assert*
-    an existing integration (repair drift) without force-installing it onto
-    someone who never opted in."""
-    settings_path = settings_path or (Path.home() / ".claude" / "settings.json")
-    if not settings_path.exists():
-        return False
-    try:
-        data = json.loads(settings_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return False
-    hooks = data.get("hooks") or {}
-    return any(_is_cockpit_hook_group(g) for groups in hooks.values() for g in groups)
-
-
-def install_claude_hooks(settings_path: Path | None = None) -> None:
-    """Merge cockpit's Claude Code hooks into ~/.claude/settings.json.
-
-    Idempotent: cockpit-owned hook groups are dropped and rewritten each run, so
-    a re-`setup` never duplicates them; unrelated user hooks are preserved.
-    Backs up an existing settings.json before rewriting, and no-ops (no backup)
-    when the merged result is byte-identical to what's already there. Called
-    from `cockpit setup`; replaces what the plugin's hooks.json used to install.
-
-    The drop sweeps *every* event in the file, not just the ones cockpit still
-    installs: a retired hook lives under an event absent from `_COCKPIT_HOOKS`
-    (`PreToolUse`, `SessionEnd`), so iterating the template alone would strand
-    it in the user's settings forever after an upgrade.
-    """
-    settings_path = settings_path or (Path.home() / ".claude" / "settings.json")
-    original = settings_path.read_text() if settings_path.exists() else None
-    try:
-        data: dict = json.loads(original) if original else {}
-    except json.JSONDecodeError:
-        data = {}
-    hooks: dict = data.get("hooks") or {}
-    for event in [*hooks, *(e for e in _COCKPIT_HOOKS if e not in hooks)]:
-        kept = [g for g in hooks.get(event, []) if not _is_cockpit_hook_group(g)]
-        # Deep-copy the owned groups so the module-level template stays pristine.
-        owned = json.loads(json.dumps(_COCKPIT_HOOKS.get(event, [])))
-        if kept or owned:
-            hooks[event] = kept + owned
-        else:
-            # Retired event whose only groups were cockpit's — drop the key
-            # rather than leave an empty list behind.
-            hooks.pop(event, None)
-    data["hooks"] = hooks
-    new_text = json.dumps(data, indent=2) + "\n"
-    if original == new_text:
-        print("claude hooks unchanged")
-        return
-    settings_path.parent.mkdir(parents=True, exist_ok=True)
-    if original is not None:
-        settings_path.with_name(
-            f"{settings_path.name}.bak.{datetime.now():%Y%m%d%H%M%S}"
-        ).write_text(original)
-    _atomic_write_text(settings_path, new_text)
-    print(f"wrote claude hooks -> {settings_path}")
-
-
-# Package holding the bundled `/cockpit-new` + `/cockpit-close` command
-# templates (`cockpit/claude_commands/*.md`). Flat filenames, not a `cockpit/`
-# subdirectory: Claude Code's `.claude/commands/` convention names a command
-# from its filename only (`deploy.md` -> `/deploy`) — there is no documented
-# subdirectory-namespace scheme for user commands (that colon-namespacing is
-# a plugin-only feature, keyed off the plugin name, which cockpit no longer
-# is). So the files ship as `cockpit-new.md` / `cockpit-close.md`, invoked as
-# `/cockpit-new` / `/cockpit-close`.
-_CLAUDE_COMMANDS_PACKAGE = "cockpit.claude_commands"
-
-
-def _bundled_claude_commands() -> list[Any]:
-    return sorted(
-        (
-            p
-            for p in files(_CLAUDE_COMMANDS_PACKAGE).iterdir()
-            if p.name.endswith(".md")
-        ),
-        key=lambda p: p.name,
+def mod_installed(settings_path: Path | None = None) -> bool:
+    """True iff ~/.claude/settings.json loads the cockpit mod, the only reader
+    of a queued delivery."""
+    _, data = _load_settings(settings_path or _settings_path())
+    env = data.get("env") if data else None
+    dirs = env.get(MOD_DIRS_ENV) if isinstance(env, dict) else None
+    return isinstance(dirs, str) and any(
+        _is_cockpit_mod_part(p) for p in dirs.split(":")
     )
 
 
-def install_claude_commands(commands_dir: Path | None = None) -> None:
-    """Install cockpit's bundled slash commands into `~/.claude/commands/`.
+def claude_integration_present(settings_path: Path | None = None) -> bool:
+    """True iff `cockpit setup` has run: the mod entry, or a pre-mod hook or
+    statusLine, is in ~/.claude/settings.json. `cockpit watch` uses this to
+    migrate and re-assert without installing onto someone who never opted in."""
+    path = settings_path or _settings_path()
+    if mod_installed(path):
+        return True
+    _, data = _load_settings(path)
+    if not data:
+        return False
+    hooks = data.get("hooks")
+    if isinstance(hooks, dict) and any(
+        _is_cockpit_hook_group(g)
+        for groups in hooks.values()
+        if isinstance(groups, list)
+        for g in groups
+        if isinstance(g, dict)
+    ):
+        return True
+    cmd = str((data.get("statusLine") or {}).get("command", ""))
+    return "cockpit.cli statusline" in cmd or "cockpit statusline" in cmd
 
-    Mirrors `install_claude_hooks`'s contract: idempotent (a byte-identical
-    file is left alone, reported "unchanged"), backs up an existing file
-    before overwriting it with different content, and never touches unrelated
-    user command files. Templates are read via `importlib.resources` so this
-    works from the installed wheel, not just a source checkout (same
-    mechanism as `cockpit.lib.templates`). Called from `cockpit setup`.
-    """
-    commands_dir = commands_dir or (Path.home() / ".claude" / "commands")
-    commands_dir.mkdir(parents=True, exist_ok=True)
-    for resource in _bundled_claude_commands():
-        target = commands_dir / resource.name
-        new_text = resource.read_text(encoding="utf-8")
-        original = target.read_text() if target.exists() else None
-        if original == new_text:
-            print(f"claude command unchanged -> {target}")
-            continue
-        if original is not None:
-            _backup_settings(target, original)
-        target.write_text(new_text)
-        print(f"wrote claude command -> {target}")
+
+# The slash-command files a pre-mod `cockpit setup` copied in; the mod
+# registers the same names, so they are removed before the mod entry is written.
+# sha256 of every revision of each template a pre-mod `cockpit setup` copied
+# verbatim; a file matching none was edited or is the user's own, so it stays.
+_LEGACY_COMMAND_SHA256: dict[str, frozenset[str]] = {
+    "cockpit-broadcast.md": frozenset(
+        {
+            "33056a931ae4c1d1fcb5269892a6e430261828c5667a1d449189c7242d63022b",
+            "5619c59532b2ad4f3b83e039dc1fdb95fdcc3e86a3898d4ac2858b4de2e09035",
+            "5b83232de603cde8b39906da0e97bb8f5019bbc99031dedadddffa7253f510aa",
+            "d39aa152c9b73329d4024b7d098018b1456c7d0fe924afcfa389777cd16ddb72",
+            "d7a93443242ddd98651807627160633dbe53f0aac07b901673139bf33cf854e3",
+            "2d3e5164b1f510cce92e145c0c52c283fffa869c9f180e4175314320192d5ae3",
+            "aa6fc83f88f280ce6ff08ae74c45d4cf086e5e705f3ed02567cb9541490b6e2e",
+        }
+    ),
+    "cockpit-close.md": frozenset(
+        {
+            "f2f23dfb17bcef4c2417ea9f45196f24bb630442fc0e923a179ec77ab0f51d23",
+            "62a8467b76db8cc32f670ff333bd74e6137381a1382abd1ee28cb6fdffea68b7",
+        }
+    ),
+    "cockpit-diff.md": frozenset(
+        {
+            "0bbedaf33991a5990fd6b8ccb65d2b9f216fe2899d3bd981aea48e7a1607fa67",
+            "e1b89dbac6e87820f1508e63e52b3a57fd0b040477e1b514ea9b10690fe540d4",
+            "7464829ae3b57799e001cb53fbf8aee9bc23c4529c92da1cca7b859a4e173cae",
+        }
+    ),
+    "cockpit-new.md": frozenset(
+        {
+            "d83f76d29daed6e3785e8690563657a0c76e44b36d94b5fe2264369ba9e34087",
+            "aac694132ab6cc0e1f9a5c841b06d00e762d2362a9407b07b1daf3a7b1cddf38",
+            "14d11d22f0c5684d2f87b6156c48b1fccdf5467b69f4f79b96966aca8fcfd75b",
+            "c0c1dd7b0ce76d7ced467b8cd2a768d405dfedff2b9071e587e4ee211e2fc516",
+            "0287cf9c5316b642845339a4b27c749f6d111d7f0f33bd2a33df0b603b9b8367",
+            "6beb073dbf597db93c0275fa79194d0c78adf4b0700387cd867c7534a65da82c",
+            "d662cc9dc651cdcf97f6756716b5b26ccc443d6297c949ab53d8febe0dd41656",
+            "a506093111c286d2ca320358e254815e8175f4e923cd11cd2ad08942fc011d42",
+            "c1c49ed2004dd131ce10e14f9266b1628b953548c69f37c4eaf5ecccc508ef3d",
+            "ee470ae3705940f3af8522babf99fc56a6c2df7a6b7336b0210351b3dce0f9d7",
+        }
+    ),
+    "cockpit-nudge.md": frozenset(
+        {
+            "98e1a5479df9cd1d2dfb0c244f32f4312b690782189fb8b30ed21a32d8ee3c4b",
+            "cf0e117dcf73489dfb4e29ec05c01345817f84e97c178dd875443b6697949a35",
+            "627fa669a7b7a3d8d79cac9c1c0aae154d2f539ceec0c504938e9c0a2858038e",
+            "4a0eaca9b43231fb3cca723bc6881ab8283c8a859afc1ddd22b1f219c90fcd1e",
+            "9098e97aae89ac153092ceaa251384f793ef1f08d377aa2eadd5733036b27ffa",
+            "93ec9ff281bb4845e2807e3c91e82f77632983160aeef5685dcfd4d55e070161",
+            "ad056690d1807e5cc3028a97748a49afd99169584af9d30a50caced10ff8c373",
+            "101ecb4ace2739ad77a238926377ecaa4d1778bf69fdad8a78475741f008046d",
+        }
+    ),
+    "cockpit-seed.md": frozenset(
+        {
+            "13eb04cd0c2f37e5dd49166da467bdce0d19b421a06fc365afc3ddf4289891a0",
+        }
+    ),
+}
 
 
 def uninstall_claude_commands(commands_dir: Path | None = None) -> bool:
-    """Inverse of `install_claude_commands`: remove cockpit's bundled command
-    files from `~/.claude/commands/`. Leaves unrelated user commands alone.
-    Returns True iff it removed at least one file."""
+    """Remove the pre-mod slash-command files from `~/.claude/commands/`.
+
+    Deletes a file only when its bytes match a template cockpit shipped. An
+    edited file, or the user's own command with the same name, stays and is
+    named on stderr. True iff it removed a file."""
     commands_dir = commands_dir or (Path.home() / ".claude" / "commands")
     removed = False
-    for resource in _bundled_claude_commands():
-        target = commands_dir / resource.name
-        if target.exists():
+    for name, shipped in _LEGACY_COMMAND_SHA256.items():
+        target = commands_dir / name
+        if not target.is_file():
+            continue
+        if hashlib.sha256(target.read_bytes()).hexdigest() in shipped:
             target.unlink()
             removed = True
+        else:
+            print(
+                f"kept {target}: not a cockpit-shipped command (edited or yours);"
+                " delete it by hand if unwanted",
+                file=sys.stderr,
+            )
     if removed:
         print(f"removed cockpit slash commands -> {commands_dir}")
     return removed
@@ -1442,23 +1447,9 @@ def _backup_settings(settings_path: Path, original: str) -> None:
     ).write_text(original)
 
 
-def uninstall_claude_hooks(settings_path: Path | None = None) -> bool:
-    """Inverse of `install_claude_hooks`: drop cockpit-owned hook groups.
-
-    Removes every hook group `_is_cockpit_hook_group` matches, prunes any event
-    list (and the whole `hooks` block) left empty, and preserves unrelated user
-    hooks. Backs up before rewriting. Returns True iff it changed the file.
-    `brew uninstall` leaves these hooks pointing at a now-missing `cockpit`
-    binary, so `cockpit teardown` calls this before uninstalling.
-    """
-    settings_path = settings_path or (Path.home() / ".claude" / "settings.json")
-    if not settings_path.exists():
-        return False
-    original = settings_path.read_text()
-    try:
-        data: dict = json.loads(original)
-    except json.JSONDecodeError:
-        return False
+def _drop_cockpit_hooks(data: dict | None, path: Path) -> str | None:
+    if data is None:
+        return None
     hooks: dict = data.get("hooks") or {}
     removed = False
     for event in list(hooks):
@@ -1470,141 +1461,71 @@ def uninstall_claude_hooks(settings_path: Path | None = None) -> bool:
         else:
             del hooks[event]
     if not removed:
-        return False
+        return None
     if hooks:
         data["hooks"] = hooks
     else:
         data.pop("hooks", None)
-    new_text = json.dumps(data, indent=2) + "\n"
-    _backup_settings(settings_path, original)
-    _atomic_write_text(settings_path, new_text)
-    print(f"removed cockpit claude hooks -> {settings_path}")
-    return True
+    return f"removed cockpit claude hooks -> {path}"
+
+
+def _drop_cockpit_statusline(data: dict | None, path: Path) -> str | None:
+    if data is None:
+        return None
+    cmd = str((data.get("statusLine") or {}).get("command", ""))
+    if "cockpit.cli statusline" not in cmd and "cockpit statusline" not in cmd:
+        return None
+    data.pop("statusLine", None)
+    return f"cleared cockpit claude statusLine -> {path}"
+
+
+def uninstall_claude_hooks(settings_path: Path | None = None) -> bool:
+    """Drop the hook groups a pre-mod `cockpit setup` installed.
+
+    Removes every hook group `_is_cockpit_hook_group` matches, prunes any event
+    list (and the whole `hooks` block) left empty, and preserves unrelated user
+    hooks. Backs up before rewriting. Returns True iff it changed the file.
+    """
+    return _edit_settings(settings_path or _settings_path(), _drop_cockpit_hooks)
 
 
 def clear_cockpit_statusline(settings_path: Path | None = None) -> bool:
-    """Inverse of `install_cship_statusline_if_configured`: drop the statusLine.
+    """Drop the statusLine a pre-mod `cockpit setup` installed.
 
     Removes Claude Code's `statusLine` only when it points at cockpit's shim
     (`cockpit.cli statusline` / `cockpit statusline`) — a user's own statusLine
     is left untouched. Backs up before rewriting. Returns True iff it changed
     the file.
     """
-    settings_path = settings_path or (Path.home() / ".claude" / "settings.json")
-    if not settings_path.exists():
-        return False
-    original = settings_path.read_text()
-    try:
-        data: dict = json.loads(original)
-    except json.JSONDecodeError:
-        return False
-    cmd = str((data.get("statusLine") or {}).get("command", ""))
-    if "cockpit.cli statusline" not in cmd and "cockpit statusline" not in cmd:
-        return False
-    data.pop("statusLine", None)
-    _backup_settings(settings_path, original)
-    settings_path.write_text(json.dumps(data, indent=2) + "\n")
-    print(f"cleared cockpit claude statusLine -> {settings_path}")
-    return True
+    return _edit_settings(settings_path or _settings_path(), _drop_cockpit_statusline)
 
 
-# Matches the interpreter token immediately preceding ` -m cockpit.cli` in a
-# baked invocation. `[^\s"']+` stops at the surrounding quote in starship.toml
-# (`command = "<interp> -m cockpit.cli starship model"`) so only the path is
-# captured, never the quote. The two quoted alternatives come first so an
-# interpreter path containing spaces (itself wrapped in its own quotes, distinct
-# from starship.toml's outer `command = "..."` quoting) still matches whole.
-# An optional ` -P` is swallowed so a pin baked before `-P` existed gains it.
-_COCKPIT_PIN_RE = re.compile(
-    r"(?P<interp>\"[^\"]+\"|'[^']+'|[^\s\"']+)(?: -P)?(?= -m cockpit\.cli)"
-)
-
-
-def _repin_text(text: str) -> str:
-    """Rewrite every `<interp> [-P] -m cockpit.cli` to the running interpreter
-    with `-P`."""
-    return _COCKPIT_PIN_RE.sub(lambda _m: f"{stable_python()} -P", text)
-
-
-def _repin_starship_config(path: Path) -> bool:
-    """Surgically re-pin the interpreter in ~/.config/starship.toml. Returns True
-    iff it rewrote the file. Skips a symlink (user-managed) and no-ops when no
-    stale pin is present, so unrelated user edits to the toml are untouched."""
-    if not path.exists() or path.is_symlink():
-        return False
-    original = path.read_text()
-    if "-m cockpit.cli" not in original:
-        return False
-    new = _repin_text(original)
-    if new == original:
-        return False
-    _atomic_write_text(path, new)
-    print(f"re-pinned starship interpreter -> {path}")
-    return True
-
-
-def _repin_statusline(settings_path: Path) -> bool:
-    """Re-pin the interpreter in Claude Code's statusLine, but only when it points
-    at cockpit's shim (`-m cockpit.cli statusline`). Returns True iff it rewrote."""
-    if not settings_path.exists():
-        return False
-    try:
-        data: dict = json.loads(settings_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return False
-    cmd = str((data.get("statusLine") or {}).get("command", ""))
-    if "-m cockpit.cli statusline" not in cmd:
-        return False
-    new_cmd = _repin_text(cmd)
-    if new_cmd == cmd:
-        return False
-    data["statusLine"]["command"] = new_cmd
-    _atomic_write_text(settings_path, json.dumps(data, indent=2) + "\n")
-    print(f"re-pinned statusLine interpreter -> {settings_path}")
-    return True
-
-
-def repin_interpreter_if_stale() -> None:
-    """Heal a stale `{python}` pin after a `brew upgrade`, called on `cockpit
-    watch` startup.
-
-    `cockpit setup` bakes `stable_python()` into `~/.config/starship.toml` and
-    (under `use_cship`) Claude Code's statusLine. Under brew that is the
-    unversioned `opt/` path, which survives upgrades; a pin from an older
-    release, or a non-brew interpreter that moved, still dangles. The daemon
-    runs this once at startup so the footer heals itself in a single restart
-    instead of a manual re-run. Startup-only on purpose: a running daemon's
-    `sys.executable` is still the *old* removed path until it restarts, so a
-    per-tick re-pin could never see the new interpreter. Surgical — only the
-    interpreter prefix of a `... -m cockpit.cli ...` invocation is rewritten, so
-    user colour/format edits in starship.toml survive (unlike `install_starship_
-    default_config`, which re-seeds the whole file). No-op unless `use_cship`
-    and a pin actually differs from the running interpreter.
-    """
-    if not load_config().get("use_cship"):
-        return
-    try:
-        _repin_starship_config(starship_user_config_path())
-    except Exception as exc:
-        print(f"cockpit: starship repin failed: {exc}", file=sys.stderr)
-    try:
-        _repin_statusline(Path.home() / ".claude" / "settings.json")
-    except Exception as exc:
-        print(f"cockpit: statusline repin failed: {exc}", file=sys.stderr)
+def migrate_claude_integration(
+    settings_path: Path | None = None, commands_dir: Path | None = None
+) -> None:
+    """Move a pre-mod install onto the mod, idempotently: command files, then
+    the statusLine and hooks, then the mod entry, so a session never sees both."""
+    uninstall_claude_commands(commands_dir)
+    _edit_settings(
+        settings_path or _settings_path(),
+        _drop_cockpit_hooks,
+        _drop_cockpit_statusline,
+        _add_mod_entry(),
+    )
 
 
 def teardown_claude_integration() -> None:
     """Reverse the Claude-Code-facing writes `cockpit setup` made.
 
-    `brew uninstall cockpit` removes only the Cellar binary; the `~/.claude`
-    entries setup wrote live outside the brew prefix and would otherwise dangle
-    (hooks/statusLine invoking a missing `cockpit`). This drops those, plus the
-    bundled slash commands, and turns cmux's native sidebar PR row back on. It deliberately does **not** touch the
-    `~/.config/{cship,starship}.toml` seeds (user-editable, inert without the
-    binary) or `~/.config/cockpit` state — those are reported for manual removal.
+    `brew uninstall cockpit` removes only the Cellar; the settings entries live
+    outside the brew prefix and would otherwise point at a missing mod. This
+    drops the mod entry, any pre-mod hooks, statusLine and command files, and
+    turns cmux's native sidebar PR row back on. It does **not** touch
+    `~/.config/{cship,starship}.toml` or `~/.config/cockpit`.
     """
-    changed = uninstall_claude_hooks()
-    changed = clear_cockpit_statusline() or changed
+    changed = _edit_settings(
+        _settings_path(), _drop_mod_entry, _drop_cockpit_hooks, _drop_cockpit_statusline
+    )
     changed = uninstall_claude_commands() or changed
     from .cmux_config import restore_native_pr_row
 
@@ -1614,166 +1535,4 @@ def teardown_claude_integration() -> None:
     print(
         "left in place (remove by hand if wanted): "
         "~/.config/cship.toml, ~/.config/starship.toml, ~/.config/cockpit"
-    )
-
-
-def _write_if_changed(dest: Path, payload: bytes, label: str, src: Path) -> bool:
-    """Write `payload` to `dest` only if contents differ; print verbose status either way.
-
-    On change (or first install): prints `installed default <label> config: <src> -> <dest>`.
-    On no-op: prints `<label> config unchanged, default kept at <dest>`.
-    Returns True iff the file was written.
-    """
-    if dest.exists() and not dest.is_symlink() and dest.read_bytes() == payload:
-        print(f"{label} config unchanged, default kept at {dest}")
-        return False
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(payload)
-    print(f"installed default {label} config: {src} -> {dest}")
-    return True
-
-
-class CshipNotInstalledError(RuntimeError):
-    """Raised when `use_cship: true` but the cship binary is not on PATH."""
-
-
-def install_cship_statusline_if_configured(statusline_command: str) -> None:
-    """Point Claude Code's statusLine at cockpit's statusline shim, gated on `use_cship`.
-
-    `statusline_command` is the absolute invocation cockpit uses for its
-    `cockpit/statusline.py` shim (which itself delegates to `cship`). When
-    `use_cship: true` in config.json, cockpit verifies `cship` is on PATH and
-    writes `~/.claude/settings.json` so Claude Code invokes the shim each
-    render. Backs up any existing settings.json before overwriting. Raises
-    `CshipNotInstalledError` if the flag is set but `cship` is missing —
-    cockpit refuses to silently fall back since the user explicitly opted in.
-
-    When the flag is unset or false, cockpit does not touch the statusLine.
-
-    Called only from `cockpit setup` — only --setup needs to mutate
-    the statusLine. --watch do not invoke this, but they still
-    enforce the same `use_cship` → cship-on-PATH contract via
-    `lib.preflight.preflight()`, which runs at the top of every cockpit
-    invocation. The cship check here is defensive belt-and-suspenders for
-    callers that bypass preflight.
-    """
-    cfg = load_config()
-    if not cfg.get("use_cship"):
-        return
-    if shutil.which("cship") is None:
-        raise CshipNotInstalledError(
-            "use_cship=true but `cship` is not on PATH. "
-            "Install it with `curl -fsSL https://cship.dev/install.sh | bash` "
-            "(macOS + Linux), or turn the footer off with "
-            "`cockpit setup --reset` — flipping use_cship in "
-            f"{CONFIG_PATH} by hand leaves the statusLine and starship.toml "
-            "still pointing at cockpit, and nothing later clears them."
-        )
-    settings_path = Path.home() / ".claude" / "settings.json"
-    current = _read_current_statusline(settings_path)
-    if current == statusline_command:
-        print("claude statusLine unchanged")
-        return
-    if current is None:
-        return
-    _write_statusline(settings_path, statusline_command)
-
-
-def _xdg_config_path(filename: str) -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
-    return base / filename
-
-
-def _cship_user_config_path() -> Path:
-    return _xdg_config_path("cship.toml")
-
-
-def starship_user_config_path() -> Path:
-    """Where `install_starship_default_config` writes, and where `lib.cship`
-    pins cship's discovery — public because those two must not drift."""
-    return _xdg_config_path("starship.toml")
-
-
-def _seed_default_toml(
-    src: Path, dest: Path, label: str, payload: bytes | None = None
-) -> None:
-    """Copy `src` to `dest`, replacing a symlink at `dest` with a real file.
-
-    If `dest` is a symlink, its current target is backed up (when the target
-    exists) to `<target>.bak.<ts>` and the symlink itself is unlinked before
-    writing — otherwise `shutil.copy` would follow the symlink and write
-    through to whatever the user had it pointing at, which is exactly the
-    scenario that broke this chain in the first place. Regular files are
-    compared byte-for-byte against the bundled default; identical files are
-    left in place and reported as `unchanged` rather than re-written.
-
-    `payload`, if given, is written instead of `src`'s raw bytes (e.g. after
-    token substitution, as `install_starship_default_config` does) — `src`
-    still names the source file in the installed/unchanged status line.
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_symlink():
-        target = dest.readlink()
-        if not target.is_absolute():
-            target = dest.parent / target
-        if target.exists():
-            backup = target.with_name(
-                f"{target.name}.bak.{datetime.now():%Y%m%d%H%M%S}"
-            )
-            target.rename(backup)
-            print(f"backed up {label} symlink target -> {backup}")
-        dest.unlink()
-    _write_if_changed(
-        dest, payload if payload is not None else src.read_bytes(), label, src
-    )
-
-
-def install_cship_default_config() -> None:
-    """Rewrite ~/.config/cship.toml from the bundled default when `use_cship: true`.
-
-    Called only from `cockpit setup`. --watch never touch this
-    file, so reconcile cycles preserve local edits indefinitely. Running
-    `cockpit setup` deliberately copies `cockpit/defaults/cship.toml` over
-    the target — that command is the only thing that clobbers local edits.
-    Honors `$XDG_CONFIG_HOME`. Soft-fails if the bundled file is missing.
-    """
-    if not load_config().get("use_cship"):
-        return
-    if not CSHIP_DEFAULT_TOML.exists():
-        return
-    _seed_default_toml(CSHIP_DEFAULT_TOML, _cship_user_config_path(), "cship")
-
-
-def install_starship_default_config() -> None:
-    """Rewrite ~/.config/starship.toml from the bundled default when `use_cship: true`.
-
-    cship's `[cship]/lines = ["...$starship_prompt..."]` schema resolves the
-    starship config itself whenever $starship_prompt expands and spawns
-    starship against a temp copy of it, so the [time] and [custom.*] modules
-    are rendered out of THIS file, not cship.toml. Same --setup-only contract
-    as install_cship_default_config: reconcile cycles never touch it.
-
-    Substitutes the literal `__COCKPIT_CSHIP__` token in the bundled toml
-    with the resolved absolute path to `cockpit/lib/cship.py` before writing —
-    starship spawns commands without changing cwd, so paths in the seeded
-    file must be absolute. Re-running `cockpit setup` after the plugin
-    moves on disk re-substitutes with the new location.
-
-    Also substitutes `__COCKPIT_THEME__` with the validated `theme` from
-    config ("dark" | "light") so starship's `palette` selector picks the
-    background-appropriate neutral greys. Because this is baked at seed time,
-    changing `theme` takes effect on the next `cockpit setup`.
-    """
-    if not load_config().get("use_cship"):
-        return
-    if not STARSHIP_DEFAULT_TOML.exists():
-        return
-    payload = (
-        STARSHIP_DEFAULT_TOML.read_text()
-        .replace(STARSHIP_PLACEHOLDER, STARSHIP_CMD)
-        .replace(STARSHIP_THEME_PLACEHOLDER, resolve_theme())
-    ).encode()
-    _seed_default_toml(
-        STARSHIP_DEFAULT_TOML, starship_user_config_path(), "starship", payload
     )

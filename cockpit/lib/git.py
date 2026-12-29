@@ -658,6 +658,16 @@ def worktree_root(cwd: str | os.PathLike | None = None) -> Path | None:
     return Path(top).resolve() if top else None
 
 
+def find_worktree_root(path: str | os.PathLike) -> Path | None:
+    """`worktree_root` without a subprocess: the nearest ancestor holding a `.git`
+    entry (a dir, or the file a linked worktree has). Resolved, like `worktree_root`."""
+    start = Path(path).resolve()
+    for d in (start, *start.parents):
+        if d.is_dir() and (d / ".git").exists():
+            return d
+    return None
+
+
 def worktree_for_branch(repo_dir: Path, branch: str) -> Path | None:
     for wt in worktrees(repo_dir):
         if wt.branch == branch and wt.path.exists():

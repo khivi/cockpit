@@ -42,7 +42,7 @@ which path a PR × worktree pair takes ·
 | Source | Lives in | Values |
 |---|---|---|
 | **GitHub PR** | `gh` API → PR cache JSON (`cache.py`) | `state` ∈ {`OPEN`,`MERGED`,`CLOSED`} × `ci` × `unaddressed` × `review_decision` × `isDraft` × `mergeable` |
-| **Claude session** | cmux native `claude_code=` + statusline stdin (`claude.py`) | `Running` / `Idle` / `Needs input`; context %, rate-limit, model, cost |
+| **Claude session** | cmux native `claude_code=` + the cockpit mod (`cockpit mod stash`) | `Running` / `Idle` / `Needs input`; context %, rate-limit, model, cost |
 | **cmux workspace** | cmux pills + in-memory `pill_state` dict | `idle=` `blocked=` `devdone=` `parked=` `ci=` `comments=` `merge=` `wip=` `draft=` `approved=` `stale=` `loop=` + *does a worktree exist?* |
 | **Tickets** (aux) | the `tickets` provider (`tickets.py` → `linear.py` GraphQL, `jira.py`, `trello.py` or `github_issues.py` `gh`) | Linear/Jira ticket state name (`Dev Done`), Trello list name, or GitHub issue label/state — read-only, drives the `devdone=` pill (and the opt-in done-on-merge write) |
 
@@ -59,11 +59,9 @@ How the state sources feed the decision functions, and what each emits.
 flowchart LR
   subgraph SRC["State sources"]
     GH["GitHub PR state<br/>gh API → PR cache JSON"]
-    CL["Claude session<br/>cmux native + statusline"]
+    CL["Claude session<br/>cmux native + cockpit mod"]
     CM["cmux workspace<br/>pills + worktree-exists?"]
     LIN["Tickets (aux)<br/>Linear · Jira · Trello · GitHub<br/>via tickets.py provider"]
-    SQ["Undelivered seed bodies<br/>$COCKPIT_RUNTIME_DIR/seed-requests/<br/>written by a spawn, not the daemon"]
-    AQ["Queued ask lines<br/>$COCKPIT_RUNTIME_DIR/ask-requests/<br/>written by the TUI's a / A"]
     SF["Failed spawn results<br/>$COCKPIT_RUNTIME_DIR/spawn-results/<br/>written by the bg spawn child"]
     DC["Pending diff-viewer notes<br/>written by cmux, read via diff_comments"]
   end
@@ -79,7 +77,7 @@ flowchart LR
 
   subgraph ACT["Actions"]
     A1["bg spawn (plan-only / review)"]
-    A2["nudge (send + enter)"]
+    A2["nudge (queue for the mod)"]
     A4["teardown (worktree+workspace+branch)"]
     A5["refresh pills + colors + names"]
     A6["git branch -D (ref only)"]
@@ -90,10 +88,10 @@ flowchart LR
   GH --> DD
   CM --> MW & NI
   CL --> NI
-  SQ --> NI
-  AQ --> NI
   DC --> NI
   A1 -.->|child writes on failure| SF
+  A2 --> DQ[("delivery queue<br/>$COCKPIT_RUNTIME_DIR/deliver/&lt;uuid&gt;[/&lt;surface&gt;]/")]
+  DQ -.->|mod takes it · confirm runs on_delivered| NI
   LIN --> DD
 
   MW --> SM
@@ -105,16 +103,23 @@ flowchart LR
   DD --> A7
 ```
 
-The renderer (`starship.py`) is **not** in this picture by design: it only reads
+The renderer (`lib/footer.py`) is **not** in this picture by design: it only reads
 cache cells and never consults source state. See diagram 4.
 
-The seed queue is the one source the daemon does not derive: a *spawn* writes it,
-on the failure path where `cmux.deliver_followup` proved a first-turn body never
-reached the composer. The daemon only drains it (`_drain_seed_queue`, fast tick),
-which is why it feeds `nudge_if_idle` and nothing else — the retry re-sends the
-user's own prompt rather than deciding anything. It is not stored inventory: a
-marker is retired on the first accepted send, dropped when its workspace is gone,
-and expired after `seed_queue.STALE_SECONDS`.
+On cmux a send is a file, not keystrokes. `nudge_if_idle` (and a spawn's `/color`,
+prefix and seeded body, `deliver_followup`) writes one entry under the workspace's UUID (a spawn's, under its one surface's UUID too); the cockpit
+mod in that session claims it and submits it once the session is idle. The fast
+tick's `deliver.confirm` sees the mod settle it `.done` and runs the sender's `on_delivered`,
+which is where a send is recorded. It waits while the mod's `.sending` claim
+stands, so a submit still waiting on a turn is not counted early. An entry past its TTL is pruned unsent. A ref
+that still holds an entry refuses the next nudge, so the dotted edge back into
+`nudge_if_idle` is the only feedback. A limux spawn queues its own `/color`,
+prefix and body the same way, under the `COCKPIT_DELIVER_ID` its launch exports.
+A later `deliver_followup` on limux queues under the workspace UUID in its ref,
+which the mod polls as `LIMUX_WORKSPACE_ID`; nudges and other sends stay typed.
+Without the mod entry on cmux or limux, every spawn path (`cockpit new`, the
+daemon's PR, orphan and slow-skill spawns) refuses before it creates a worktree
+or workspace.
 
 The spawn-result markers are written by the `A1` child itself on a non-zero
 exit (`spawn.main`, `--pr` only) and cleared by its later success. They feed no
@@ -122,18 +127,15 @@ decision: the slow tick only folds them into a payload for the TUI
 (`orchestrators/spawn_failures.py`), retiring a marker whose PR has closed or
 gained a worktree.
 
-The ask queue has the same shape and the same single edge. The TUI writes it
-when `a` or `A` meets a session that is only busy (`cmux.rest_pending`); the
-fast tick drains it right after the seed queue (`_drain_ask_queue`), so a fresh
-workspace's first turn lands before anything typed at it. A marker is also
-dropped when its ref now sits at a different cwd, and expires after
-`ask_queue.STALE_SECONDS`.
+A line `a` or `A` (or `cockpit broadcast --worktree`) aims at a session that is
+only busy (`cmux.rest_pending`) skips the gate and goes straight into the same
+queue (`cmux.queue_delivery`), so the session takes it when its turn ends.
 
-Pending diff-viewer notes are the third input on that edge: cmux writes them,
+Pending diff-viewer notes are the other input on that edge: cmux writes them,
 and the fast tick (`_nudge_diff_comments`) hands the session in that worktree
 `/cockpit-diff apply` through `nudge_if_idle`, once per batch of comment ids.
-With the seed retry and the PR nudge these are the daemon's only automatic
-sends; the queued ask is a deferred line the user typed.
+With the PR nudge these are the daemon's only automatic sends; the queued ask is
+a deferred line the user typed.
 
 ---
 
@@ -444,34 +446,29 @@ flowchart TD
   G4 -->|yes| F4["return False · skips: parked<br/>(user's done-waiting marker)"]
   G4 -->|no| HEAL{"native == Idle<br/>& no idle= pill?"}
 
-  HEAL -->|yes| SELFHEAL["re-assert idle= pill<br/>(self-heal dropped Stop-hook write)"]
-  HEAL -->|no| FIRE
-  SELFHEAL --> FIRE["one_line(msg)<br/>→ dry? return False (records nothing)<br/>→ send + send-key enter<br/>→ record_nudge(pref_key) → return True<br/>(send raises → skips: send failed)"]
+  HEAL -->|yes| SELFHEAL["re-assert idle= pill<br/>(self-heal a dropped mod write)"]
+  HEAL -->|no| PEND
+  SELFHEAL --> PEND{"cmux: an entry<br/>still queued?"}
+  PEND -->|yes| F5["return False · skips: delivery pending"]
+  PEND -->|no| FIRE["dry? print one_line(msg), return False (records nothing)<br/>→ cmux: enqueue whole msg; record_nudge on delivery<br/>→ limux: one_line + send + enter; record_nudge now<br/>→ return True (failure → skips: queue/send failed)"]
 ```
 
-**The `idle=` pill is written by the Stop hook (and `StopFailure`, a turn ended
-by an API error) and withheld on purpose.** The
-hook (`cmux-idle-pill.sh`) clears it instead of setting it while a `/loop`
-wakeup is armed or `background_tasks` lists a running subagent or workflow, since
-the session is still waiting on that work. A running shell task still counts as
-at rest. On `stop` only, `cli.py` reads the payload first and writes the
-`bg-tasks-<sid>` cell (running agent, shell and monitor counts), then replays it
-on stdin and execs the script. `StopFailure` carries no `background_tasks`, so it
-leaves the cell as it was. The fast tick's `reassert_idle_pills` only ever *writes* the pill, for
-a ref at native `Idle`; for a ref with no native state it falls back to
-`_screen_signals_idle` (transcript says no turn is in flight, screen shows no
-pending-choice marker and an empty composer). That fallback never gates a send.
+**The `idle=` pill is written by the cockpit mod on every `classic.Stop`.** A
+`/loop` cron or a running subagent, workflow or shell does not hold it: once the
+main loop is parked at its prompt the session is nudgeable. It also writes the `bg-tasks-<sid>` cell (running agent, shell and
+monitor counts). Any busy `session.state` clears `idle=`. The fast tick's
+`reassert_idle_pills` only ever *writes* the pill, for a ref at native `Idle`;
+for a ref with no native state it falls back to `_screen_signals_idle`
+(transcript says no turn is in flight, screen shows no pending-choice marker and
+an empty composer). That fallback never gates a send.
 
-**The `blocked=` pill is the positive half.** The `PermissionRequest` hook sets
-it (value `question` for `AskUserQuestion`, `plan` for `ExitPlanMode`, else
-`permission`; the gate reads only the key), and clears `idle=`, before the dialog draws; `Stop`, `StopFailure` and
-`UserPromptSubmit` clear it, and so does the next finished tool call
-(`PostToolUse`/`PostToolUseFailure` → `resume`). It outranks `idle=` and native `Idle`, so a pill left over from the
+**The `blocked=` pill is the positive half.** The mod's `classic.PermissionRequest`
+listener sets it (value `question` for `AskUserQuestion`, `plan` for
+`ExitPlanMode`, else `permission`; the gate reads only the key), and clears
+`idle=`, before the dialog draws. The next busy `session.state` and `classic.Stop`
+clear it. It outranks `idle=` and native `Idle`, so a pill left over from the
 previous `Stop` cannot open the gate onto a dialog. The reassert never writes
-`idle=` over it. A denied or interrupted dialog fires no `Stop`, so the pill
-stays until the next prompt. cmux's native state stays `Running` there as well.
-A built-in slash command that runs no model turn (`/compact`, `/model`)
-fires `UserPromptSubmit` but no `Stop`, so the hook skips its clear for an allowlist of them.
+`idle=` over it. cmux's native state stays `Running` while a dialog is open.
 
 **The four middle guards live in `cmux._idle_skip_reason`**, not inline: a
 caller that wants to *report* the verdict (`cockpit broadcast`'s per-workspace
@@ -489,26 +486,26 @@ received it". Passing no dict leaves behaviour byte-identical.
 There is **no time-based throttle**; the slow-tick cadence is the implicit rate
 limit. Each tick re-evaluates and re-fires if the underlying issue persists.
 
-**The message is collapsed to one line before the send** (`cmux.one_line`), and
-this is delivery correctness, not cosmetics. `cmux send` synthesizes keypresses
+**On limux the message is collapsed to one line before the send**
+(`cmux.one_line`), and this is delivery correctness, not cosmetics. On cmux the
+queued entry keeps it whole, because the mod submits it as one prompt. `cmux send` synthesizes keypresses
 rather than doing a bracketed paste: both a real newline and the literal
 two-character `\n` arrive as **Enter** (cmux's own help says so; probed against
 0.64.22). An un-normalized multi-line message therefore submits its first
 fragment as a truncated prompt and the remainder as a second one — which is what
 `cockpit broadcast 'fix the \n handling'` used to do to every idle session. No
 escape survives (`\\` arrives as two literal backslashes and the Enter still
-fires), so collapsing is the only faithful delivery. It sits inside
-`nudge_if_idle` — the single send funnel every caller already goes through — and
-runs *before* the `dry` print, so `--dry` reports what would actually land.
+fires), so collapsing is the only faithful typed delivery. It sits inside
+`nudge_if_idle`, the single send funnel every caller already goes through.
 
 Callers all reach this gate through the same door: the slow tick's PR nudge
 (`cycle.py`, the only one passing `pref_key`); on the fast tick the diff-comment
-hand-over, the seed retry and the queued-ask drain (`cockpit.py`); and the
+hand-over (`cockpit.py`); and the
 user's own gestures, `cockpit broadcast` and the TUI's `a`/`A` (typed text, per
 row or per repo). Everything but the PR nudge passes no `pref_key`, so mute and
 snooze do not silence it, while every guard above still applies. The daemon's
-automatic sends are exactly three — the PR nudge, the diff-comment hand-over and
-the seed retry; the queued ask only defers a line the user typed. There is deliberately no manual *nudge* key: `N` sent a
+automatic sends are exactly two — the PR nudge and the diff-comment hand-over;
+the queued ask only defers a line the user typed. There is deliberately no manual *nudge* key: `N` sent a
 canned catch-all through this same path and was removed — `a` already did
 everything it added, and its preset was wrong on review rows, PR-less rows and
 healthy ones (see the row-actions invariant in `.claude/rules/tui.md`).
@@ -546,12 +543,12 @@ so a half-snoozed chain hides rows that still nudge.
 ## 4. Cell data-flow & ownership
 
 **Only the daemon writes cells; renderers only read.** Field printers in
-`starship.py` are strictly read-only — no `gh`, no `git`, no subprocess forks.
-The lone exception is **session-scoped cells**, which Claude Code's statusLine
-writes directly because the data exists only in the real-time stdin stream.
+`lib/footer.py` are strictly read-only — no `gh`, no `git`, no subprocess forks.
+The lone exception is **session-scoped cells**, which the cockpit mod writes
+(`cockpit mod stash`) because the data exists only inside the session.
 
 Read it left-to-right as a pipeline: **sources → ticks → cells → renderer**. The
-daemon owns the bottom track; the statusLine is the side-channel that writes
+daemon owns the bottom track; the mod is the side-channel that writes
 session cells directly. The only feedback edge is the fast tick's republish loop
 (it reads the persistent PR JSON and re-derives the ephemeral cells). `cmux`
 pills are a separate daemon→cmux output (see diagram 1), not a render cell.
@@ -577,10 +574,10 @@ flowchart LR
   SLOW --> CELLS["daemon cells<br/>pr-* · git-* · base-distance/ahead · wt-cost · diff-comments · session-wait · session-answer · ports"]
   FAST --> CELLS
 
-  STDIN["Claude statusLine"] --> SESS["session cells<br/>context · model · cost · rate-limit"]
+  STDIN["cockpit mod<br/>session.measure · classic.Stop"] --> SESS["session cells<br/>context · model · cost · rate-limit"]
   SESS -.cost-sid summed per worktree.-> FAST
 
-  CELLS --> RENDER["starship printers<br/>READ-ONLY"]
+  CELLS --> RENDER["footer printers<br/>READ-ONLY<br/>(mod band via cockpit mod footer)"]
   SESS --> RENDER
 ```
 
@@ -615,7 +612,7 @@ The dotted `SESS → FAST` edge is the one place the daemon *reads* a
 session-scoped cell: `cost-<sid>` is keyed by Claude Code session while every
 TUI row is keyed by worktree path, so the fast tick folds the sessions rooted at
 each worktree into one `wt-cost` cell for the table's `$` column. It reads only
-— session cells stay the statusLine's to write.
+— session cells stay the mod's to write.
 
 The **ticket inbox** is the one payload keyed by neither branch, cwd nor session:
 an unstarted ticket has no worktree, so there is no cell key to give it. It is
@@ -665,8 +662,9 @@ Why two ticks:
      `(name, refs)`, create-only, never a fold derived here);
   4. record `idle=` for sessions at rest (`reassert_idle_pills`), before any send
      so the sessions it heals are reachable;
-  5. the three sends, each through `nudge_if_idle`'s own `dry=`: the diff-comment
-     hand-over, the seed-queue drain, then the ask-queue drain;
+  5. confirm taken deliveries (`deliver.confirm`), prune expired ones (not
+     `--dry`), then the diff-comment hand-over through `nudge_if_idle`'s own
+     `dry=`;
   6. write each worktree's git-state, `wt-cost` and `ports` cells
      (`write_git_state_cache`, `write_worktree_cost_cache`,
      `write_ports_cache` from cmux's `listening_ports`, matched by exact cwd),

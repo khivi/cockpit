@@ -37,7 +37,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
@@ -47,7 +47,7 @@ from textual.app import App, ComposeResult
 from textual.binding import BindingType
 from textual.css.query import NoMatches
 
-from cockpit.lib import ask_queue, brief, transcript, version
+from cockpit.lib import brief, transcript, version
 from cockpit.lib.cache import (
     cost_reporting_available,
     cwd_cache,
@@ -65,10 +65,12 @@ from cockpit.lib.cmux import (
     LOOP_ICON,
     LOOP_KEY,
     CmuxUnavailable,
+    _mod_queue,
     cmux,
     cmux_close_workspace_best_effort,
     fan_out_text,
     nudge_if_idle,
+    queue_delivery,
     refs_at,
     rest_pending,
     rest_skip_reason,
@@ -80,6 +82,7 @@ from cockpit.lib.cmux import (
     workspace_cwds,
     workspace_is_idle,
     workspace_names,
+    workspace_uuids,
 )
 from cockpit.lib.config import (
     COCKPIT_HOME,
@@ -100,6 +103,7 @@ from cockpit.lib.config import (
 )
 from cockpit.lib.daemon import release_pidfile
 from cockpit.lib.daemon_signal import enqueue
+from cockpit.lib.deliver import ASK_TTL
 from cockpit.lib.events import watch_workspace_events
 from cockpit.lib.gh import (
     PR,
@@ -896,7 +900,7 @@ class CockpitApp(App[None]):
     def action_show_full_config(self) -> None:
         cfg = load_config()
         # Surface both active themes: `theme` (dark|light palette driving cmux
-        # pills + starship footer) and `tui_theme` (this TUI's live Textual theme
+        # pills + mod footer) and `tui_theme` (this TUI's live Textual theme
         # — reads `self.theme`, so it reflects an unsaved palette change too).
         header = (
             f"theme     (pills / footer): {resolve_theme(cfg)}\n"
@@ -1262,8 +1266,19 @@ class CockpitApp(App[None]):
         # Marked here, not in the draft, so a retry marks it once.
         sent_text = fan_out_text(text)
         skips: dict[str, str] = {}
+        # Only a queued send reads the uuid; the typed path never looks one up.
+        uuids = workspace_uuids(refs) if is_cmux() and _mod_queue() else {}
         sent = sum(
-            1 for ref in refs if nudge_if_idle(ref, sent_text, tag=tag, skips=skips)
+            1
+            for ref in refs
+            if nudge_if_idle(
+                ref,
+                sent_text,
+                tag=tag,
+                skips=skips,
+                ttl=ASK_TTL,
+                uuid=uuids.get(ref),
+            )
         )
         # A busy session's miss is queued rather than left for a retry, and so
         # leaves `skips`: the retry filter must never reach a ref the queue will
@@ -1271,7 +1286,7 @@ class CockpitApp(App[None]):
         queued = [
             ref
             for ref, reason in skips.items()
-            if rest_pending(reason) and self._queue_ask(ref, sent_text, listing)
+            if rest_pending(reason) and self._queue_ask(ref, sent_text)
         ]
         for ref in queued:
             del skips[ref]
@@ -1279,11 +1294,11 @@ class CockpitApp(App[None]):
         if sent == len(refs):
             self._ask_drafts.pop(key, None)
             self._ask_misses.pop(key, None)
-            self._notify(f"sent to all {sent} session(s) in {target}")
+            self._notify(f"queued for all {sent} session(s) in {target}")
         elif not skips:
             self._ask_drafts.pop(key, None)
             self._ask_misses.pop(key, None)
-            self._notify(f"{target}: sent to {sent} of {len(refs)}{tail}")
+            self._notify(f"{target}: queued for {sent} of {len(refs)}{tail}")
         else:
             # Record the misses alongside the draft; the retry filter above
             # reads them.
@@ -1296,7 +1311,7 @@ class CockpitApp(App[None]):
             # has no room for the refs themselves, which is the only difference.
             why = ", ".join(f"{len(r)}× {reason}" for reason, r in skip_summary(skips))
             self._notify(
-                f"{target}: sent to {sent} of {len(refs)}{tail} — {why}"
+                f"{target}: queued for {sent} of {len(refs)}{tail} — {why}"
                 f" · press {retry_key} to retry",
                 severity="warning",
             )
@@ -2430,13 +2445,13 @@ class CockpitApp(App[None]):
         # completed by hand before `a` can ever reach it.
         skips: dict[str, str] = {}
         who = wt.label or wt.short
-        if nudge_if_idle(ref, text, tag="ask", skips=skips):
+        if nudge_if_idle(ref, text, tag="ask", skips=skips, ttl=ASK_TTL):
             self._ask_drafts.pop(path_str, None)
-            self._notify(f"sent to {who}")
+            self._notify(f"queued for {who}")
             return
         why = skips.get(ref, "not idle")
-        # A session that is only *busy* gets the line queued for the fast tick
-        # (`lib/ask_queue.py`); the cause stays in the toast, since
+        # A session that is only *busy* gets the line queued past the gate
+        # (`lib/deliver.py`); the cause stays in the toast, since
         # "not at rest (Needs input)" may be a permission waiting on you.
         if rest_pending(why) and self._queue_ask(ref, text):
             self._ask_drafts.pop(path_str, None)
@@ -2451,21 +2466,10 @@ class CockpitApp(App[None]):
                 severity="warning",
             )
 
-    def _queue_ask(
-        self, ref: str, text: str, cwds: Mapping[str, Path] | None = None
-    ) -> bool:
-        """Hand a refused line to `ask_queue`, pinned to the cwd cmux reports
-        for `ref` now — the drain drops it if the ref later moves. False when
-        that cwd can't be read or the marker can't be written; the caller then
-        keeps the draft exactly as before the queue existed."""
-        try:
-            listing = cwds if cwds is not None else workspace_cwds()
-        except (CmuxUnavailable, RuntimeError, OSError):
-            return False
-        cwd = listing.get(ref)
-        if cwd is None:
-            return False
-        return ask_queue.enqueue(ref, text, str(Path(cwd).resolve())) is not None
+    def _queue_ask(self, ref: str, text: str) -> bool:
+        """Queue a busy-refused line for the mod, which submits it once the
+        session is idle. False when it can't be queued; the caller keeps the draft."""
+        return queue_delivery(ref, text, tag="ask-queued", ttl=ASK_TTL, wait_idle=True)
 
     @work(thread=True, group="new", exit_on_error=False)
     def _launch_spawn(self, source: str, cwd: str | None) -> None:

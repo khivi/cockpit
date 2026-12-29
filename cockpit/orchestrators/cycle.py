@@ -1,6 +1,6 @@
 """Per-repo reconciliation pipeline.
 
-Composes gh + cmux + git + cache + starship + teardown wrappers into the
+Composes gh + cmux + git + cache + footer + teardown wrappers into the
 per-cycle sequence driven by `cockpit/cockpit.py`. The CLI entry points
 (`--watch`) live in `cockpit.py`; everything between "read
 config" and "next cycle" lives here.
@@ -44,6 +44,7 @@ from cockpit.lib.cache import (
     write_worktree_pr_cache,
 )
 from cockpit.lib.cmux import (
+    DELIVER_ID_ENV,
     ORANGE,
     ORPHAN_ICON,
     ORPHAN_KEY,
@@ -65,8 +66,10 @@ from cockpit.lib.cmux import (
     create_workspace_group,
     deliver_followup,
     find_cockpit_workspaces,
+    launch_deliver_id,
     lift_loose_workspaces,
     list_workspace_groups,
+    mod_missing_for_spawn,
     move_workspace_group_to_end,
     nudge_if_idle,
     read_workspace_groups,
@@ -80,6 +83,7 @@ from cockpit.lib.cmux import (
     spawn_orphan_workspace,
     spawn_pr_workspace,
     spawn_workspace,
+    split_for_launch,
     status_pills,
     ungroup_workspaces,
     workspace_is_idle,
@@ -190,7 +194,7 @@ from cockpit.lib.log_format import verb
 from cockpit.lib.nudges import NudgePref, pref_key, save_pref, wake_signature
 from cockpit.lib.nudges import load_pref as _load_nudge_pref
 from cockpit.lib.pills import ci_glyph
-from cockpit.lib.prompts import claude_command, split_prompt_prefix
+from cockpit.lib.prompts import claude_command
 from cockpit.lib.stacks import find_stacks
 from cockpit.lib.tickets import TicketProvider, provider_for
 from cockpit.lib.tool import has_workspace_backend, is_cmux
@@ -270,21 +274,24 @@ def maybe_nudge(
     *,
     pref_key: str | None = None,
 ) -> bool:
-    """Nudge `ref` if idle; return True iff the nudge actually fired."""
-    if nudge_if_idle(
+    """Nudge `ref` if idle; True iff the nudge was queued. The "nudged" line
+    prints once the session takes it."""
+    snippet = message if len(message) <= 60 else message[:57] + "..."
+
+    def _report() -> None:
+        print(
+            f"  {verb('nudged', color=yellow)} {tag} → {ref}  {dim(snippet)}",
+            flush=True,
+        )
+
+    return nudge_if_idle(
         ref,
         message,
         dry=dry,
         tag=tag,
         pref_key=pref_key,
-    ):
-        snippet = message if len(message) <= 60 else message[:57] + "..."
-        print(
-            f"  {verb('nudged', color=yellow)} {tag} → {ref}  {dim(snippet)}",
-            flush=True,
-        )
-        return True
-    return False
+        on_delivered=_report,
+    )
 
 
 def _linear_state_ttl_seconds(cfg: dict) -> float:
@@ -492,7 +499,7 @@ def _fetch_ticket_states(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None
 
 def _fetch_ticket_titles(ctx: RepoCycle, ids: list[str]) -> dict[str, str | None]:
     """Resolve `{id: human-title}` via the repo's provider strategy — the PR-cache
-    enrichment cship reads. Returns empty when the repo has no provider."""
+    enrichment the footer reads. Returns empty when the repo has no provider."""
     provider = _provider(ctx)
     if provider is None:
         return {}
@@ -1947,11 +1954,10 @@ def _prepare_cycle(
 
 
 def _write_pr_caches(ctx: RepoCycle) -> None:
-    """Refresh base-distance cache + PR caches for the cship statusline.
+    """Refresh base-distance cache + PR caches for the footer.
 
-    Mirroring PR fields into the cship cache lets `starship.toml [custom.*]`
-    modules render fresh on the first session render without each field
-    having to spawn its own `gh pr view` from cold.
+    Mirroring PR fields into flat cells lets the mod's band render fresh on a
+    session's first draw without each field having to spawn its own `gh pr view` from cold.
     """
     # Build the branch→payload map once for the cycle's downstream consumers
     # (_refresh_tracked_pills reads `reusedBranch` from it), replacing a per-PR
@@ -2514,6 +2520,9 @@ def _spawn_missing_workspaces(ctx: RepoCycle, repo_entry: dict) -> None:
     """
     if not repo_entry.get("use_worktree", True):
         return
+    # `watch` warned once at startup; a `--pr` child would only exit 2 and retry.
+    if mod_missing_for_spawn():
+        return
     repo_name = repo_entry.get("name")
     # Read only once a worktree is about to be attached — most ticks attach none.
     read_sessions = functools.cache(transcript.session_cwds)
@@ -2654,8 +2663,13 @@ def _run_repo_skills(
                 flush=True,
             )
             continue
+        # A headless child inherits the daemon's workspace id; without this its
+        # mod would write the daemon workspace's pills.
         command = claude_command(
-            prompt, print_mode=True, strip_env=strip_env, deny=deny
+            prompt,
+            print_mode=True,
+            strip_env=[*strip_env, "CMUX_WORKSPACE_ID", DELIVER_ID_ENV],
+            deny=deny,
         )
         if dry:
             print(f"  dry: {command} in {repo_path}", flush=True)
@@ -2665,6 +2679,8 @@ def _run_repo_skills(
         subprocess.run(command, shell=True, cwd=repo_path)  # noqa: S602
 
     slow_skills = repo_entry.get("slow_skills") or []
+    if slow_skills and not dry and mod_missing_for_spawn():
+        return
     if slow_skills:
         try:
             existing = set(workspace_names().values())
@@ -2681,22 +2697,29 @@ def _run_repo_skills(
         ws_name = f"skill-{skill}"
         if ws_name in existing:
             continue
-        initial, followup = split_prompt_prefix(prompt)
+        launch = split_for_launch(prompt)
+        command = claude_command(
+            launch.initial, strip_env=strip_env, deny=deny, set_env=launch.env
+        )
         if dry:
-            extra = f" + followup {followup!r}" if followup else ""
+            extra = "".join(f" + followup {t!r}" for t in launch.queued)
             print(
-                f"  dry: spawn workspace {ws_name!r} with "
-                f"{claude_command(initial, strip_env=strip_env, deny=deny)!r}{extra}",
+                f"  dry: spawn workspace {ws_name!r} with {command!r}{extra}",
                 flush=True,
             )
             continue
-        ref = spawn_workspace(
-            ws_name, repo_path, claude_command(initial, strip_env=strip_env, deny=deny)
-        )
+        ref = spawn_workspace(ws_name, repo_path, command)
         if ref is not None:
-            set_session_color(ref, repo_entry.get("sidebar_color"))
-        if ref is not None and followup:
-            deliver_followup(ref, followup, cwd=repo_path)
+            deliver_id = launch_deliver_id(ref, launch)
+            set_session_color(
+                ref, repo_entry.get("sidebar_color"), deliver_id=deliver_id
+            )
+            for text in launch.queued:
+                if not deliver_followup(ref, text, tag="skill", deliver_id=deliver_id):
+                    print(
+                        f"  {yellow('warn')} slow_skill {skill!r}: not delivered",
+                        flush=True,
+                    )
 
 
 def _pile_workspace_pending(ctx: RepoCycle, owned: set[str]) -> bool:

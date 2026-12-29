@@ -1,9 +1,8 @@
-"""End-to-end check of `cockpit idle-pill stop` against a real cmux.
+"""End-to-end check of `cockpit mod stop` against a real cmux.
 
-The unit suite drives the hook through a fake `cmux` on PATH, so it cannot see
+The unit suite drives the verb through a fake `cmux`, so it cannot see
 cmux itself drift: a renamed `set-status`/`list-status` flag, a changed
-`list-status` line format, or a rejected value. This test runs the real CLI
-(stdin replay and `exec` included) into a throwaway workspace and reads the
+`list-status` line format, or a rejected value. This test runs the real CLI into a throwaway workspace and reads the
 `idle=` pill back from real cmux, plus the `bg-tasks` footer string.
 
 Run it after a cmux upgrade:
@@ -67,7 +66,7 @@ def _idle_set(ws_id: str) -> bool:
 
 
 def _idle_reaches(ws_id: str, want: bool) -> bool:
-    # The hook's cmux writes run in a background subshell, so poll.
+    # cmux applies a status write asynchronously, so poll.
     deadline = time.monotonic() + _PILL_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if _idle_set(ws_id) is want:
@@ -87,24 +86,31 @@ def test_stop_hook_drives_real_cmux_and_footer(tmp_path):
             "CMUX_WORKSPACE_ID": _workspace_id(ref),
             "TMPDIR": str(tmp_path),
             "COCKPIT_HOME": str(tmp_path / "home"),
-            "CSHIP_SESSION_ID": _SID,
+            "COCKPIT_RUNTIME_DIR": str(tmp_path / "runtime"),
         }
 
         def stop(payload: dict) -> str:
             subprocess.run(
-                [sys.executable, "-m", "cockpit.cli", "idle-pill", "stop"],
-                input=json.dumps({"session_id": _SID, **payload}),
+                [
+                    *(sys.executable, "-P", "-m", "cockpit.cli", "mod", "stop"),
+                    *("--sid", _SID, "--cwd", str(ws_cwd)),
+                ],
+                input=json.dumps(payload),
                 text=True,
                 check=True,
                 env=env,
             )
-            return subprocess.run(
-                [sys.executable, "-m", "cockpit.cli", "starship", "bg-tasks"],
+            out = subprocess.run(
+                [
+                    *(sys.executable, "-P", "-m", "cockpit.cli", "mod", "footer"),
+                    *("--sid", _SID, "--cwd", str(ws_cwd)),
+                ],
                 capture_output=True,
                 text=True,
                 check=True,
                 env=env,
-            ).stdout.strip()
+            ).stdout
+            return str(json.loads(out)["session"]).strip()
 
         running = {"type": "shell", "status": "running"}
         agent = {"type": "subagent", "status": "running"}
@@ -114,10 +120,6 @@ def test_stop_hook_drives_real_cmux_and_footer(tmp_path):
 
         assert stop({"background_tasks": [running]}) == "1 shell"
         assert _idle_reaches(env["CMUX_WORKSPACE_ID"], want=True)
-
-        assert stop({"hook_event_name": "StopFailure", "error": "rate_limit"}) == (
-            "1 shell"
-        )
 
         assert stop({"background_tasks": []}) == ""
         assert _idle_reaches(env["CMUX_WORKSPACE_ID"], want=True)

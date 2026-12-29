@@ -18,7 +18,7 @@ re-probing whether `cmux send` has grown a bracketed-paste mode.
 
 Like the rest of the TUI this screen never writes a cell. The app reports a
 fourth, delivery-side outcome after dismissal: a session that is only busy gets
-the line queued (`lib/ask_queue.py`) for the daemon to send once it is at rest,
+the line queued (`lib/deliver.py`) for the mod to submit once it is at rest,
 and the toast names the gate's reason so a `Needs input` stall stays visible.
 """
 

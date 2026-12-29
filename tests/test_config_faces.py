@@ -68,7 +68,9 @@ CONFIG_PY = Path(__file__).resolve().parent.parent / "cockpit" / "lib" / "config
 
 # String keys `config.py` touches that are not cockpit config: `cockpit setup`
 # edits Claude Code's own settings.json through the same module.
-NOT_COCKPIT_CONFIG: frozenset[str] = frozenset({"statusLine", "hooks", "command"})
+NOT_COCKPIT_CONFIG: frozenset[str] = frozenset(
+    {"statusLine", "hooks", "command", "env"}
+)
 
 
 def _keys_read_by(source: str) -> dict[str, int]:

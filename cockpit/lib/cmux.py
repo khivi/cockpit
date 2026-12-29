@@ -18,12 +18,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Mapping
+import uuid as uuid_mod
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import action_log, run, seed_bodies, seed_queue, tool, transcript
+from . import action_log, deliver, run, tool, transcript
 from .colors import CMUX_COLOR_ANSI, CMUX_TO_CLAUDE_COLOR, bold, dim
 from .constants import MAIN_BRANCHES
 from .gh import PR
@@ -879,236 +880,264 @@ def spawn_workspace(name: str, cwd: Path, command: str) -> str | None:
     return wait_for_new_workspace_ref(before)
 
 
-# How long to wait for a freshly-spawned claude to register a `claude_code=`
-# status before delivering the follow-up submission. The prefix's first turn is
-# an LLM turn, so claude reports state within a few seconds; the cap is a
-# backstop so a never-booting session doesn't hang the caller indefinitely.
-_FOLLOWUP_READY_TIMEOUT_SECONDS = 20.0
-_FOLLOWUP_POLL_INTERVAL_SECONDS = 0.5
+def workspace_uuids(refs: Iterable[str]) -> dict[str, str]:
+    """`{ref: cmux UUID}` for the `refs` the listing can resolve, from ONE
+    `workspace.list` call (a fan-out resolves its refs once, not per ref).
 
-# Budget for confirming the body reached the composer. Measured on a cold
-# spawn, `claude_code=` registers ~2s in, while the composer takes longer on a
-# repo with hooks, MCP connectors and a large CLAUDE.md — so the first attempt
-# can land in a terminal that is up but not yet taking input.
-#
-# Most of the budget is spent WAITING for the echo rather than re-typing,
-# because a re-send whose predecessor did land (an echo check that reads the
-# screen wrong) stacks a second copy in the composer. Two attempts is the most
-# duplication a false negative can cause, and the wait is what actually covers
-# a slow boot.
-_FOLLOWUP_SEND_ATTEMPTS = 2
-_FOLLOWUP_ECHO_POLLS = 10
-_FOLLOWUP_ECHO_POLL_SECONDS = 1.0
-# Enough of the body to identify it on screen, short enough to survive the
-# composer's own wrapping and its `[Pasted text #N]` collapsing of a long line.
-_FOLLOWUP_ECHO_PREFIX_CHARS = 24
-
-# Claude Code writes the transcript record asynchronously, so the first look
-# after a submit usually misses.
-_BODY_CHECK_POLLS = 6
-_BODY_CHECK_POLL_SECONDS = 1.0
-
-
-def _claude_ready(ref: str) -> bool:
-    """True once the workspace's claude has registered any `claude_code=` state
-    — i.e. its TUI is up, so typed input queues instead of being dropped into a
-    not-yet-rendered terminal.
-
-    Necessary but NOT sufficient, which is why `deliver_followup` verifies the
-    body landed rather than trusting this: cmux registers the state as soon as
-    it sees the wrapped process, seconds before Claude Code renders a composer
-    that accepts keystrokes.
+    A ref is a `workspace:N` ref or the UUID itself. On limux the UUID is the
+    `workspace:<uuid>` ref's own suffix. Empty on `tool: none` or when the cmux
+    listing cannot answer; an unresolved ref is absent.
     """
-    lines = cmux("list-status", "--workspace", ref, check=False).splitlines()
-    return _native_claude_state(lines) is not None
-
-
-def _screen_shows(ref: str, needle: str) -> bool | None:
-    """Whether `needle` is on the workspace's screen — None when the question
-    can't be answered (limux has no `read-screen`, or the read came back empty).
-
-    None is the fail-open answer, deliberately distinct from False: a caller
-    that can't see the screen must fall back to an unverified send, never to
-    treating an unreadable screen as evidence of a dropped one.
-    """
+    refs = list(refs)
+    if tool.is_limux():
+        return {r: u for r in refs if (u := r.removeprefix("workspace:"))}
     if not tool.is_cmux():
-        return None
-    screen = cmux("read-screen", "--workspace", ref, "--lines", "40", check=False)
-    if not screen.strip():
-        return None
-    return needle in screen
-
-
-def _queue_retry(ref: str, text: str) -> bool:
-    """Hand an undelivered body to the daemon and return False regardless.
-
-    The return is always False because the caller's question is "did this land",
-    and it did not. Queuing changes who tries next, not the answer — and a
-    caller that treated a queued body as delivered would print "workspace
-    spawned" with no hint that its seed is still in flight.
-    """
-    seed_queue.enqueue(seed_queue.SeedRequest(ref=ref, text=text))
-    return False
-
-
-def deliver_followup(
-    ref: str, text: str, *, cwd: Path | None = None, seed: bool = True
-) -> bool:
-    """Deliver `text` as a SEPARATE submission into an already-spawned
-    workspace's claude — the second half of the two-send `prompt_prefix` flow
-    (the prefix slash command rides in as the initial `--command`, the task body
-    follows here).
-
-    Waits (bounded) for claude to boot, types the text, CONFIRMS it is sitting
-    in the composer, and only then submits with Enter — the same primitive the
-    attach path and `nudge_if_idle` use. Best-effort: a send failure is logged,
-    never raised.
-
-    The confirmation is the correctness half. `_claude_ready` alone was trusted
-    to mean "keystrokes will queue", and it does not: on a cold spawn cmux
-    reports `claude_code=` about two seconds in, well before Claude Code's
-    composer accepts input, so the body was typed into a terminal that dropped
-    it — `cmux send` still exited 0, so nothing warned and the session came up
-    knowing only its branch name. That shipped, and it cost a cold ticket spawn
-    its fetch prompt whenever a `prompt_prefix` was configured (with none, the
-    body rides in on `--command` and never takes this path at all, which is why
-    it read as working). So the send is retried until the body is visible, and
-    a body that never appears is reported instead of being submitted blind.
-
-    Verification FAILS OPEN, in both directions. An unreadable screen (limux,
-    or a `read-screen` that returns nothing) leaves the single unverified send
-    exactly as it was, and so does a needle already on screen *before* the
-    send, where a match would prove nothing — re-delivering the same prompt
-    into a session that still has it in scrollback is the ordinary case there.
-
-    Collapsed to one line for the same reason `nudge_if_idle` does it: both
-    spellings of a newline arrive as **Enter**, which in a claude composer means
-    submit, so an un-normalized multi-line prompt submits its first fragment as
-    its own truncated instruction. This is the second funnel — every send that
-    does NOT go through the idle gate goes through here, so no call site has to
-    remember. **Do not** re-add a raw `cmux send` pair beside it.
-
-    `cwd` is threaded from the caller (which already holds it) rather than
-    resolved here, on `_screen_signals_idle`' rule. Omitting it keeps every
-    prior behaviour and only gives up the post-submit check.
-
-    Deliberately NOT idle-gated, unlike `nudge_if_idle`. Both callers are
-    delivering a prompt the user just asked for into a workspace cockpit is
-    spawning or re-using, and a refusal means the prompt is silently dropped —
-    the exact bug the existing-workspace call site was added to fix. The prefix
-    flow also *wants* mid-turn delivery: its first turn is the slash command
-    still running, and the body is meant to queue behind it.
-
-    With the `/cockpit-seed` template installed, only its token is typed and
-    the body travels by file (`seed_bodies`), so it keeps its newlines and
-    skips the keystroke path entirely. Everything below — echo check, retry
-    queue, Enter — then operates on the token.
-    """
-    body = text
-    seed_id = (
-        seed_bodies.write(text) if seed and seed_bodies.command_installed() else None
-    )
-    text = one_line(seed_bodies.token(seed_id) if seed_id else text)
-    deadline = time.monotonic() + _FOLLOWUP_READY_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        if _claude_ready(ref):
-            break
-        time.sleep(_FOLLOWUP_POLL_INTERVAL_SECONDS)
-
-    needle = text[:_FOLLOWUP_ECHO_PREFIX_CHARS].strip()
-    verify = bool(needle) and _screen_shows(ref, needle) is False
-    attempts = _FOLLOWUP_SEND_ATTEMPTS if verify else 1
-    landed = not verify
-    for _ in range(attempts):
-        try:
-            cmux("send", "--workspace", ref, text, check=True)
-        except (RuntimeError, FileNotFoundError) as e:
-            print(
-                f"  warn: {tool.resolve_tool()} followup send failed for {ref}: {e}",
-                flush=True,
-            )
-            return _queue_retry(ref, text)
-        if not verify:
-            break
-        for _ in range(_FOLLOWUP_ECHO_POLLS):
-            time.sleep(_FOLLOWUP_ECHO_POLL_SECONDS)
-            if _screen_shows(ref, needle):
-                landed = True
-                break
-        if landed:
-            break
-
-    if not landed:
-        # Deliberately no Enter. Submitting an unconfirmed composer is how the
-        # body was lost in the first place, and here it would also submit
-        # whatever the retry stacked up.
-        print(
-            f"  warn: {tool.resolve_tool()} followup never reached the composer "
-            f"for {ref} after {attempts} attempts — not submitted: {needle}…",
-            flush=True,
-        )
-        return _queue_retry(ref, text)
-
+        return {}
     try:
-        cmux("send-key", "--workspace", ref, "enter", check=True)
-    except (RuntimeError, FileNotFoundError) as e:
-        # NOT queued. The body is sitting in the composer — only the submit
-        # failed — so a retry would type a second copy in front of it and
-        # submit both. The text is on screen where the user can press Enter.
-        print(
-            f"  warn: {tool.resolve_tool()} followup typed but not submitted "
-            f"for {ref}: {e}",
-            flush=True,
-        )
+        data = json.loads(cmux("rpc", "workspace.list", "{}", check=True))
+    except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
+        return {}
+    workspaces = data.get("workspaces", []) if isinstance(data, dict) else []
+    by_key: dict[str, str] = {}
+    for ws in reversed(workspaces):  # first match wins, as a forward scan did
+        uuid = ws.get("id")
+        if isinstance(uuid, str):
+            by_key[uuid] = uuid
+            if isinstance(ws.get("ref"), str):
+                by_key[ws["ref"]] = uuid
+    return {r: by_key[r] for r in refs if r in by_key}
+
+
+def workspace_uuid(ref: str) -> str | None:
+    """The cmux UUID of workspace `ref`, or None (see `workspace_uuids`)."""
+    return workspace_uuids([ref]).get(ref)
+
+
+def _mod_queue() -> bool:
+    """A queued entry has a reader only where Claude Code loads the cockpit mod;
+    without it a send takes the typed path. Read per send: `setup` or `teardown`
+    may change it under a running daemon."""
+    from .config import mod_installed
+
+    return mod_installed()
+
+
+MOD_REQUIRED_MSG = (
+    "the cockpit mod is not installed: run `cockpit setup` to install it "
+    "(a spawn's prompt is delivered through the mod)"
+)
+
+
+def mod_missing_for_spawn() -> bool:
+    """True on cmux or limux without the mod entry. A spawn there would type
+    its body into a cold composer, and `cmux send` exits 0 when it drops the
+    text, so every spawn path refuses before it creates anything."""
+    return (tool.is_cmux() or tool.is_limux()) and not _mod_queue()
+
+
+def queue_delivery(
+    ref: str,
+    text: str,
+    *,
+    tag: str,
+    ttl: float,
+    on_delivered: Callable[[], None] | None = None,
+    uuid: str | None = None,
+    wait_idle: bool = False,
+) -> bool:
+    """Queue `text` for the cockpit mod in `ref`'s session; True when queued.
+    Without a `uuid` (a limux spawn's key) and without the mod, nothing reads
+    the entry, so it is refused."""
+    if uuid is None and not _mod_queue():
+        print(f"  warn: cockpit mod not installed; not queued for {ref}", flush=True)
         return False
-    _warn_if_body_garbled(ref, body if seed_id else text, cwd)
+    uuid = uuid or workspace_uuid(ref)
+    if uuid is None:
+        print(f"  warn: no workspace id for {ref}; delivery not queued", flush=True)
+        return False
+    actor = tag or "cockpit"
+    if (
+        deliver.enqueue(
+            uuid,
+            text,
+            tag=actor,
+            ttl=ttl,
+            on_delivered=on_delivered,
+            wait_idle=wait_idle,
+        )
+        is None
+    ):
+        return False
+    action_log.record("queue", actor=actor, ref=ref, detail=text[:200])
     return True
 
 
-def set_session_color(ref: str, sidebar_color: str | None) -> None:
-    """Match the session's prompt bar to its sidebar tint with `/color`.
+def _route(
+    ref: str,
+    deliver_id: str | None = None,
+    *,
+    limux: bool = False,
+    uuid: str | None = None,
+) -> str | None:
+    """The one queued vs typed decision: the queue key, or None to type.
 
-    Sent unseeded: `/color` is a local command, and inside a `/cockpit-seed`
-    body it would reach the model as text instead of running.
+    A `deliver_id` (a limux spawn's `DELIVER_ID_ENV` key) queues as given. Else
+    only with the mod installed: cmux keys on the workspace UUID, and `""`
+    means queued but the lookup failed, so the send fails rather than types.
+    limux queues (under the ref's own UUID) only when the caller passes
+    `limux`; nudges, asks and broadcast leave it typed. A fan-out passes the
+    `uuid` it resolved once, which skips the per-ref lookup."""
+    if deliver_id:
+        return deliver_id
+    if not _mod_queue():
+        return None
+    if tool.is_cmux():
+        return uuid or workspace_uuid(ref) or ""
+    if limux and tool.is_limux():
+        return workspace_uuid(ref)
+    return None
+
+
+def _transport_send(
+    ref: str,
+    text: str,
+    route: str | None,
+    *,
+    tag: str,
+    ttl: float,
+    on_delivered: Callable[[], None] | None = None,
+    wait_idle: bool = False,
+) -> bool:
+    """Send down the `_route` verdict. `on_delivered` is the caller's to run on
+    the typed path, where there is no mod to confirm it."""
+    if route is None:
+        return _typed_send(ref, text)
+    return queue_delivery(
+        ref,
+        text,
+        tag=tag,
+        ttl=ttl,
+        on_delivered=on_delivered,
+        uuid=route,
+        wait_idle=wait_idle,
+    )
+
+
+def _typed_send(ref: str, text: str) -> bool:
+    try:
+        cmux("send", "--workspace", ref, one_line(text), check=True)
+        cmux("send-key", "--workspace", ref, "enter", check=True)
+    except (RuntimeError, FileNotFoundError) as e:
+        print(f"  warn: {tool.resolve_tool()} send failed for {ref}: {e}", flush=True)
+        return False
+    return True
+
+
+def deliver_followup(
+    ref: str, text: str, *, tag: str = "followup", deliver_id: str | None = None
+) -> bool:
+    """Hand `text` to an already-spawned workspace's claude as its own submission.
+
+    Not idle-gated: the caller delivers a prompt the user just asked for, and
+    the mod submits it once the session is idle. Queued whole, newlines kept,
+    on cmux, on limux with the mod installed, or under a limux spawn's
+    `deliver_id`; otherwise typed as one line (`tool: none`, where it is a
+    no-op; spawns refuse without the mod before they get here).
     """
-    color = CMUX_TO_CLAUDE_COLOR.get(sidebar_color or "")
-    if color and deliver_followup(ref, f"/color {color}", seed=False):
-        # The first Enter can be eaten accepting the slash-command menu; an
-        # extra Enter on an empty composer is a no-op.
-        cmux("send-key", "--workspace", ref, "enter", check=False)
+    return _transport_send(
+        ref,
+        text,
+        _route(ref, deliver_id, limux=True),
+        tag=tag,
+        ttl=deliver.ASK_TTL,
+    )
 
 
-def _warn_if_body_garbled(ref: str, text: str, cwd: Path | None) -> None:
-    """Report a submitted body that does not match what was sent.
+# The mod keys its queue on CMUX_WORKSPACE_ID, which limux may not set; a limux spawn names its own.
+DELIVER_ID_ENV = "COCKPIT_DELIVER_ID"
 
-    The echo above confirms only `_FOLLOWUP_ECHO_PREFIX_CHARS`, so it is blind
-    to loss past them; a live prompt arrived with two chunks gone from its
-    middle, prefix intact, and was submitted. The screen cannot answer this at
-    all for a long body — see `transcript.submitted_body`.
 
-    Warns only; deliberately no `_queue_retry`. A garbled body still *reached*
-    the session, so re-sending stacks a second prompt on a turn already acting
-    on the first — the same reason a failed Enter is not queued.
-    """
-    if cwd is None:
-        return
-    prefix = text[:_FOLLOWUP_ECHO_PREFIX_CHARS]
-    if not prefix:
-        return
-    for _ in range(_BODY_CHECK_POLLS):
-        time.sleep(_BODY_CHECK_POLL_SECONDS)
-        landed = transcript.submitted_body(cwd, prefix)
-        if landed is None:
-            continue
-        # rstrip: a template expansion may add or drop a trailing newline.
-        if landed.rstrip() != text.rstrip():
-            print(
-                f"  warn: followup body reached {ref} garbled — sent "
-                f"{len(text)} chars, session received {len(landed)}. "
-                f"The session is acting on a corrupted prompt.",
-                flush=True,
+@dataclass(frozen=True)
+class Launch:
+    """A new session's launch argument, its queued texts, and the queue key."""
+
+    initial: str | None
+    queued: list[str]
+    deliver_id: str | None = None
+
+    @property
+    def env(self) -> dict[str, str]:
+        return {DELIVER_ID_ENV: self.deliver_id} if self.deliver_id else {}
+
+
+def split_for_launch(prompt: str | None, *, resume: bool = False) -> Launch:
+    """Plan a new session: nothing rides the launch where a mod queue exists.
+
+    A prefix turn on the launch would hold the queued `/color` behind it, and a
+    turn past `ASK_TTL` expires the body. Queued `/color`, prefix, body run in
+    that order. A limux spawn queues under a fresh `deliver_id` its launch
+    exports; `tool: none` keeps the launch argument. The caller has checked
+    `mod_missing_for_spawn`. A resume carries no prefix and queues nothing."""
+    initial, followup = (None, None) if resume else split_prompt_prefix(prompt)
+    queued = [t for t in (initial, followup) if t]
+    if tool.is_cmux():
+        return Launch(None, queued)
+    if tool.is_limux():
+        return Launch(None, queued, str(uuid_mod.uuid4()))
+    return Launch(initial, [followup] if followup else [])
+
+
+def _only_surface(workspace_uuid: str) -> str | None:
+    """The UUID of `workspace_uuid`'s one surface, or None when it has zero,
+    several, or the listing cannot answer."""
+    try:
+        data = json.loads(
+            cmux(
+                "rpc",
+                "surface.list",
+                json.dumps({"workspace_id": workspace_uuid}),
+                check=True,
             )
-        return
+        )
+    except (RuntimeError, FileNotFoundError, json.JSONDecodeError):
+        return None
+    surfaces = data.get("surfaces") if isinstance(data, dict) else None
+    if not isinstance(surfaces, list) or len(surfaces) != 1:
+        return None
+    sid = surfaces[0].get("id") if isinstance(surfaces[0], dict) else None
+    return sid if isinstance(sid, str) else None
+
+
+def launch_deliver_id(ref: str, launch: Launch) -> str | None:
+    """The queue key for a new session's `launch.queued`. A cmux spawn has no
+    key of its own, and `workspace.list` may not list the just-created ref yet,
+    so retry the lookup briefly (about 2s) before the caller gives up.
+
+    The key is `<workspace-uuid>/<surface-uuid>` while the new workspace has one
+    surface, so a second session split into that workspace cannot claim the
+    seed; otherwise the bare workspace UUID."""
+    if launch.deliver_id or not launch.queued or not (tool.is_cmux() and _mod_queue()):
+        return launch.deliver_id
+    for attempt in range(5):
+        if attempt:
+            time.sleep(0.5)
+        if uuid := workspace_uuid(ref):
+            surface = _only_surface(uuid)
+            return f"{uuid}/{surface}" if surface else uuid
+    return None
+
+
+def set_session_color(
+    ref: str, sidebar_color: str | None, *, deliver_id: str | None = None
+) -> None:
+    """Match the session's prompt bar to its sidebar tint with `/color`."""
+    color = CMUX_TO_CLAUDE_COLOR.get(sidebar_color or "")
+    queued = bool(color) and deliver_followup(
+        ref, f"/color {color}", tag="color", deliver_id=deliver_id
+    )
+    if queued and deliver_id is None and not tool.is_cmux():
+        # The first typed Enter can be eaten accepting the slash-command menu.
+        cmux("send-key", "--workspace", ref, "enter", check=False)
 
 
 def rename_workspace_if_needed(
@@ -1274,8 +1303,11 @@ def nudge_if_idle(
     tag: str = "",
     pref_key: str | None = None,
     skips: dict[str, str] | None = None,
+    ttl: float = deliver.NUDGE_TTL,
+    on_delivered: Callable[[], None] | None = None,
+    uuid: str | None = None,
 ) -> bool:
-    """Send `message` + enter to workspace `ref` if it's idle and not parked.
+    """Queue `message` for workspace `ref` if it's idle and not parked.
 
     For PR-attached nudges (`pref_key` set — `nudges.pref_key(repo, number)`,
     per-repo because PR numbers collide across repos), check the file-backed
@@ -1305,10 +1337,19 @@ def nudge_if_idle(
     — each tick re-evaluates and re-fires if the underlying issue persists.
 
     `skips` is an optional out-dict: on a gate skip it gets `{ref: reason}`,
-    so a fan-out caller can report *why* each workspace was passed over. The
-    return value stays "the nudge actually fired" — under `dry` an eligible
+    so a fan-out caller can report *why* each workspace was passed over. True
+    means queued (on cmux) or typed (on limux) — under `dry` an eligible
     workspace returns False (it sent nothing), and its absence from `skips` is
     what marks it as would-have-received.
+
+    On cmux the message goes to `deliver` for the cockpit mod, and a ref that
+    still holds an undelivered entry is refused as "delivery pending", so ticks
+    never stack sends on one session. `record_nudge` and `on_delivered` run once
+    the mod takes the entry; an entry that expires runs neither. On limux it is
+    typed, and both run at once.
+
+    `uuid` is `ref`'s workspace UUID when a fan-out already resolved it with
+    `workspace_uuids`; without it the lookup runs here.
     """
     if pref_key is not None:
         from . import nudges
@@ -1333,27 +1374,50 @@ def nudge_if_idle(
     has_idle_pill = _has_pill(status_lines, "idle")
     if native == "Idle" and not has_idle_pill and not dry:
         _set_status(ref, "idle", "idle", GREY)
-    # Every newline in `message` would arrive as Enter and split it into
-    # several truncated prompts — see `one_line`. Normalized before the dry
-    # print so `--dry` reports the text that would actually be delivered.
-    message = one_line(message)
-    if dry:
-        print(f"  [dry] nudge {tag} → {ref}: {message[:70]}", flush=True)
-        return False
-    try:
-        cmux("send", "--workspace", ref, message, check=True)
-        cmux("send-key", "--workspace", ref, "enter", check=True)
-    except (RuntimeError, FileNotFoundError) as e:
-        print(f"  warn: {tool.resolve_tool()} send failed for {ref}: {e}", flush=True)
+    route = _route(ref, uuid=uuid)
+    queued = route is not None
+    if route and deliver.pending(route):
         if skips is not None:
-            skips[ref] = "send failed"
-        action_log.record("skip", actor=tag or "cockpit", ref=ref, detail="send failed")
+            skips[ref] = "delivery pending"
+        if not dry:
+            action_log.record(
+                "skip", actor=tag or "cockpit", ref=ref, detail="delivery pending"
+            )
         return False
-    action_log.record("send", actor=tag or "cockpit", ref=ref, detail=message[:200])
-    if pref_key is not None:
-        from . import nudges
+    # The mod submits the text whole; only a typed send must be one line, since
+    # every newline would arrive as Enter (see `one_line`).
+    if not queued:
+        message = one_line(message)
+    if dry:
+        print(f"  [dry] nudge {tag} → {ref}: {one_line(message)[:70]}", flush=True)
+        return False
 
-        nudges.record_nudge(pref_key)
+    def _delivered() -> None:
+        if pref_key is not None:
+            from . import nudges
+
+            nudges.record_nudge(pref_key)
+        if on_delivered is not None:
+            on_delivered()
+
+    sent = _transport_send(
+        ref,
+        message,
+        route,
+        tag=tag or "cockpit",
+        ttl=ttl,
+        on_delivered=_delivered,
+        wait_idle=True,
+    )
+    if not sent:
+        failure = "queue failed" if queued else "send failed"
+        if skips is not None:
+            skips[ref] = failure
+        action_log.record("skip", actor=tag or "cockpit", ref=ref, detail=failure)
+        return False
+    if not queued:
+        action_log.record("send", actor=tag or "cockpit", ref=ref, detail=message[:200])
+        _delivered()
     return True
 
 
@@ -1829,7 +1893,7 @@ def apply_pills(
     slot. To force a deterministic order — and push cmux's own `claude_code`
     pill (e.g. "Needs input") to the bottom — clear all our keys first, then
     re-set in reverse display order. The `idle=` pill is owned by
-    `cockpit/hooks/cmux-idle-pill.sh` (Stop / UserPromptSubmit) — not touched here.
+    `cockpit mod` (the mod's session-state hooks) — not touched here.
     """
     desired = tuple(status_pills(pr, wt, self_user, pref))
     _clear_pr_pill_keys(ref)
@@ -1990,6 +2054,35 @@ def _record_attach(
     )
 
 
+def _deliver_launch(
+    ref: str, launch: Launch, sidebar_color: str | None, short: str
+) -> None:
+    """Queue a fresh spawn's `/color` and seeds under its queue key, and warn on
+    a seed the queue refused, because the session is then empty."""
+    deliver_id = launch_deliver_id(ref, launch)
+    set_session_color(ref, sidebar_color, deliver_id=deliver_id)
+    sent = [
+        deliver_followup(ref, text, tag="seed", deliver_id=deliver_id)
+        for text in launch.queued
+    ]
+    if not all(sent):
+        print(
+            f"  warn: seed not delivered to {short} ({ref}); the session is empty",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _refuse_without_mod(short: str) -> bool:
+    """Warn and return True when a spawn must not start (see `mod_missing_for_spawn`)."""
+    if not mod_missing_for_spawn():
+        return False
+    print(
+        f"  warn: not spawning {short}: {MOD_REQUIRED_MSG}", file=sys.stderr, flush=True
+    )
+    return True
+
+
 def spawn_pr_workspace(
     pr: PR,
     wt: Worktree,
@@ -2013,17 +2106,20 @@ def spawn_pr_workspace(
         for key, value, _ in status_pills(pr, wt, self_user, pref):
             print(f"  [dry]   pill {key}={value}", flush=True)
         return None
+    if _refuse_without_mod(wt.short):
+        return None
     resume = transcript.has_conversation(wt.path)
-    initial, followup = (
-        (None, None)
-        if resume
-        else split_prompt_prefix(build_pr_prompt(pr) if seed else None)
-    )
+    launch = split_for_launch(build_pr_prompt(pr) if seed else None, resume=resume)
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
         claude_command(
-            initial, strip_env=strip_env, deny=deny, review=not pr.mine, resume=resume
+            launch.initial,
+            strip_env=strip_env,
+            deny=deny,
+            review=not pr.mine,
+            resume=resume,
+            set_env=launch.env,
         ),
     )
     if ref is None:
@@ -2033,10 +2129,14 @@ def spawn_pr_workspace(
             flush=True,
         )
         return None
-    _record_attach(ref, wt, actor=actor, resumed=resume, prompted=bool(initial))
-    set_session_color(ref, sidebar_color)
-    if followup:
-        deliver_followup(ref, followup, cwd=wt.path)
+    _record_attach(
+        ref,
+        wt,
+        actor=actor,
+        resumed=resume,
+        prompted=bool(launch.initial or launch.queued),
+    )
+    _deliver_launch(ref, launch, sidebar_color, wt.short)
     apply_pills(ref, pr, wt, self_user, pref)
     print(
         f"  {verb('resumed' if resume else 'spawned')} {bold(wt.short)} ({ref})  #{pr.number}"
@@ -2066,17 +2166,20 @@ def spawn_orphan_workspace(
     if dry:
         print(f"  [dry] orphan spawn {wt.short}  cwd={wt.path}", flush=True)
         return None
+    if _refuse_without_mod(wt.short):
+        return None
     resume = transcript.has_conversation(wt.path)
-    initial, followup = (
-        (None, None)
-        if resume
-        else split_prompt_prefix(build_orphan_prompt(wt) if seed else None)
-    )
+    launch = split_for_launch(build_orphan_prompt(wt) if seed else None, resume=resume)
     ref = spawn_workspace(
         wt.workspace_name,
         wt.path,
         claude_command(
-            initial, strip_env=strip_env, deny=deny, resume=resume, review=review
+            launch.initial,
+            strip_env=strip_env,
+            deny=deny,
+            resume=resume,
+            review=review,
+            set_env=launch.env,
         ),
     )
     if ref is None:
@@ -2086,10 +2189,14 @@ def spawn_orphan_workspace(
             flush=True,
         )
         return None
-    _record_attach(ref, wt, actor=actor, resumed=resume, prompted=bool(initial))
-    set_session_color(ref, sidebar_color)
-    if followup:
-        deliver_followup(ref, followup, cwd=wt.path)
+    _record_attach(
+        ref,
+        wt,
+        actor=actor,
+        resumed=resume,
+        prompted=bool(launch.initial or launch.queued),
+    )
+    _deliver_launch(ref, launch, sidebar_color, wt.short)
     _set_status(ref, ORPHAN_KEY, ORPHAN_ICON, ORANGE)
     apply_wip_pill(ref, wt.dirty_count)
     print(

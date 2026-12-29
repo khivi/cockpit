@@ -386,9 +386,9 @@ because the mistake is instructive. Bucketing by the *verb's* CLI surface put th
 one family bearing on cockpit's least-solved problem into the bucket whose prose
 says "not applicable", and it sat there unexamined through a full audit pass.
 **A verb whose CLI is thin is not evidence its RPC family is.**
-`hooks` overlaps cockpit's own `~/.claude` hook install (`config.install_claude_hooks`)
-and is the one here worth a second look if the idle-pill mechanism ever needs
-rebuilding.
+`hooks` overlaps the hooks cockpit once installed into `~/.claude` (the pills now
+come from the cockpit mod) and is the one here worth a second look if the pill
+mechanism ever needs rebuilding.
 
 **App chrome and dev-only.** `welcome`, `docs`, `settings`, `shortcuts`,
 `themes`, `config`, `reload-config`, `version`, `feedback`, `help`, `debug-terminals`,

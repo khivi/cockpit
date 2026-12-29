@@ -1,19 +1,10 @@
-"""Static guards on the bundled defaults under cockpit/defaults/ + a
-plug-and-play roundtrip that drives the real `cockpit setup` install
-helpers against a tmp $XDG_CONFIG_HOME.
-
-These configs ship with the plugin and only get copied to
-`~/.config/{cship,starship}.toml` when the user runs `cockpit setup`.
-A regression here silently breaks every install on the next plugin
-update — long after the test would have flagged it if we had one.
-"""
+"""Tests for `cockpit/lib/config.py`: config IO, the mod install/migrate/teardown
+footprint in ~/.claude/settings.json, and interpreter pinning."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -26,298 +17,6 @@ DEFAULTS = Path(__file__).resolve().parent.parent.parent / "cockpit" / "defaults
 def _strip_comments(toml_body: str) -> str:
     """Strip `#`-comments so static asserts only see real TOML directives."""
     return "\n".join(line.split("#", 1)[0] for line in toml_body.splitlines())
-
-
-def test_cship_toml_does_not_duplicate_cwd():
-    """`$cship.workspace.current_dir` prints the absolute cwd, duplicating
-    Claude Code's own header. Keep it out of the bundled config."""
-    body = _strip_comments((DEFAULTS / "cship.toml").read_text())
-    assert "current_dir" not in body, (
-        "cship.toml reintroduced `$cship.workspace.current_dir` — "
-        "Claude Code's header already shows the cwd and cship "
-        "renders the unabbreviated absolute path on top of it."
-    )
-
-
-def test_cship_toml_uses_lines_wrapper_schema():
-    """cship 1.7.x silently falls back to a no-op renderer if the config
-    uses the legacy `format = "..."` top-level layout. The `[cship]/lines`
-    wrapper is mandatory for `$starship_prompt` to expand."""
-    body = (DEFAULTS / "cship.toml").read_text()
-    assert "[cship]" in body
-    assert "lines = " in body
-    assert "$starship_prompt" in body
-
-
-def test_statusline_fields_match_toml_modules():
-    """Every `STATUSLINE_FIELDS` entry (the hide/validate whitelist) maps to a
-    shipped `[custom.*]` module and vice-versa. A new pill added to starship.toml
-    without a matching field can't be hidden or validated — this catches the drift.
-    """
-    import re
-
-    body = (DEFAULTS / "starship.toml").read_text()
-    # toml module names use `_`; field names use `-`, and `ratelimit` → `rate-limit`.
-    modules = {
-        m.replace("_", "-").replace("ratelimit", "rate-limit")
-        for m in re.findall(r"\[custom\.([a-z_]+)\]", body)
-    }
-    assert modules == set(config_mod.STATUSLINE_FIELDS)
-
-
-def test_starship_toml_declares_expected_pills():
-    """All bundled pill modules must stay declared — silent drops of a
-    `[custom.*]` section is how Bug B-class regressions sneak in."""
-    body = (DEFAULTS / "starship.toml").read_text()
-    for name in (
-        "[custom.context]",
-        "[custom.session_time]",
-        "[custom.bg_tasks]",
-        "[custom.ratelimit]",
-        "[custom.model]",
-        "[custom.permission_mode]",
-        "[custom.branch_identity]",
-        "[custom.worktree_status]",
-        "[custom.ticket]",
-        "[custom.pr_state]",
-        "[custom.pr_num]",
-        "[custom.pr_comments]",
-        "[custom.pr_checks]",
-        "[custom.pr_title]",
-    ):
-        assert name in body, f"starship.toml missing {name}"
-    assert "[custom.commit_age]" not in body, "commit_age block must be removed"
-    assert body.index("[custom.model]") < body.index(
-        "[custom.context]"
-    ), "[custom.model] must come before [custom.context] in starship.toml"
-    model_block_start = body.index("[custom.model]")
-    next_block = body.index("\n[custom.", model_block_start + 1)
-    assert (
-        "🤖" in body[model_block_start:next_block]
-    ), "[custom.model].format must include the 🤖 icon"
-    ticket_block_start = body.index("[custom.ticket]")
-    ticket_next = body.index("\n[custom.", ticket_block_start + 1)
-    assert (
-        "◫" in body[ticket_block_start:ticket_next]
-    ), "[custom.ticket].format must include the ◫ icon"
-
-
-def test_starship_toml_drops_time_pill():
-    """The wall-clock pill was removed in favor of more useful session
-    state. Guard against accidental reintroduction."""
-    body = _strip_comments((DEFAULTS / "starship.toml").read_text())
-    assert "${time}" not in body, "${time} pill reintroduced"
-    assert "[time]" not in body, "[time] section reintroduced"
-
-
-def test_starship_toml_pr_identity_on_line_two():
-    """PR/ticket identity (ticket + pr_state + pr_num + pr_checks +
-    pr_title) lives on line two of the format string so the metric
-    strip stays uniform across sessions."""
-    body = _strip_comments((DEFAULTS / "starship.toml").read_text())
-    fmt_start = body.index('format = """')
-    fmt_end = body.index('"""', fmt_start + 12)
-    fmt = body[fmt_start:fmt_end]
-    lines = [ln for ln in fmt.replace("\\\n", "").split("\n") if "${custom" in ln]
-    assert len(lines) >= 2, f"format should have at least 2 lines, got {lines!r}"
-    line_two = lines[1]
-    for token in (
-        "${custom.ticket}",
-        "${custom.pr_state}",
-        "${custom.pr_num}",
-        "${custom.pr_comments}",
-        "${custom.pr_checks}",
-        "${custom.pr_title}",
-    ):
-        assert token in line_two, f"line 2 missing {token}: {line_two!r}"
-
-
-def test_starship_toml_raises_command_timeout_above_starship_default():
-    """Every `[custom.*]` module spawns a fresh Python interpreter, and the
-    format lists seventeen of them. starship's own 500ms default is not enough
-    headroom under concurrency: a module that overruns is dropped SILENTLY
-    (starship exits 0 and renders that pill empty), so the footer degrades to
-    missing pills with no error. Measured: 1-7 of every 12 concurrent renders
-    lost a pill at 500ms, 0 of 36 at 1000ms+. Dropping this line back to the
-    default re-introduces that, and re-flakes tests/e2e/test_cship_starship.py,
-    which copies this file verbatim."""
-    body = _strip_comments((DEFAULTS / "starship.toml").read_text())
-    match = re.search(r"^command_timeout\s*=\s*(\d+)", body, re.MULTILINE)
-    assert match, "starship.toml must set command_timeout (starship defaults to 500ms)"
-    assert (
-        int(match.group(1)) >= 1000
-    ), f"command_timeout={match.group(1)}ms is too tight; 500ms silently drops pills"
-
-
-def test_starship_toml_uses_placeholder_for_dispatcher_path():
-    """`__COCKPIT_STARSHIP__` gets substituted at install time by
-    `install_starship_default_config()`. If a hardcoded absolute path
-    creeps in, the install on someone else's machine breaks silently."""
-    body = (DEFAULTS / "starship.toml").read_text()
-    assert "__COCKPIT_STARSHIP__" in body
-    assert "/Users/" not in body, "starship.toml has a hardcoded macOS home path"
-    assert "/home/" not in body, "starship.toml has a hardcoded linux home path"
-
-
-def test_starship_toml_declares_theme_palettes():
-    """The themed neutral-grey styles must reference the `palette` roles, and
-    both palettes must define every role used. A bare `fg:243` creeping back in
-    silently un-themes that pill; a missing palette entry makes starship drop
-    the style entirely."""
-    body = (DEFAULTS / "starship.toml").read_text()
-    assert 'palette = "__COCKPIT_THEME__"' in body
-    for pal in ("[palettes.dark]", "[palettes.light]"):
-        assert pal in body, f"starship.toml missing {pal}"
-        block = body[body.index(pal) :]
-        block = block[: block.index("\n[", 1)]
-        assert "text_primary" in block, f"{pal} missing text_primary"
-        assert "text_muted" in block, f"{pal} missing text_muted"
-    # The four themed pills point at palette roles, not hardcoded indices.
-    for role in ("fg:text_primary", "fg:text_muted"):
-        assert role in body, f"no style references {role}"
-    # Saturated styles stay literal — they are legible on both backgrounds.
-    assert "bold fg:172" in body, "permission_mode style must stay literal fg:172"
-    assert "bold fg:91" in body, "linear style must stay literal fg:91"
-
-
-def test_footer_install_roundtrip_overwrites_stale_user_config(tmp_path, monkeypatch):
-    """Plug-and-play: when the user reinstalls the plugin and runs
-    `cockpit setup`, the bundled defaults MUST clobber whatever's
-    already at `~/.config/{cship,starship}.toml` — otherwise the user
-    is stuck on stale config (e.g. the pre-fix `current_dir` line) and
-    the fix doesn't take effect until they hand-edit. This test drives
-    the real install helpers against a tmp $XDG_CONFIG_HOME with stale
-    files in place and asserts they're overwritten with the new
-    bundled content."""
-    xdg = tmp_path / "config"
-    xdg.mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-    cockpit_home = tmp_path / "cockpit"
-    cockpit_home.mkdir()
-    (cockpit_home / "config.json").write_text(json.dumps({"use_cship": True}))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("COCKPIT_HOME", str(cockpit_home))
-
-    # Plant a stale cship.toml containing the pre-fix `current_dir` line —
-    # this is the exact regression we want to be sure the install flow
-    # blows away.
-    stale_cship = xdg / "cship.toml"
-    stale_cship.write_text(
-        '[cship]\nlines = ["$cship.workspace.current_dir$starship_prompt"]\n'
-    )
-    stale_starship = xdg / "starship.toml"
-    stale_starship.write_text("format = 'STALE'\n")
-
-    # Reload the config module so XDG_CONFIG_HOME / COCKPIT_HOME are picked
-    # up by module-level path constants captured at import time.
-    import importlib
-
-    importlib.reload(config_mod)
-
-    config_mod.install_cship_default_config()
-    config_mod.install_starship_default_config()
-
-    new_cship = (xdg / "cship.toml").read_text()
-    new_starship = (xdg / "starship.toml").read_text()
-
-    # Stale `current_dir` is gone; new wrapper schema is in place.
-    assert "current_dir" not in _strip_comments(new_cship)
-    assert 'lines = ["$starship_prompt"]' in new_cship
-
-    # Stale starship.toml is replaced with the bundled defaults, with the
-    # `__COCKPIT_STARSHIP__` placeholder substituted to an absolute path.
-    assert "STALE" not in new_starship
-    assert (
-        "__COCKPIT_STARSHIP__" not in new_starship
-    ), "placeholder must be substituted at install time"
-    assert "[custom.context]" in new_starship
-
-
-def test_footer_install_is_idempotent_and_announces_state(
-    tmp_path, monkeypatch, capsys
-):
-    """`cockpit setup` must be verbose AND idempotent: a re-run on
-    already-installed defaults rewrites nothing but explicitly reports
-    each target as `unchanged, default kept at <path>`. Silent no-ops
-    are not acceptable — the user needs confirmation the command ran."""
-    xdg = tmp_path / "config"
-    xdg.mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-    cockpit_home = tmp_path / "cockpit"
-    cockpit_home.mkdir()
-    (cockpit_home / "config.json").write_text(json.dumps({"use_cship": True}))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("COCKPIT_HOME", str(cockpit_home))
-
-    import importlib
-
-    importlib.reload(config_mod)
-
-    config_mod.install_cship_default_config()
-    config_mod.install_starship_default_config()
-
-    cship_path = xdg / "cship.toml"
-    starship_path = xdg / "starship.toml"
-    cship_mtime = cship_path.stat().st_mtime_ns
-    starship_mtime = starship_path.stat().st_mtime_ns
-    cship_bytes = cship_path.read_bytes()
-    starship_bytes = starship_path.read_bytes()
-
-    capsys.readouterr()  # drain first-install output
-
-    config_mod.install_cship_default_config()
-    config_mod.install_starship_default_config()
-
-    out = capsys.readouterr().out
-    assert f"cship config unchanged, default kept at {cship_path}" in out
-    assert f"starship config unchanged, default kept at {starship_path}" in out
-    assert (
-        "installed default" not in out
-    ), "no-op re-run must not claim it installed anything"
-
-    assert cship_path.stat().st_mtime_ns == cship_mtime
-    assert starship_path.stat().st_mtime_ns == starship_mtime
-    assert cship_path.read_bytes() == cship_bytes
-    assert starship_path.read_bytes() == starship_bytes
-
-
-def test_theme_substituted_at_install(tmp_path, monkeypatch):
-    """`theme: light` in config seeds `palette = "light"` into the installed
-    starship.toml; the default config seeds `palette = "dark"`. The placeholder
-    must never survive into the installed file."""
-    for theme, expected in (("light", "light"), (None, "dark"), ("bogus", "dark")):
-        cfg = {"repos": [], "use_cship": True}
-        if theme is not None:
-            cfg["theme"] = theme
-        cockpit_config = _setup_cockpit_config(tmp_path, monkeypatch, cfg)
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-        cockpit_config.install_starship_default_config()
-        installed = (tmp_path / "xdg" / "starship.toml").read_text()
-        assert f'palette = "{expected}"' in installed, f"theme={theme!r}"
-        assert "__COCKPIT_THEME__" not in installed
-
-
-def test_installed_format_is_exactly_two_lines(tmp_path, monkeypatch):
-    """Claude Code renders at most two statusLine lines; a third collapses the
-    footer to one (claude-code#35176), taking the PR pills with it. The installed
-    format must therefore carry exactly one break, on every platform."""
-    import tomllib
-
-    for platform in ("darwin", "linux"):
-        cfg = {"repos": [], "use_cship": True}
-        (tmp_path / platform).mkdir()
-        cockpit_config = _setup_cockpit_config(tmp_path / platform, monkeypatch, cfg)
-        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / platform / "xdg"))
-        monkeypatch.setattr(config_mod.sys, "platform", platform)
-        cockpit_config.install_starship_default_config()
-        installed = (tmp_path / platform / "xdg" / "starship.toml").read_text()
-        fmt = tomllib.loads(installed)["format"]
-        assert fmt.count("\n") == 1, f"{platform}: fmt={fmt!r}"
-        assert "${custom.pr_num}" in fmt.split("\n")[1], platform
 
 
 def test_resolve_theme_validates():
@@ -369,18 +68,9 @@ def test_save_tui_theme_noop_when_unchanged(tmp_path, monkeypatch):
     assert before == after
 
 
-# Imported here rather than at the top - scoped to the statusline-install
-# section below, not the rest of the file.
-from tests.asserts import expected_starship as _expected_starship  # noqa: E402
-from tests.fixtures import (  # noqa: E402
-    make_bin_on_path as _make_bin_on_path,
-)
 from tests.fixtures import (  # noqa: E402
     setup_cockpit_config as _setup_cockpit_config,
 )
-
-_STATUSLINE_CMD = "/path/to/footer.py"
-
 
 # ── ensure_state_dirs first-run seeding ─────────────────────────────────────
 
@@ -417,305 +107,7 @@ def test_ensure_state_dirs_never_overwrites_existing_config(tmp_path, monkeypatc
     assert on_disk == {"repos": [{"name": "a"}]}
 
 
-# ── use_cship gating ────────────────────────────────────────────────────────
-
-
-def test_use_cship_noop_when_flag_unset(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": False}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "cship")
-    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-    assert not (tmp_path / ".claude" / "settings.json").exists()
-
-
-def test_use_cship_raises_when_cship_missing(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("PATH", str(empty))
-    import pytest
-
-    with pytest.raises(cockpit_config.CshipNotInstalledError):
-        cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-    assert not (tmp_path / ".claude" / "settings.json").exists()
-
-
-def test_use_cship_writes_footer_command(tmp_path, monkeypatch):
-    import json as _json
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "cship")
-    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-
-    settings = _json.loads((tmp_path / ".claude" / "settings.json").read_text())
-    assert settings["statusLine"] == {"type": "command", "command": _STATUSLINE_CMD}
-
-
-def test_use_cship_skips_if_already_set(tmp_path, monkeypatch):
-    import json as _json
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "cship")
-
-    claude_dir = tmp_path / ".claude"
-    claude_dir.mkdir()
-    (claude_dir / "settings.json").write_text(
-        _json.dumps({"statusLine": {"type": "command", "command": _STATUSLINE_CMD}})
-    )
-
-    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-
-    backups = list(claude_dir.glob("settings.json.bak.*"))
-    assert backups == []
-
-
-def test_use_cship_backs_up_existing_statusline(tmp_path, monkeypatch):
-    import json as _json
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "cship")
-
-    claude_dir = tmp_path / ".claude"
-    claude_dir.mkdir()
-    (claude_dir / "settings.json").write_text(
-        _json.dumps({"statusLine": {"type": "command", "command": "/old/statusline"}})
-    )
-
-    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-
-    backups = list(claude_dir.glob("settings.json.bak.*"))
-    assert len(backups) == 1
-    assert "/old/statusline" in backups[0].read_text()
-    new = _json.loads((claude_dir / "settings.json").read_text())
-    assert new["statusLine"]["command"] == _STATUSLINE_CMD
-
-
-# ── default cship.toml seeding ──────────────────────────────────────────────
-
-
-def test_cship_default_noop_when_flag_unset(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": False}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    cockpit_config.install_cship_default_config()
-    assert not (tmp_path / "xdg" / "cship.toml").exists()
-
-
-def test_cship_default_installed_when_missing(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    cockpit_config.install_cship_default_config()
-    dest = tmp_path / "xdg" / "cship.toml"
-    assert dest.exists()
-    assert dest.read_text() == cockpit_config.CSHIP_DEFAULT_TOML.read_text()
-
-
-def test_cship_default_overwrites_existing(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    dest = tmp_path / "xdg" / "cship.toml"
-    dest.parent.mkdir(parents=True)
-    dest.write_text("# my custom cship config\n[time]\ndisabled = true\n")
-    cockpit_config.install_cship_default_config()
-    assert dest.read_text() == cockpit_config.CSHIP_DEFAULT_TOML.read_text()
-
-
-def test_cship_default_missing_package_file_is_soft_fail(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setattr(
-        cockpit_config, "CSHIP_DEFAULT_TOML", tmp_path / "does-not-exist.toml"
-    )
-    cockpit_config.install_cship_default_config()
-    assert not (tmp_path / "xdg" / "cship.toml").exists()
-
-
-def test_cship_default_honors_xdg_config_home(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "elsewhere"))
-    cockpit_config.install_cship_default_config()
-    assert (tmp_path / "elsewhere" / "cship.toml").exists()
-    assert not (tmp_path / ".config" / "cship.toml").exists()
-
-
-# ── default starship.toml seeding ───────────────────────────────────────────
-
-
-def test_starship_default_noop_when_flag_unset(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": False}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    cockpit_config.install_starship_default_config()
-    assert not (tmp_path / "xdg" / "starship.toml").exists()
-
-
-def test_starship_default_installed_when_missing(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    cockpit_config.install_starship_default_config()
-    dest = tmp_path / "xdg" / "starship.toml"
-    assert dest.exists()
-    assert dest.read_text() == _expected_starship(cockpit_config)
-
-
-def test_starship_default_overwrites_existing(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    dest = tmp_path / "xdg" / "starship.toml"
-    dest.parent.mkdir(parents=True)
-    dest.write_text("# my custom starship config\nformat = ''\n")
-    cockpit_config.install_starship_default_config()
-    assert dest.read_text() == _expected_starship(cockpit_config)
-
-
-def test_starship_default_missing_package_file_is_soft_fail(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setattr(
-        cockpit_config, "STARSHIP_DEFAULT_TOML", tmp_path / "does-not-exist.toml"
-    )
-    cockpit_config.install_starship_default_config()
-    assert not (tmp_path / "xdg" / "starship.toml").exists()
-
-
-def test_starship_default_renders_custom_modules_via_starship_prompt(
-    tmp_path, monkeypatch
-):
-    """The bundled cship.toml must reference $starship_prompt; otherwise cship's
-    line renderer ignores [custom.*] and the chain is dead even with both files
-    installed. Pin this so the two configs can't silently drift apart again.
-    """
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    cship_default = cockpit_config.CSHIP_DEFAULT_TOML.read_text()
-    starship_default = cockpit_config.STARSHIP_DEFAULT_TOML.read_text()
-    assert "$starship_prompt" in cship_default
-    assert "[custom.ticket]" in starship_default
-    assert "[custom.pr_state]" in starship_default
-    # The eight custom modules whose chain commit 8ab5889 broke.
-    for mod in (
-        "custom.context",
-        "custom.session_time",
-        "custom.ratelimit",
-        "custom.ticket",
-        "custom.pr_state",
-        "custom.pr_num",
-        "custom.pr_checks",
-        "custom.pr_title",
-    ):
-        assert f"[{mod}]" in starship_default, f"{mod} missing from starship.toml"
-        assert (
-            mod not in cship_default
-        ), f"{mod} still defined in cship.toml — cship cannot render [custom.*]"
-
-
 # ── symlink-aware seeding ───────────────────────────────────────────────────
-
-
-def test_seed_replaces_dangling_symlink_with_real_file(tmp_path, monkeypatch):
-    """If ~/.config/starship.toml is a dangling symlink (the exact state the
-    deleted dotfiles file left behind), --setup must replace it with a real
-    file rather than write through to the missing target.
-    """
-    import os
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    xdg = tmp_path / "xdg"
-    xdg.mkdir()
-    missing_target = tmp_path / "dotfiles" / "starship.toml"  # never created
-    dest = xdg / "starship.toml"
-    os.symlink(missing_target, dest)
-    assert dest.is_symlink()
-    assert not dest.exists()  # dangling
-
-    cockpit_config.install_starship_default_config()
-
-    assert dest.exists()
-    assert not dest.is_symlink()
-    assert dest.read_text() == _expected_starship(cockpit_config)
-    # Target never existed, so nothing to back up.
-    assert not missing_target.exists()
-    assert not (tmp_path / "dotfiles").exists()
-
-
-def test_seed_backs_up_live_symlink_target(tmp_path, monkeypatch):
-    """If the symlink resolves to a real file, --setup backs that file up
-    before unlinking the symlink and writing the bundled default."""
-    import os
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    xdg = tmp_path / "xdg"
-    xdg.mkdir()
-    target_dir = tmp_path / "dotfiles"
-    target_dir.mkdir()
-    target = target_dir / "starship.toml"
-    target.write_text("# user's existing dotfiles content\n")
-    dest = xdg / "starship.toml"
-    os.symlink(target, dest)
-
-    cockpit_config.install_starship_default_config()
-
-    assert dest.exists()
-    assert not dest.is_symlink()
-    assert dest.read_text() == _expected_starship(cockpit_config)
-    # Original target moved aside, not deleted.
-    assert not target.exists()
-    backups = list(target_dir.glob("starship.toml.bak.*"))
-    assert len(backups) == 1
-    assert backups[0].read_text() == "# user's existing dotfiles content\n"
-
-
-def test_seed_replaces_dangling_cship_symlink(tmp_path, monkeypatch):
-    """Same symlink-aware behavior for cship.toml — both installers share the
-    same _seed_default_toml helper, but pin cship.toml independently."""
-    import os
-
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    xdg = tmp_path / "xdg"
-    xdg.mkdir()
-    dest = xdg / "cship.toml"
-    os.symlink(tmp_path / "nowhere" / "cship.toml", dest)
-
-    cockpit_config.install_cship_default_config()
-
-    assert dest.exists()
-    assert not dest.is_symlink()
-    assert dest.read_text() == cockpit_config.CSHIP_DEFAULT_TOML.read_text()
 
 
 # ── tickets reader (replaced the old use_linear bool) ───────────────────────
@@ -1577,12 +969,7 @@ def test_find_repos_by_ticket_key_rejects_non_ticket_identifier(tmp_path, monkey
     assert cockpit_config.find_repos_by_ticket_key("HTTP-200") == []
 
 
-# ---- install_claude_hooks (cockpit setup → ~/.claude/settings.json) ---------
-
-
-def _events(data: dict) -> dict:
-    hooks: dict = data["hooks"]
-    return hooks
+# ---- legacy hook removal helpers ----------------------------------------------
 
 
 def _cmds(data: dict, event: str) -> list[str]:
@@ -1591,131 +978,6 @@ def _cmds(data: dict, event: str) -> list[str]:
         for h in group.get("hooks", []):
             out.append(h["command"])
     return out
-
-
-def test_install_claude_hooks_writes_expected_events(tmp_path):
-    settings = tmp_path / "settings.json"
-    config_mod.install_claude_hooks(settings)
-    data = json.loads(settings.read_text())
-    # Exactly the six hooks that drive the `idle=` and `blocked=` pills. The retired ones — the
-    # Stop-time `cockpit statusline` duplicate write and the three `loop=` hooks
-    # nothing read — must not come back without a reader to justify them.
-    assert set(_events(data)) == {
-        "Stop",
-        "StopFailure",
-        "UserPromptSubmit",
-        "PermissionRequest",
-        "PostToolUse",
-        "PostToolUseFailure",
-    }
-    # No self-update SessionStart hook — it was retired with the update subsystem.
-    assert "SessionStart" not in _events(data)
-    assert _cmds(data, "Stop") == ["cockpit idle-pill stop || true"]
-    assert _cmds(data, "StopFailure") == ["cockpit idle-pill stop || true"]
-    assert _cmds(data, "PostToolUse") == ["cockpit idle-pill resume || true"]
-    assert _cmds(data, "PostToolUseFailure") == ["cockpit idle-pill resume || true"]
-    assert _cmds(data, "UserPromptSubmit") == ["cockpit idle-pill prompt || true"]
-    assert _cmds(data, "PermissionRequest") == ["cockpit idle-pill blocked || true"]
-
-
-def test_install_claude_hooks_sweeps_retired_cockpit_hooks(tmp_path):
-    # An older install's hooks live under events cockpit no longer owns. The
-    # sweep runs over every event in the file, not just the template's, or they
-    # strand there forever pointing at behaviour that no longer exists.
-    settings = tmp_path / "settings.json"
-    user_group = {"matcher": "", "hooks": [{"type": "command", "command": "mine.sh"}]}
-    settings.write_text(
-        json.dumps(
-            {
-                "hooks": {
-                    "Stop": [
-                        {
-                            "matcher": "",
-                            "hooks": [
-                                {
-                                    "type": "command",
-                                    "command": "cockpit statusline || true",
-                                },
-                                {
-                                    "type": "command",
-                                    "command": "cockpit idle-pill stop || true",
-                                },
-                            ],
-                        }
-                    ],
-                    "PreToolUse": [
-                        {
-                            "matcher": "CronDelete",
-                            "hooks": [
-                                {
-                                    "type": "command",
-                                    "command": "cockpit idle-pill loop-clear || true",
-                                }
-                            ],
-                        },
-                        user_group,
-                    ],
-                    "SessionEnd": [
-                        {
-                            "matcher": "",
-                            "hooks": [
-                                {
-                                    "type": "command",
-                                    "command": "cockpit idle-pill loop-clear || true",
-                                }
-                            ],
-                        }
-                    ],
-                }
-            }
-        )
-    )
-    config_mod.install_claude_hooks(settings)
-    data = json.loads(settings.read_text())
-    # Cockpit-only event goes away entirely rather than leaving an empty list.
-    assert "SessionEnd" not in data["hooks"]
-    # An event cockpit shared with the user keeps the user's group, alone.
-    assert data["hooks"]["PreToolUse"] == [user_group]
-    # And the Stop group is rewritten without the statusline duplicate.
-    assert _cmds(data, "Stop") == ["cockpit idle-pill stop || true"]
-
-
-def test_install_claude_hooks_is_idempotent(tmp_path):
-    settings = tmp_path / "settings.json"
-    config_mod.install_claude_hooks(settings)
-    first = settings.read_text()
-    config_mod.install_claude_hooks(settings)
-    second = settings.read_text()
-    assert first == second
-    data = json.loads(second)
-    # Re-run must not duplicate cockpit's Stop group.
-    assert (
-        len([g for g in data["hooks"]["Stop"] if config_mod._is_cockpit_hook_group(g)])
-        == 1
-    )
-    # A second run makes no change → no new backup file.
-    assert not list(tmp_path.glob("settings.json.bak.*"))
-
-
-def test_install_claude_hooks_preserves_user_hooks(tmp_path):
-    settings = tmp_path / "settings.json"
-    user_group = {
-        "matcher": "",
-        "hooks": [{"type": "command", "command": "my-own-linter"}],
-    }
-    settings.write_text(
-        json.dumps(
-            {"hooks": {"Stop": [user_group]}, "statusLine": {"command": "keep-me"}}
-        )
-    )
-    config_mod.install_claude_hooks(settings)
-    data = json.loads(settings.read_text())
-    # User's Stop hook survives alongside cockpit's.
-    assert "my-own-linter" in _cmds(data, "Stop")
-    assert "cockpit idle-pill stop || true" in _cmds(data, "Stop")
-    # Unrelated top-level keys untouched, and the prior file was backed up.
-    assert data["statusLine"] == {"command": "keep-me"}
-    assert list(tmp_path.glob("settings.json.bak.*"))
 
 
 def test_is_cockpit_hook_group_requires_command_boundary():
@@ -1742,130 +1004,18 @@ def test_save_config_value_backs_up_corrupt_config(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "COCKPIT_HOME", tmp_path)
     monkeypatch.setattr(config_mod, "CACHE_DIR", tmp_path / "cache")
     config_mod.reset_config_cache()
-    config_mod.save_config_value("use_cship", True)
+    config_mod.save_config_value("tool", "cmux")
     # Corrupt original preserved under .corrupt; fresh config has the new key.
     assert (tmp_path / "config.json.corrupt").read_text() == "{ this is not json"
-    assert json.loads(cfg.read_text()) == {"use_cship": True}
-
-
-def test_install_claude_commands_writes_expected_files(tmp_path):
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    names = {p.name for p in commands_dir.iterdir()}
-    assert names == {
-        "cockpit-new.md",
-        "cockpit-close.md",
-        "cockpit-broadcast.md",
-        "cockpit-nudge.md",
-        "cockpit-diff.md",
-        "cockpit-seed.md",
-    }
-    assert "cockpit new $ARGUMENTS" in (commands_dir / "cockpit-new.md").read_text()
-    assert "cockpit close $ARGUMENTS" in (commands_dir / "cockpit-close.md").read_text()
-    assert (
-        "cockpit broadcast '<message>'"
-        in (commands_dir / "cockpit-broadcast.md").read_text()
-    )
-    assert "cockpit nudge $ARGUMENTS" in (commands_dir / "cockpit-nudge.md").read_text()
-    assert "cockpit diff $ARGUMENTS" in (commands_dir / "cockpit-diff.md").read_text()
-    assert "cockpit seed $ARGUMENTS" in (commands_dir / "cockpit-seed.md").read_text()
-
-
-@pytest.mark.parametrize(
-    "name", ["cockpit-new.md", "cockpit-broadcast.md", "cockpit-nudge.md"]
-)
-def test_free_text_commands_tell_the_agent_to_single_quote_it(tmp_path, name):
-    """`$ARGUMENTS` is substituted raw, so a template taking free text must
-    say how to quote it, or backticks and `$(...)` in it run in the shell."""
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    assert "'\\''" in (commands_dir / name).read_text()
-
-
-def test_the_diff_command_carries_the_string_the_daemon_sends(tmp_path):
-    """`_nudge_diff_comments` sends the literal `/cockpit-diff apply`, so the
-    template must define that argument — nothing else surfaces review notes."""
-    from cockpit.cockpit import DIFF_COMMENTS_NUDGE
-
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    body = (commands_dir / "cockpit-diff.md").read_text()
-    assert DIFF_COMMENTS_NUDGE == "/cockpit-diff apply"
-    assert "cockpit diff --comments" in body
-    assert "cockpit diff --ack" in body
-
-
-def test_install_claude_commands_is_idempotent(tmp_path):
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    first = (commands_dir / "cockpit-new.md").read_text()
-    config_mod.install_claude_commands(commands_dir)
-    second = (commands_dir / "cockpit-new.md").read_text()
-    assert first == second
-    # A second run makes no change → no backup files.
-    assert not list(commands_dir.glob("*.bak.*"))
-
-
-def test_install_claude_commands_preserves_unrelated_user_command(tmp_path):
-    commands_dir = tmp_path / "commands"
-    commands_dir.mkdir()
-    user_cmd = commands_dir / "my-own-command.md"
-    user_cmd.write_text("do the thing")
-    config_mod.install_claude_commands(commands_dir)
-    assert user_cmd.read_text() == "do the thing"
-    assert (commands_dir / "cockpit-new.md").exists()
-    assert (commands_dir / "cockpit-close.md").exists()
-    assert (commands_dir / "cockpit-broadcast.md").exists()
-    assert (commands_dir / "cockpit-nudge.md").exists()
+    assert json.loads(cfg.read_text()) == {"tool": "cmux"}
 
 
 # ---- teardown (cockpit teardown → reverse the setup writes) ------------------
 
 
-def test_uninstall_claude_commands_removes_cockpit_keeps_user(tmp_path):
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    user_cmd = commands_dir / "my-own-command.md"
-    user_cmd.write_text("do the thing")
-
-    assert config_mod.uninstall_claude_commands(commands_dir) is True
-    remaining = {p.name for p in commands_dir.iterdir()}
-    assert remaining == {"my-own-command.md"}
-
-
 def test_uninstall_claude_commands_noop_when_absent(tmp_path):
     commands_dir = tmp_path / "commands"
     assert config_mod.uninstall_claude_commands(commands_dir) is False
-
-
-def test_uninstall_claude_hooks_removes_cockpit_keeps_user(tmp_path):
-    settings = tmp_path / "settings.json"
-    config_mod.install_claude_hooks(settings)
-    # Add a user-owned Stop hook alongside cockpit's, plus a user-only event.
-    data = json.loads(settings.read_text())
-    data["hooks"]["Stop"].append(
-        {"matcher": "", "hooks": [{"type": "command", "command": "my-own-linter"}]}
-    )
-    data["hooks"]["Notification"] = [
-        {"matcher": "", "hooks": [{"type": "command", "command": "user-notify"}]}
-    ]
-    settings.write_text(json.dumps(data))
-
-    assert config_mod.uninstall_claude_hooks(settings) is True
-    data = json.loads(settings.read_text())
-    # cockpit's commands gone, user's kept; a cockpit-only event is pruned entirely.
-    assert _cmds(data, "Stop") == ["my-own-linter"]
-    assert "UserPromptSubmit" not in data["hooks"]
-    assert _cmds(data, "Notification") == ["user-notify"]
-
-
-def test_uninstall_claude_hooks_drops_empty_hooks_block(tmp_path):
-    settings = tmp_path / "settings.json"
-    config_mod.install_claude_hooks(settings)
-    assert config_mod.uninstall_claude_hooks(settings) is True
-    data = json.loads(settings.read_text())
-    # Nothing but cockpit hooks existed → the whole block is gone, not left empty.
-    assert "hooks" not in data
 
 
 def test_uninstall_claude_hooks_noop_when_absent(tmp_path):
@@ -1915,39 +1065,6 @@ def tmp_home(tmp_path, monkeypatch):
     return home
 
 
-@pytest.mark.covers("pills.native-row-off~1")
-def test_teardown_claude_integration_inverts_every_setup_write(tmp_home, capsys):
-    from cockpit.lib.cmux_config import cmux_config_path, disable_native_pr_row
-
-    claude = tmp_home / ".claude"
-    settings = claude / "settings.json"
-    cmux_json = cmux_config_path()
-    cmux_json.parent.mkdir(parents=True)
-    cmux_json.write_text(_CMUX_ROW_ON)
-
-    config_mod._write_statusline(settings, "/x/py -m cockpit.cli statusline")
-    config_mod.install_claude_hooks()
-    config_mod.install_claude_commands()
-    assert disable_native_pr_row() is True
-    assert (claude / "commands" / "cockpit-new.md").exists()
-    capsys.readouterr()
-
-    config_mod.teardown_claude_integration()
-
-    out = capsys.readouterr().out
-    data = json.loads(settings.read_text())
-    assert "statusLine" not in data
-    assert "hooks" not in data
-    assert not list((claude / "commands").glob("cockpit-*.md"))
-    assert cmux_json.read_text() == _CMUX_ROW_ON
-    assert "nothing to remove" not in out
-    assert "removed cockpit slash commands" in out
-    assert (
-        "left in place (remove by hand if wanted): "
-        "~/.config/cship.toml, ~/.config/starship.toml, ~/.config/cockpit"
-    ) in out
-
-
 def test_teardown_claude_integration_with_nothing_installed(tmp_home, capsys):
     config_mod.teardown_claude_integration()
 
@@ -1976,7 +1093,7 @@ def test_teardown_claude_integration_restores_native_pr_row(tmp_home, capsys):
     assert "nothing to remove" not in out
 
 
-# ---- repin_interpreter_if_stale (brew-upgrade self-heal on watch startup) ----
+# ---- stable_python (brew-upgrade-proof interpreter pin) ----
 
 
 def test_stable_python_maps_brew_cellar_to_opt(tmp_path):
@@ -1996,91 +1113,6 @@ def test_stable_python_leaves_non_brew_interpreter_alone():
     assert (
         config_mod.stable_python("/repo/.venv/bin/python") == "/repo/.venv/bin/python"
     )
-
-
-def test_repin_starship_swaps_only_the_interpreter(tmp_path):
-    toml = tmp_path / "starship.toml"
-    # Stale interpreter path + a user colour edit that must survive.
-    toml.write_text(
-        "[custom.model]\n"
-        'command = "/old/Cellar/cockpit/1.0/libexec/bin/python -m cockpit.cli starship model"\n'
-        'style = "fg:99"  # my edit\n'
-    )
-    assert config_mod._repin_starship_config(toml) is True
-    body = toml.read_text()
-    assert f"{sys.executable} -P -m cockpit.cli starship model" in body
-    assert "/old/Cellar/cockpit/1.0" not in body
-    # The quote and the user's unrelated edit are untouched.
-    assert 'command = "' in body
-    assert 'style = "fg:99"  # my edit' in body
-
-
-def test_repin_text_handles_quoted_interpreter_with_spaces():
-    # An interpreter path containing spaces must be wrapped in its own quotes
-    # to survive shell-style parsing; the pin regex has to swallow the whole
-    # quoted token, not just up to the first space.
-    stale = "'/Users/my user/old py' -m cockpit.cli starship model"
-    assert (
-        config_mod._repin_text(stale)
-        == f"{sys.executable} -P -m cockpit.cli starship model"
-    )
-
-
-def test_repin_starship_noop_when_current(tmp_path):
-    toml = tmp_path / "starship.toml"
-    toml.write_text(f'command = "{sys.executable} -P -m cockpit.cli starship model"\n')
-    assert config_mod._repin_starship_config(toml) is False
-
-
-@pytest.mark.covers("cache.cwd-safe-python~1")
-def test_repin_adds_safe_path_flag_to_a_current_pin_without_it(tmp_path):
-    toml = tmp_path / "starship.toml"
-    toml.write_text(f'command = "{sys.executable} -m cockpit.cli starship model"\n')
-    assert config_mod._repin_starship_config(toml) is True
-    assert f"{sys.executable} -P -m cockpit.cli starship model" in toml.read_text()
-
-
-@pytest.mark.covers("cache.cwd-safe-python~1")
-def test_starship_command_runs_with_safe_path_flag():
-    assert (
-        f"{config_mod.stable_python()} -P -m cockpit.cli starship"
-        == config_mod.STARSHIP_CMD
-    )
-
-
-def test_repin_starship_skips_symlink(tmp_path):
-    real = tmp_path / "real.toml"
-    real.write_text('command = "/old/py -m cockpit.cli starship model"\n')
-    link = tmp_path / "starship.toml"
-    link.symlink_to(real)
-    assert config_mod._repin_starship_config(link) is False
-    assert "/old/py" in real.read_text()  # symlink target left alone
-
-
-def test_repin_statusline_swaps_cockpit_shim(tmp_path):
-    settings = tmp_path / "settings.json"
-    settings.write_text(
-        json.dumps(
-            {
-                "statusLine": {
-                    "type": "command",
-                    "command": "/old/py -m cockpit.cli statusline",
-                }
-            }
-        )
-    )
-    assert config_mod._repin_statusline(settings) is True
-    cmd = json.loads(settings.read_text())["statusLine"]["command"]
-    assert cmd == f"{sys.executable} -P -m cockpit.cli statusline"
-
-
-def test_repin_statusline_ignores_user_statusline(tmp_path):
-    settings = tmp_path / "settings.json"
-    settings.write_text(
-        json.dumps({"statusLine": {"command": "/old/py my-own-status"}})
-    )
-    assert config_mod._repin_statusline(settings) is False
-    assert "/old/py my-own-status" in settings.read_text()
 
 
 # ---- orgs: per-repo defaults merged at load ---------------------------------
@@ -2621,18 +1653,6 @@ def test_ensure_state_dirs_creates_the_runtime_dir(tmp_path, monkeypatch):
         importlib.reload(config_mod)
 
 
-@pytest.mark.parametrize("sub", ["new", "close", "broadcast", "nudge", "diff", "seed"])
-def test_commands_grant_only_their_own_subcommand_and_are_user_invoked(tmp_path, sub):
-    """A bare `Bash` grant would let a model-invoked command run any shell;
-    every template narrows to its subcommand and is typed by the user (or the
-    daemon), never invoked by the model."""
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    head = (commands_dir / f"cockpit-{sub}.md").read_text().split("---")[1]
-    assert f"allowed-tools: Bash(cockpit {sub}:*)\n" in head
-    assert "disable-model-invocation: true" in head
-
-
 @pytest.mark.covers("spawn.deny-tools~1")
 def test_deny_tools_unions_global_and_repo_so_a_repo_cannot_reenable():
     cfg = {"deny_tools": ["mcp__slack", " "], "repos": []}
@@ -2642,69 +1662,322 @@ def test_deny_tools_unions_global_and_repo_so_a_repo_cannot_reenable():
     assert config_mod.deny_tools({}, {}) == []
 
 
-@pytest.mark.covers("setup.cship-malformed~1")
-def test_cship_statusline_left_alone_when_settings_is_malformed(tmp_path, monkeypatch):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "cship")
-    claude_dir = tmp_path / ".claude"
-    claude_dir.mkdir()
-    (claude_dir / "settings.json").write_text("{not json")
-    cockpit_config.install_cship_statusline_if_configured(_STATUSLINE_CMD)
-    assert (claude_dir / "settings.json").read_text() == "{not json"
-    assert not list(claude_dir.glob("settings.json.bak.*"))
+# ── the cockpit mod's settings entry ─────────────────────────────────────────
+
+_LEGACY_HOOKS = {
+    "Stop": [
+        {
+            "matcher": "",
+            "hooks": [{"type": "command", "command": "cockpit idle-pill stop || true"}],
+        },
+        {"matcher": "", "hooks": [{"type": "command", "command": "my-own-linter"}]},
+    ],
+    "UserPromptSubmit": [
+        {
+            "matcher": "",
+            "hooks": [
+                {"type": "command", "command": "cockpit idle-pill prompt || true"}
+            ],
+        }
+    ],
+    "Notification": [
+        {"matcher": "", "hooks": [{"type": "command", "command": "user-notify"}]}
+    ],
+}
 
 
-@pytest.mark.covers("setup.hooks-malformed~1")
-def test_install_claude_hooks_backs_up_malformed_settings_before_rewriting(tmp_path):
-    settings = tmp_path / "settings.json"
-    settings.write_text("{not json")
-    config_mod.install_claude_hooks(settings)
-    [backup] = tmp_path.glob("settings.json.bak.*")
-    assert backup.read_text() == "{not json"
-    assert set(json.loads(settings.read_text())["hooks"]) == set(
-        config_mod._COCKPIT_HOOKS
-    )
+def _env(settings: Path) -> dict:
+    env: dict = json.loads(settings.read_text()).get("env", {})
+    return env
 
 
-@pytest.mark.covers("setup.command-edited~1")
-def test_install_claude_commands_backs_up_an_edited_command(tmp_path):
-    commands_dir = tmp_path / "commands"
-    config_mod.install_claude_commands(commands_dir)
-    target = commands_dir / "cockpit-new.md"
-    shipped = target.read_text()
-    target.write_text("my local edit")
-    config_mod.install_claude_commands(commands_dir)
-    [backup] = commands_dir.glob("cockpit-new.md.bak.*")
-    assert backup.read_text() == "my local edit"
-    assert target.read_text() == shipped
-
-
-@pytest.mark.covers("setup.repin-isolated~1")
-def test_repin_failure_in_one_file_still_repins_the_other(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.covers("mod.install~1")
+@pytest.mark.covers("cache.cwd-safe-python~3")
+def test_install_mod_appends_once_replaces_stale_and_keeps_others(
+    tmp_path, monkeypatch
 ):
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    seen: list[str] = []
-
-    def boom(_path):
-        raise ValueError("bad toml")
-
-    monkeypatch.setattr(cockpit_config, "_repin_starship_config", boom)
     monkeypatch.setattr(
-        cockpit_config, "_repin_statusline", lambda p: seen.append(p.name)
+        config_mod, "mod_dir", lambda: Path("/opt/homebrew/opt/cockpit/x/cockpit/mod")
     )
-    cockpit_config.repin_interpreter_if_stale()
-    assert "starship repin failed: bad toml" in capsys.readouterr().err
-    assert seen == ["settings.json"]
+    monkeypatch.setattr(config_mod, "stable_python", lambda *a: "/opt/py")
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "env": {
+                    "CLAUDE_CODE_PLUGIN_DIRS": "/mine/a::/old/Cellar/cockpit/6.0.0/cockpit/mod/:/mine/b",
+                    "OTHER": "1",
+                },
+            }
+        )
+    )
+    assert config_mod.install_mod(settings) is True
+    env = _env(settings)
+    assert env["CLAUDE_CODE_PLUGIN_DIRS"] == (
+        "/mine/a:/mine/b:/opt/homebrew/opt/cockpit/x/cockpit/mod"
+    )
+    assert json.loads(env["COCKPIT_ARGV"]) == ["/opt/py", "-P", "-m", "cockpit.cli"]
+    assert env["OTHER"] == "1"
+    assert json.loads(settings.read_text())["theme"] == "dark"
+    before = settings.read_text()
+    assert config_mod.install_mod(settings) is False
+    assert settings.read_text() == before
 
-    def boom2(_path):
-        raise ValueError("bad json")
 
-    monkeypatch.setattr(cockpit_config, "_repin_starship_config", lambda p: None)
-    monkeypatch.setattr(cockpit_config, "_repin_statusline", boom2)
-    cockpit_config.repin_interpreter_if_stale()
-    assert "statusline repin failed: bad json" in capsys.readouterr().err
+@pytest.mark.covers("mod.install~1")
+def test_install_mod_creates_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_mod, "mod_dir", lambda: Path("/p/cockpit/mod"))
+    settings = tmp_path / ".claude" / "settings.json"
+    assert config_mod.install_mod(settings) is True
+    assert _env(settings)["CLAUDE_CODE_PLUGIN_DIRS"] == "/p/cockpit/mod"
+
+
+def test_mod_dir_maps_a_cellar_path_to_opt(tmp_path, monkeypatch):
+    opt = tmp_path / "opt" / "cockpit" / "libexec" / "cockpit" / "mod"
+    opt.mkdir(parents=True)
+    cellar_file = (
+        tmp_path
+        / "Cellar"
+        / "cockpit"
+        / "6.1.0"
+        / "libexec"
+        / "cockpit"
+        / "lib"
+        / "config.py"
+    )
+    monkeypatch.setattr(config_mod, "__file__", str(cellar_file))
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
+    assert config_mod.mod_dir() == opt
+
+
+@pytest.mark.covers("mod.install-guard~1")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json",
+        json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": ["/a"]}}),
+        json.dumps({"env": "nope"}),
+        json.dumps([1, 2]),
+    ],
+)
+def test_install_mod_leaves_an_unusable_file_untouched(tmp_path, text, capsys):
+    settings = tmp_path / "settings.json"
+    settings.write_text(text)
+    assert config_mod.install_mod(settings) is False
+    assert settings.read_text() == text
+    assert not list(tmp_path.glob("settings.json.bak.*"))
+    assert "left untouched" in capsys.readouterr().err
+
+
+@pytest.mark.covers("mod.teardown~1")
+def test_uninstall_mod_removes_only_cockpits_parts(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "env": {
+                    "CLAUDE_CODE_PLUGIN_DIRS": "/mine:/x/cockpit/mod",
+                    "COCKPIT_ARGV": "[]",
+                    "OTHER": "1",
+                }
+            }
+        )
+    )
+    assert config_mod.uninstall_mod(settings) is True
+    assert _env(settings) == {"CLAUDE_CODE_PLUGIN_DIRS": "/mine", "OTHER": "1"}
+
+
+@pytest.mark.covers("mod.teardown~1")
+def test_uninstall_mod_drops_empty_keys_and_env(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "env": {
+                    "CLAUDE_CODE_PLUGIN_DIRS": "/x/cockpit/mod",
+                    "COCKPIT_ARGV": "[]",
+                },
+            }
+        )
+    )
+    assert config_mod.uninstall_mod(settings) is True
+    assert json.loads(settings.read_text()) == {"theme": "dark"}
+    assert config_mod.uninstall_mod(settings) is False
+
+
+@pytest.mark.covers("mod.migrate~2")
+def test_migrate_removes_the_old_install_before_writing_the_mod_entry(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(config_mod, "mod_dir", lambda: Path("/p/cockpit/mod"))
+    settings = tmp_path / "settings.json"
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    for name in ("cockpit-new.md", "cockpit-seed.md"):
+        (commands / name).write_bytes(_shipped_command(name))
+    (commands / "mine.md").write_text("x")
+    settings.write_text(
+        json.dumps(
+            {
+                "statusLine": {
+                    "type": "command",
+                    "command": "/opt/py -P -m cockpit.cli statusline",
+                },
+                "hooks": _LEGACY_HOOKS,
+            }
+        )
+    )
+    writes: list[str] = []
+    real_write = config_mod._atomic_write_text
+
+    def recording_write(p, t):
+        writes.append(t)
+        return real_write(p, t)
+
+    monkeypatch.setattr(config_mod, "_atomic_write_text", recording_write)
+    config_mod.migrate_claude_integration(settings, commands)
+    assert len(writes) == 1
+    assert len(list(tmp_path.glob("settings.json.bak.*"))) == 1
+    data = json.loads(settings.read_text())
+    assert "statusLine" not in data
+    assert _cmds(data, "Stop") == ["my-own-linter"]
+    assert _cmds(data, "Notification") == ["user-notify"]
+    assert "UserPromptSubmit" not in data["hooks"]
+    assert data["env"]["CLAUDE_CODE_PLUGIN_DIRS"] == "/p/cockpit/mod"
+    assert sorted(p.name for p in commands.iterdir()) == ["mine.md"]
+
+
+@pytest.mark.covers("mod.migrate~2")
+def test_migrate_keeps_a_users_own_statusline(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_mod, "mod_dir", lambda: Path("/p/cockpit/mod"))
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps({"statusLine": {"type": "command", "command": "my-line"}})
+    )
+    config_mod.migrate_claude_integration(settings, tmp_path / "commands")
+    assert json.loads(settings.read_text())["statusLine"]["command"] == "my-line"
+
+
+def test_claude_integration_present_sees_the_mod_or_an_old_install(tmp_path):
+    settings = tmp_path / "settings.json"
+    assert config_mod.claude_integration_present(settings) is False
+    settings.write_text(json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/mine"}}))
+    assert config_mod.claude_integration_present(settings) is False
+    settings.write_text(
+        json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/mine:/x/cockpit/mod"}})
+    )
+    assert config_mod.claude_integration_present(settings) is True
+    settings.write_text(json.dumps({"hooks": _LEGACY_HOOKS}))
+    assert config_mod.claude_integration_present(settings) is True
+    settings.write_text("{oops")
+    assert config_mod.claude_integration_present(settings) is False
+
+
+@pytest.mark.covers("pills.native-row-off~1")
+def test_teardown_claude_integration_inverts_every_setup_write(
+    tmp_home, capsys, monkeypatch
+):
+    from cockpit.lib.cmux_config import cmux_config_path, disable_native_pr_row
+
+    monkeypatch.setattr(config_mod, "mod_dir", lambda: Path("/p/cockpit/mod"))
+    claude = tmp_home / ".claude"
+    settings = claude / "settings.json"
+    cmux_json = cmux_config_path()
+    cmux_json.parent.mkdir(parents=True)
+    cmux_json.write_text(_CMUX_ROW_ON)
+    (claude / "commands").mkdir(parents=True)
+    (claude / "commands" / "cockpit-new.md").write_bytes(_SHIPPED)
+    settings.write_text(json.dumps({"hooks": _LEGACY_HOOKS}))
+
+    config_mod.migrate_claude_integration()
+    assert disable_native_pr_row() is True
+    capsys.readouterr()
+
+    config_mod.teardown_claude_integration()
+
+    out = capsys.readouterr().out
+    data = json.loads(settings.read_text())
+    assert "env" not in data
+    assert _cmds(data, "Stop") == ["my-own-linter"]
+    assert not list((claude / "commands").glob("cockpit-*.md"))
+    assert cmux_json.read_text() == _CMUX_ROW_ON
+    assert "removed cockpit mod entry" in out
+    assert "nothing to remove" not in out
+
+
+_SHIPPED = b"# shipped body\n"
+
+
+@pytest.fixture(autouse=True)
+def _shipped_hashes(monkeypatch):
+    """Stand in for the real template hashes: every legacy name ships _SHIPPED."""
+    import hashlib
+
+    digest = hashlib.sha256(_SHIPPED).hexdigest()
+    monkeypatch.setattr(
+        config_mod,
+        "_LEGACY_COMMAND_SHA256",
+        {n: frozenset({digest}) for n in config_mod._LEGACY_COMMAND_SHA256},
+    )
+
+
+def _shipped_command(name: str) -> bytes:
+    return _SHIPPED
+
+
+@pytest.mark.covers("mod.migrate~2")
+def test_uninstall_claude_commands_removes_shipped_and_keeps_edited_or_foreign(
+    tmp_path, capsys
+):
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "cockpit-close.md").write_bytes(_shipped_command("cockpit-close.md"))
+    (commands / "cockpit-diff.md").write_bytes(
+        _shipped_command("cockpit-diff.md") + b"\nmy edit\n"
+    )
+    (commands / "cockpit-new.md").write_text("my own command")
+    (commands / "mine.md").write_text("x")
+    assert config_mod.uninstall_claude_commands(commands) is True
+    assert sorted(p.name for p in commands.iterdir()) == [
+        "cockpit-diff.md",
+        "cockpit-new.md",
+        "mine.md",
+    ]
+    assert (commands / "cockpit-new.md").read_text() == "my own command"
+    err = capsys.readouterr().err
+    assert "cockpit-diff.md" in err and "cockpit-new.md" in err
+    assert "cockpit-close.md" not in err
+    assert config_mod.uninstall_claude_commands(commands) is False
+
+
+def test_uninstall_claude_hooks_drops_an_event_left_empty(tmp_path):
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps({"hooks": {"UserPromptSubmit": _LEGACY_HOOKS["UserPromptSubmit"]}})
+    )
+    assert config_mod.uninstall_claude_hooks(settings) is True
+    assert "hooks" not in json.loads(settings.read_text())
+
+
+def test_mod_toasts_defaults_on_and_reads_false(tmp_path, monkeypatch):
+    cfg = _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    assert cfg.mod_toasts() is True
+    cfg = _setup_cockpit_config(
+        tmp_path, monkeypatch, {"repos": [], "mod_toasts": False}
+    )
+    assert cfg.mod_toasts() is False
+
+
+def test_mod_installed_sees_only_the_mod_entry(tmp_path):
+    settings = tmp_path / "settings.json"
+    assert config_mod.mod_installed(settings) is False
+    settings.write_text(json.dumps({"hooks": _LEGACY_HOOKS}))
+    assert config_mod.mod_installed(settings) is False
+    settings.write_text(
+        json.dumps({"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/mine:/x/cockpit/mod"}})
+    )
+    assert config_mod.mod_installed(settings) is True
+    settings.write_text("{oops")
+    assert config_mod.mod_installed(settings) is False

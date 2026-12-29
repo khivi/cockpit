@@ -1,6 +1,6 @@
 """Navigable worktree table — a DataTable with a row cursor (arrow keys).
 
-Strictly a renderer: it only *reads* the same flat cache cells starship reads
+Strictly a renderer: it only *reads* the same flat cache cells the footer reads
 (`pr-*` by branch) plus the per-PR JSON for Linear. It never writes a cell,
 preserving the daemon-is-sole-writer invariant. Rows are keyed by worktree path
 so the app's `f`/`c` keybindings can resolve the cursor row (`current_path`)
@@ -65,7 +65,7 @@ stay legible without a legend.
 
 A muted PR (nudges silenced via `m` / `cockpit nudge`) prefixes its workspace
 name with the 🔇 glyph, read from the daemon-written `pr-muted` cell — the same
-snapshot starship reads, so the table never diverges from the sidebar. An
+snapshot the footer reads, so the table never diverges from the sidebar. An
 unmuted PR with an actionable nudge condition (failing CI / unresolved threads /
 conflicts on an OPEN PR) instead shows the 🔔 glyph, read from the `pr-nudge`
 cell — `PR.nudge_issue`, the same value the slow tick's nudge decision uses, so
@@ -110,9 +110,7 @@ from cockpit.lib.cache import (
 from cockpit.lib.cmux import DEVDONE_ICON
 from cockpit.lib.colors import CMUX_COLOR_ANSI
 from cockpit.lib.constants import MAIN_BRANCHES
-from cockpit.lib.git import Worktree
-from cockpit.lib.stacks import stack_order
-from cockpit.lib.starship import (
+from cockpit.lib.footer import (
     _PR_STATE_ICON,
     ICON_PR_MUTED,
     ICON_PR_NUDGE,
@@ -121,6 +119,8 @@ from cockpit.lib.starship import (
     ICON_UNSTAGED,
     ICON_UNTRACKED,
 )
+from cockpit.lib.git import Worktree
+from cockpit.lib.stacks import stack_order
 from cockpit.tui.widgets.tickets_screen import _age
 
 # Header glyph for the PR-state column (was the word "Approval"). The merge

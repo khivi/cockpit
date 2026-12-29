@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -275,138 +274,6 @@ def test_ticket_display(t, provider, kwargs, expected):
     assert cache_mod.ticket_display(t, provider, **kwargs) == expected
 
 
-# ── refresh_pr_data / refresh_pr_checks read the per-PR JSON snapshot ──────
-
-
-def test_refresh_pr_data_writes_no_pr_sentinel(cache_dir):
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=None):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/foo")
-    assert (cache_dir / f"pr-state-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-num-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-title-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-comments-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-comments-total-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-nudge-{_KEY}").read_text() == ""
-    assert (cache_dir / f"pr-ticket-{_KEY}").read_text() == ""
-
-
-def test_refresh_pr_data_populates_ticket_from_json_snapshot(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 91,
-        "title": "Linear work",
-        "ticket": {"tickets": [{"id": "PE-4608", "state": "Doing"}]},
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/fnox")
-    assert (cache_dir / f"pr-ticket-{_KEY}").read_text() == "PE-4608"
-
-
-def test_refresh_pr_data_trello_ticket_cell_is_number_not_short_link(cache_dir):
-    # The statusline pill must show the human card number, not the opaque short
-    # link — the block's `provider` drives `ticket_pill_id`'s Trello branch.
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 91,
-        "title": "Trello work",
-        "ticket": {
-            "provider": "trello",
-            "tickets": [{"id": "VfqsfqUd", "state": "Doing", "title": "#122"}],
-        },
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/fnox")
-    assert (cache_dir / f"pr-ticket-{_KEY}").read_text() == "#122"
-
-
-def test_refresh_pr_data_populates_nudge_from_json_snapshot(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 88,
-        "title": "Failing",
-        "nudge": "ci",
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/ci")
-    assert (cache_dir / f"pr-nudge-{_KEY}").read_text() == "ci"
-
-
-def test_refresh_pr_data_populates_from_json_snapshot(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "CHANGES_REQUESTED",
-        "number": 99,
-        "title": "Fix it",
-        "unaddressed": 2,
-        "total": 5,
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/bar")
-    assert (cache_dir / f"pr-state-{_KEY}").read_text() == "CHANGES_REQUESTED"
-    assert (cache_dir / f"pr-num-{_KEY}").read_text() == "99"
-    assert (cache_dir / f"pr-title-{_KEY}").read_text() == "Fix it"
-    assert (cache_dir / f"pr-comments-{_KEY}").read_text() == "2"
-    assert (cache_dir / f"pr-comments-total-{_KEY}").read_text() == "5"
-
-
-def test_refresh_pr_data_zero_unaddressed_writes_empty(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 5,
-        "title": "t",
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/clean")
-    assert (cache_dir / f"pr-comments-{_KEY}").read_text() == ""
-
-
-def test_refresh_pr_data_resolves_draft(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": True,
-        "review": "",
-        "number": 12,
-        "title": "wip",
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/draft")
-    assert (cache_dir / f"pr-state-{_KEY}").read_text() == "DRAFT"
-
-
-def test_refresh_pr_checks_writes_no_pr_sentinel(cache_dir):
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=None):
-        cache_mod.refresh_pr_checks(_WT_PATH, "khivi/foo")
-    assert (cache_dir / f"pr-checks-{_KEY}").read_text() == ""
-
-
-@pytest.mark.parametrize(
-    "ci,expected",
-    [
-        ("passed", "✓"),
-        ("pending", "•"),
-        ("failed:lint", "✗"),
-        ("none", ""),
-        ("", ""),
-    ],
-    ids=["passed", "pending", "failed", "no-runs", "unknown"],
-)
-def test_refresh_pr_checks_derives_glyph_from_json(cache_dir, ci, expected):
-    """Daemon-written JSON snapshot is the single source for both the cmux
-    sidebar pill and the footer's pr-checks cell — same ci → same glyph."""
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value={"ci": ci}):
-        cache_mod.refresh_pr_checks(_WT_PATH, "khivi/feat")
-    assert (cache_dir / f"pr-checks-{_KEY}").read_text() == expected
-
-
 # ── write_base_distance / write_base_ahead (lib.cache) ─────────────────────
 
 
@@ -444,7 +311,7 @@ def test_write_base_relative_payload(
 
 
 def test_atomic_write_uses_a_fresh_tmp_per_write(cache_dir, monkeypatch):
-    """Two concurrent writers (daemon + a renderer-spawned `warm`) must never
+    """Two concurrent writers (daemon + a renderer) must never
     share a tmp path, so each write gets its own exclusively created tmp."""
     seen_tmp: list[Path] = []
     real_replace = os.replace
@@ -485,8 +352,31 @@ def test_flat_cache_dir_is_created_private_and_tightened(tmp_path, monkeypatch):
     assert cache_mod._ensure_flat_cache_dir() == flat
     assert flat.stat().st_mode & 0o077 == 0
     flat.chmod(0o755)
+    # The check runs once per process per path; clear it to re-run the guard.
+    cache_mod._validated_flat_dir.cache_clear()
     cache_mod._ensure_flat_cache_dir()
     assert flat.stat().st_mode & 0o077 == 0
+
+
+def test_flat_cache_dir_is_recreated_after_removal(tmp_path, monkeypatch):
+    flat = tmp_path / "flat"
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
+    cache_mod._ensure_flat_cache_dir()
+    flat.rmdir()
+    assert cache_mod._ensure_flat_cache_dir() == flat
+    assert flat.is_dir()
+
+
+def test_flat_cache_dir_refuses_a_symlink_swapped_in_later(tmp_path, monkeypatch):
+    flat = tmp_path / "flat"
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
+    cache_mod._ensure_flat_cache_dir()
+    flat.rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    flat.symlink_to(elsewhere)
+    with pytest.raises(PermissionError):
+        cache_mod._ensure_flat_cache_dir()
 
 
 @pytest.mark.covers("cache.flat-dir-private~1")
@@ -505,7 +395,7 @@ def test_flat_cache_dir_name_is_per_user():
 
 
 def test_atomic_write_sequential_writers_leave_no_stray_tmp(cache_dir):
-    """Two sequential writes (simulating daemon then `warm`) each clean up
+    """Two sequential writes (simulating daemon then renderer) each clean up
     their own pid-suffixed tmp file and the final content wins."""
     target = cache_dir / f"pr-state-{_KEY}"
     cache_mod.atomic_write(target, "first")
@@ -763,28 +653,6 @@ def test_write_worktree_pr_cache_unmute_clears_cell(cache_dir):
         number=1,
         title="t",
     )
-    assert (cache_dir / f"pr-muted-{_KEY}").read_text() == ""
-
-
-def test_refresh_pr_data_copies_muted_from_json(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 7,
-        "title": "x",
-        "muted": "muted",
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/feat")
-    assert (cache_dir / f"pr-muted-{_KEY}").read_text() == "muted"
-
-
-def test_refresh_pr_data_clears_muted_on_no_pr(cache_dir):
-    # Pre-seed a muted cell to ensure the no-PR branch wipes it.
-    (cache_dir / f"pr-muted-{_KEY}").write_text("muted")
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=None):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/gone")
     assert (cache_dir / f"pr-muted-{_KEY}").read_text() == ""
 
 
@@ -1145,30 +1013,6 @@ def test_clear_pr_flat_cells_empties_all_cells(cache_dir):
         assert (cache_dir / f"{stem}-{_KEY}").read_text() == ""
 
 
-def test_refresh_pr_data_blanks_reused_branch(json_cache):
-    _snapshot(
-        json_cache, "cockpit", 86, "khivi/side", state="MERGED", reusedBranch=True
-    )
-    cache_mod.refresh_pr_data(_WT_PATH, "khivi/side")
-    flat = cache_mod.FLAT_CACHE_DIR
-    assert (flat / f"pr-state-{_KEY}").read_text() == ""
-    assert (flat / f"pr-num-{_KEY}").read_text() == ""
-
-
-def test_refresh_pr_checks_blanks_reused_branch(json_cache):
-    _snapshot(
-        json_cache,
-        "cockpit",
-        86,
-        "khivi/side",
-        state="MERGED",
-        ci="failed:1",
-        reusedBranch=True,
-    )
-    cache_mod.refresh_pr_checks(_WT_PATH, "khivi/side")
-    assert (cache_mod.FLAT_CACHE_DIR / f"pr-checks-{_KEY}").read_text() == ""
-
-
 def test_republish_blanks_reused_branch(json_cache):
     # The lone snapshot for the branch is a reused-branch merge → all cells blank,
     # so an OS-tmpdir-wipe recovery never resurrects the merged state.
@@ -1249,27 +1093,6 @@ def test_write_worktree_pr_cache_writes_and_clears_snoozed_cell(cache_dir):
     assert (cache_dir / f"pr-snoozed-{_KEY}").read_text() == "snoozed"
     # The daemon's auto-wake clears it on the next tick with no separate path.
     write()
-    assert (cache_dir / f"pr-snoozed-{_KEY}").read_text() == ""
-
-
-def test_refresh_pr_data_copies_snoozed_from_json(cache_dir):
-    payload = {
-        "state": "OPEN",
-        "isDraft": False,
-        "review": "",
-        "number": 7,
-        "title": "x",
-        "snoozed": "snoozed",
-    }
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=payload):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/feat")
-    assert (cache_dir / f"pr-snoozed-{_KEY}").read_text() == "snoozed"
-
-
-def test_refresh_pr_data_clears_snoozed_on_no_pr(cache_dir):
-    (cache_dir / f"pr-snoozed-{_KEY}").write_text("snoozed")
-    with patch.object(cache_mod, "find_pr_payload_for_cwd", return_value=None):
-        cache_mod.refresh_pr_data(_WT_PATH, "khivi/gone")
     assert (cache_dir / f"pr-snoozed-{_KEY}").read_text() == ""
 
 
@@ -1723,20 +1546,6 @@ def test_delete_pr_caches_for_branch_does_not_overmatch_prefix_repo_names(json_c
     assert _names(json_cache) == {"foo-bar__pr-2.json"}
 
 
-@pytest.mark.covers("cache.root-before-lookup~1")
-def test_warm_all_from_a_subdirectory_reads_the_worktree_snapshot(
-    cockpit_repo, json_cache, monkeypatch
-):
-    root = cockpit_repo.repo.resolve()
-    _snapshot(json_cache, "testrepo", 9, "main", cwd=str(root))
-    sub = root / "sub"
-    sub.mkdir()
-    monkeypatch.chdir(sub)
-    monkeypatch.setattr(cache_mod, "_seed_transcript_from_project_dir", lambda: None)
-    cache_mod.warm_all()
-    assert cache_mod.cwd_cache("pr-num", root).read_text() == "9"
-
-
 def test_write_ports_cache_roundtrips_and_blank_for_none(tmp_path):
     cache_mod.write_ports_cache(tmp_path, [3000, 3001])
     assert cache_mod.read_text(cache_mod.cwd_cache("ports", tmp_path)) == "3000 3001"
@@ -1828,36 +1637,3 @@ def test_cost_reporting_available_skips_a_non_numeric_cell(cache_dir):
     assert cache_mod.cost_reporting_available() is False
     (cache_dir / "cost-bbb").write_text("1.50")
     assert cache_mod.cost_reporting_available() is True
-
-
-def test_refreshers_write_nothing_without_a_branch(cache_dir, tmp_path):
-    cache_mod.refresh_pr_data(tmp_path, "")
-    cache_mod.refresh_pr_checks(tmp_path, "")
-    assert list(cache_dir.iterdir()) == []
-
-
-def test_seed_transcript_picks_the_newest_session_log(
-    cache_dir, projects_dir, tmp_path, monkeypatch
-):
-    # `_` and a space are where a hand-built slug diverges from Claude Code's.
-    work = tmp_path / "my_repo v2"
-    work.mkdir()
-    monkeypatch.chdir(work)
-    proj = projects_dir / cache_mod._claude_project_slug(Path.cwd())
-    proj.mkdir()
-    old, new = proj / "a.jsonl", proj / "b.jsonl"
-    old.write_text("")
-    new.write_text("")
-    os.utime(old, (1, 1))
-    cache_mod._seed_transcript_from_project_dir()
-    assert cache_mod.session_cache("transcript-path", None).read_text() == str(new)
-
-
-def test_seed_transcript_writes_nothing_without_sessions(
-    cache_dir, projects_dir, tmp_path, monkeypatch
-):
-    monkeypatch.chdir(tmp_path)
-    cache_mod._seed_transcript_from_project_dir()
-    (projects_dir / cache_mod._claude_project_slug(Path.cwd())).mkdir()
-    cache_mod._seed_transcript_from_project_dir()
-    assert list(cache_dir.iterdir()) == []

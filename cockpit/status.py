@@ -1,8 +1,8 @@
 """`cockpit status` — read-only listing of the state cockpit remembers.
 
 Answers "why is this repo missing / why was nothing sent?" for the stores
-`cockpit nudge list` does not cover: parked repos, pending seed retries,
-queued asks and queued close requests. Reads each store through its own
+`cockpit nudge list` does not cover: parked repos, queued deliveries and
+queued close requests. Reads each store through its own
 module and writes nothing, so a stale marker shows its age instead of being
 pruned. A marker's age is its file mtime, which `enqueue` sets once.
 """
@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from .lib import ask_queue, daemon_signal, hidden, seed_queue
+from .lib import daemon_signal, deliver, hidden
 
 
 def _age(path: Path, now: float) -> str:
@@ -43,16 +43,15 @@ def render(*, now: float | None = None) -> list[str]:
     out.append(f"parked repos ({len(parked)}): `h` on the row un-parks")
     out += [f"  {p}" for p in parked]
 
-    for title, items, limit in (
-        ("pending seed retries", seed_queue.iter_pending(), seed_queue.STALE_SECONDS),
-        ("queued asks", ask_queue.iter_pending(), ask_queue.STALE_SECONDS),
-    ):
-        out.append(f"{title} ({len(items)})")
-        for path, req in items:
-            out.append(
-                f"  {req.ref}  {req.cwd or '-'}  {_age(path, now)}"
-                f"{_stale(path, now, limit)}"
-            )
+    entries = deliver.all_entries()
+    out.append(f"queued deliveries ({len(entries)})")
+    for path, entry in entries:
+        expires = entry.get("expires_at")
+        late = isinstance(expires, int | float) and expires <= now
+        out.append(
+            f"  {path.parent.name}  {entry.get('tag') or '-'}  {_age(path, now)}"
+            f"{'  (stale: the daemon drops it)' if late else ''}"
+        )
 
     closes = daemon_signal.iter_pending()
     out.append(f"queued close requests ({len(closes)})")

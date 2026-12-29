@@ -34,6 +34,7 @@ from cockpit.lib.git import (
     delete_local_branch,
     exclude_plan_file,
     fetch_missing_commit,
+    find_worktree_root,
     has_remote_branch,
     head_contained_in,
     is_ancestor,
@@ -1488,6 +1489,23 @@ def test_worktree_root_from_linked_worktree_differs_from_main_worktree_path(
     assert worktree_root(wt_path) == wt_path.resolve()
     assert main_worktree_path(wt_path) == repo.resolve()
     assert worktree_root(wt_path) != main_worktree_path(wt_path)
+
+
+def test_find_worktree_root_matches_worktree_root(cockpit_repo):
+    """Same value as `worktree_root` for a checkout, a linked worktree and a
+    subdirectory of each, without spawning git."""
+    repo = cockpit_repo.repo
+    linked = repo.parent / "find-feat"
+    create_worktree(repo, "find-feat", linked, base="main")
+    for root in (repo, linked):
+        sub = root / "a" / "b"
+        sub.mkdir(parents=True)
+        for p in (root, sub):
+            assert find_worktree_root(p) == worktree_root(p) == root.resolve()
+
+
+def test_find_worktree_root_outside_any_repo_is_none(tmp_path):
+    assert find_worktree_root(tmp_path) is None
 
 
 def test_worktree_root_outside_any_repo_is_none(tmp_path):

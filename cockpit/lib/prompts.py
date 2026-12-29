@@ -9,7 +9,7 @@ authority block applies. Mirrors the spawn first-turn prompts.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING
 
 from .config import prompt_prefix, review_command
@@ -67,6 +67,7 @@ def claude_command(
     deny: Iterable[str],
     review: bool = False,
     resume: bool = False,
+    set_env: Mapping[str, str] | None = None,
 ) -> str:
     """Build the `claude [prompt]` shell command for the *initial* turn.
 
@@ -92,6 +93,8 @@ def claude_command(
     `resume` emits `claude --continue` and drops the prompt: the session picks up
     the worktree's previous conversation instead of seeding a new one.
 
+    `set_env` adds `NAME=value` assignments after the `-u` list.
+
     `deny` is Claude Code permission rules (`config.deny_tools`) passed as
     `permissions.deny` in one `--settings` JSON. Required for the same reason
     as `strip_env`; a caller with nothing to deny passes `()`.
@@ -112,7 +115,9 @@ def claude_command(
             f" --settings {shell_quote(json.dumps(settings, separators=(',', ':')))}"
         )
     names = sorted(set(strip_env))
-    env = f"env {' '.join(f'-u {shell_quote(n)}' for n in names)} " if names else ""
+    words = [f"-u {shell_quote(n)}" for n in names]
+    words += [f"{k}={shell_quote(v)}" for k, v in (set_env or {}).items()]
+    env = f"env {' '.join(words)} " if words else ""
     if prompt is None:
         return f"{env}claude{flag}"
     return f"{env}claude{flag} {shell_quote(prompt)}"

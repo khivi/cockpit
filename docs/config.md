@@ -24,7 +24,7 @@ pidfile — each seeing the other's pid as either a live daemon (refusing to sta
 stale one (reclaiming it) — and either can drain the other's teardown queue, closing a
 workspace that on this machine is something else entirely.
 
-It is not under `$TMPDIR` (where the statusline's flat cells live) because the pidfile is
+It is not under `$TMPDIR` (where the footer's flat cells live) because the pidfile is
 how `cockpit close` and `cockpit new` *find* the daemon. `TMPDIR` resolves differently
 depending on how a process was started — `/var/folders/…` from a login shell, `/tmp` under
 launchd or a stripped environment — so the two sides would look in different places.
@@ -34,9 +34,8 @@ startup and names the leftovers. They are no longer read; delete `cockpit.pid` a
 from `$COCKPIT_HOME` once every machine sharing the directory is upgraded.
 
 **How settings are set.** Every field below is set by editing `config.json` directly —
-`cockpit setup` is not a config wizard. The **one** setting it prompts for is `use_cship`
-(the footer statusline), and only because it also installs the required cship/starship
-binaries; everything else is a plain JSON edit with a sane default. A mistyped value is
+`cockpit setup` is not a config wizard: it prompts for nothing, and every field is a plain
+JSON edit with a sane default. A mistyped value is
 caught at daemon start by `preflight` (hard-fail with the valid set listed), so you don't
 need a wizard to avoid silent misconfiguration.
 
@@ -232,11 +231,11 @@ bundled in the wheel, never to a command whose behaviour lives elsewhere.
 | `linear_identity_ttl_seconds` | number | `12 × slow` (3600) | Cache lifetime for Linear viewer id + team state maps. |
 | `skills` | object | `{}` | Slash-command overrides (above). |
 | `deny_tools` | list | `[]` | Permission rules denied in every cockpit-launched session, in every repo (`mcp__<server>` keeps an MCP server's tools off). Covers only sessions cockpit starts; for every Claude Code session, put the rule in `~/.claude/settings.json` `permissions.deny`. |
-| `use_cship` | bool | `false` | Install/point the statusLine at cship; seed `cship.toml`/`starship.toml` (via `cockpit setup` only). Turn it back off with `cockpit setup --reset`: setting it false by hand leaves the statusLine and `starship.toml` pins on disk, and no later `cockpit setup` clears them. |
 | `self_approval_only` | bool | `false` | On a coworker's PR you review, show it approved only when your own latest review approved it. Someone else's approval leaves it awaiting review; your own change request shows as changes requested, and other reviewers' verdicts are ignored. Your own PRs are unaffected. |
 | `use_slack` | bool | `false` | Enable the Slack-MCP fetch+rename prompt for Slack-thread spawn sources. |
+| `mod_toasts` | bool | `true` | Show a toast in a Claude Code session when its PR's CI fails, its review is approved or asks for changes, or it merges or closes. |
 | `tool` | string | `auto` | Workspace backend: `auto` \| `cmux` \| `limux` \| `none`. |
-| `theme` | string | `dark` | `dark` \| `light` — tunes cmux pills + the cship/starship footer palette. |
+| `theme` | string | `dark` | `dark` \| `light` — tunes cmux pills + the footer palette. |
 | `tui_theme` | string | `textual-dark` | Textual theme for the `cockpit watch` TUI chrome only. Persisted from the TUI theme picker. |
 | `statusline_hide` | list | `[]` | Statusline fields to hide from the footer. Any of: `model`, `context`, `rate-limit`, `repo`, `branch-identity`, `worktree-status`, `permission-mode`, `cost`, `session-time`, `bg-tasks`, `ticket`, `pr-state`, `pr-num`, `pr-comments`, `pr-checks`, `pr-title`, `pr-muted`. |
 

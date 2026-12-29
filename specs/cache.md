@@ -34,13 +34,13 @@ and the rationale behind each rule.
   escape sequence, `read_text` returns it with no ESC byte. It returns one
   replacement character per control byte. The codepoint count stays the same.
   The tampering stays visible.
-- [cache.session-cells~1] No write of the six session-cell stems (`context`,
+- [cache.session-cells~2] No write of the six session-cell stems (`context`,
   `rate-limit-5h`, `model`, `permission-mode`, `transcript-path`, `cost`)
-  appears anywhere in the daemon. `stash_from_stdin` is the sole writer. The
+  appears anywhere in the daemon. `cockpit mod stash` is the sole writer. The
   daemon's one read of them is `cost-<sid>`.
 - [cache.renderer-readonly~2] A field printer reads cells and nothing else. It
   reads no source state and writes no cache. Asserted structurally:
-  `lib/starship.py` references no `subprocess` and no `atomic_write`. It
+  `lib/footer.py` references no `subprocess` and no `atomic_write`. It
   imports nothing from `gh`. It touches nothing in `git.py` beyond the
   `GitStatusCounts` data type.
 - [cache.repo-key-owner~1] PR snapshots and nudge prefs are keyed by
@@ -52,9 +52,6 @@ and the rationale behind each rule.
   symlink in its place, or a dir owned by another user, is refused. A cell's tmp
   file is created exclusively, so a link planted at a tmp name is never
   followed. A loose mode on the user's own dir is tightened.
-- [cache.cwd-safe-python~1] The baked statusLine and starship commands run
-  the interpreter with `-P`, so a `cockpit/` package in the cwd is never
-  imported. Re-pinning an older pin adds `-P`.
 
 - [cache.session-answer~2] The fast tick writes each worktree's newest
   `Completed` notification body and its read state, matched by exact cwd.
@@ -64,27 +61,50 @@ and the rationale behind each rule.
 
 ## Claude settings
 
-- [setup.cship-malformed~1] Given `use_cship` on and a malformed
-  `~/.claude/settings.json`, the statusLine install leaves the file untouched.
-  It writes no backup.
-- [setup.hooks-malformed~1] Given a malformed `~/.claude/settings.json`,
-  `install_claude_hooks` backs it up. It then replaces it with a file that
-  holds only cockpit's hooks.
-- [setup.command-edited~1] Given a user-edited installed command template,
-  `install_claude_commands` backs up the edit. It then restores the shipped
-  template.
-- [setup.repin-isolated~1] Given a re-pin that fails in one file,
-  `repin_interpreter_if_stale` still re-pins the other file. It prints the
-  failure to stderr.
+- [cache.cwd-safe-python~3] The mod's `COCKPIT_ARGV` runs the interpreter
+  with `-P`. A `cockpit/` package in the cwd is never imported.
+- [mod.install~1] `setup` appends the `opt/`-stable mod dir to
+  `CLAUDE_CODE_PLUGIN_DIRS` once. It replaces a stale `/cockpit/mod` part and
+  keeps every other part. It writes `COCKPIT_ARGV` as the pinned `-P` argv.
+- [mod.install-guard~1] Given a malformed settings file, or a non-string
+  `CLAUDE_CODE_PLUGIN_DIRS`, the install leaves the file byte-identical.
+- [mod.teardown~1] `teardown` removes only cockpit's parts and
+  `COCKPIT_ARGV`. A key left empty goes, and so does an empty `env`.
+- [mod.migrate~2] Migration removes cockpit's command files, then its hooks
+  and statusLine, then writes the mod entry. A command file is removed only
+  when it matches a template cockpit shipped. The user's own hooks, statusLine
+  and commands, and an edited cockpit command, survive.
+- [mod.shims~1] `cockpit statusline`, `idle-pill` and `seed` exit 0 and write
+  nothing.
+- [preflight.claude-floor~1] A `claude` older than the floor, missing,
+  timing out or printing garbage produces one warning and never an exit.
+
+## Session cells
+
+- [mod.stash~1] One usage JSON from the mod writes the `model`, `context`,
+  `cost`, `rate-limit-5h`, `permission-mode` and `transcript-path` cells. A
+  trailing `( ... )` or `[...]` on the model is stripped. A field the JSON
+  lacks leaves its cell alone.
+- [mod.restamp~1] A changed model, transcript path or session id is stashed
+  once, on the next footer tick. An unchanged session stashes nothing there.
+- [mod.footer~2] `cockpit mod footer` reads cells only, drops the fields
+  `statusline_hide` lists, and prints two lines (session state, then the
+  PR) with each field's icon and colour. Control characters from cell text
+  never reach the footer; only the printers' own colour codes do. `short`
+  and `action` stay plain.
+- [mod.footer-action~1] `cockpit mod footer` sets `action` to the
+  `pr-nudge` cell after a bell. It stays empty when the cell is empty.
+- [footer.attention~1] The context and rate-limit fields print only from 70%
+  (the highest window, for rate-limit), where their colour turns orange.
 
 ## Background tasks
 
-- [cache.bg-tasks-count~1] Given a `Stop` payload, the idle-pill hook writes
+- [cache.bg-tasks-count~2] Given a `Stop` payload, `cockpit mod stop` writes
   the running agent, shell and monitor counts to the session's `bg-tasks` cell.
-- [cache.bg-tasks-empty~2] Given an empty `background_tasks` array or no
-  running task, the hook removes the cell. Given no array (a `StopFailure`), it
+- [cache.bg-tasks-empty~3] Given an empty `background_tasks` array or no
+  running task, `cockpit mod stop` removes the cell. Given no array (a `StopFailure`), it
   leaves the cell unchanged.
-- [cache.bg-tasks-no-sid~1] Given no session id, the hook writes no cell and
+- [cache.bg-tasks-no-sid~2] Given no session id, `cockpit mod stop` writes no cell and
   the printer renders empty. No unkeyed cell is shared across sessions.
 
 ## Worktree cost

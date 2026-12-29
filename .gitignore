@@ -41,3 +41,6 @@ plan.md
 # ./dev.sh sandbox (COCKPIT_HOME + TMPDIR for a dev run); re-seeded every run
 .cockpit-dev/
 .hypothesis/
+cockpit/mod/.claude-plugin/types/
+cockpit/mod/tsconfig.json
+.github/claude-code/node_modules/

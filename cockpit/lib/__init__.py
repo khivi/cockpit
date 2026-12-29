@@ -7,8 +7,7 @@ than one of these belong in `orchestrators/` instead.
   - lib.config    — paths, config.json IO, statusline setup, discover_repo
   - lib.cache     — JSON per-PR cache + flat cockpit-cache layout & writers
   - lib.claude    — parse Claude Code statusLine JSON, write session caches
-  - lib.cship     — invoke_cship: exec the cship binary
-  - lib.starship  — starship field-printers (read-only flat-cache readers)
+  - lib.footer    — footer field-printers (read-only flat-cache readers)
   - lib.colors    — ANSI terminal colors
   - lib.prompts   — Claude prompt builders + shell quoting
   - lib.registry  — register cwd's repo into config.json
@@ -26,8 +25,6 @@ import sys
 _INSTALL_HINTS = {
     "gh": "https://cli.github.com",
     "git": "https://git-scm.com",
-    "cship": "https://cship.dev",
-    "starship": "https://starship.rs",
 }
 
 

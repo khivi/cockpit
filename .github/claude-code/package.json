@@ -1,0 +1,8 @@
+{
+  "name": "cockpit-ci-claude-code",
+  "private": true,
+  "description": "Pins the Claude Code CI installs for the mod checks; keep it at preflight.CLAUDE_FLOOR.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.352"
+  }
+}
