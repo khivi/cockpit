@@ -1836,19 +1836,15 @@ def test_refreshers_write_nothing_without_a_branch(cache_dir, tmp_path):
     assert list(cache_dir.iterdir()) == []
 
 
-def test_seed_transcript_picks_the_newest_session_log(cache_dir, tmp_path, monkeypatch):
-    work = tmp_path / "work.dir"
+def test_seed_transcript_picks_the_newest_session_log(
+    cache_dir, projects_dir, tmp_path, monkeypatch
+):
+    # `_` and a space are where a hand-built slug diverges from Claude Code's.
+    work = tmp_path / "my_repo v2"
     work.mkdir()
     monkeypatch.chdir(work)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cwd = str(Path.cwd())
-    proj = (
-        tmp_path
-        / ".claude"
-        / "projects"
-        / ("-" + cwd.lstrip("/").replace("/", "-").replace(".", "-"))
-    )
-    proj.mkdir(parents=True)
+    proj = projects_dir / cache_mod._claude_project_slug(Path.cwd())
+    proj.mkdir()
     old, new = proj / "a.jsonl", proj / "b.jsonl"
     old.write_text("")
     new.write_text("")
@@ -1858,17 +1854,10 @@ def test_seed_transcript_picks_the_newest_session_log(cache_dir, tmp_path, monke
 
 
 def test_seed_transcript_writes_nothing_without_sessions(
-    cache_dir, tmp_path, monkeypatch
+    cache_dir, projects_dir, tmp_path, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path))
     cache_mod._seed_transcript_from_project_dir()
-    proj = (
-        tmp_path
-        / ".claude"
-        / "projects"
-        / ("-" + str(Path.cwd()).lstrip("/").replace("/", "-").replace(".", "-"))
-    )
-    proj.mkdir(parents=True)
+    (projects_dir / cache_mod._claude_project_slug(Path.cwd())).mkdir()
     cache_mod._seed_transcript_from_project_dir()
     assert list(cache_dir.iterdir()) == []

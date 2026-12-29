@@ -1236,12 +1236,10 @@ def warm_all(branch: str | None = None) -> None:
 
 def _seed_transcript_from_project_dir() -> None:
     """Pre-seed transcript-path cache (session-less) with the most recent
-    .jsonl under ~/.claude/projects/<mangled cwd> so session-time has
+    .jsonl under ~/.claude/projects/<project slug> so session-time has
     something to render on the first statusline tick.
     """
-    cwd = str(Path.cwd())
-    mangled = "-" + cwd.lstrip("/").replace("/", "-").replace(".", "-")
-    project_dir = Path.home() / ".claude" / "projects" / mangled
+    project_dir = CLAUDE_PROJECTS_DIR / _claude_project_slug(Path.cwd())
     if not project_dir.is_dir():
         return
     candidates = sorted(
