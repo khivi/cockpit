@@ -631,6 +631,8 @@ Cockpit takes the bookkeeping off you. It doesn't take the judgment.
   `m` and `z` where that isn't worth it.
 - **You bring the terminal.** Cockpit drives cmux or limux; it doesn't install them.
   Without one, the table and statusline still work, but nothing can open a terminal.
+  On limux you can open, focus and close terminals. Sidebar pills, colors and folds, nudges,
+  `a`, `A` and `cockpit broadcast` need cmux.
 - **It doesn't orchestrate agents.** It doesn't plan, split, assign, or decide work. If you
   want a queue that runs overnight without you, this is the wrong tool.
 - **It doesn't post for you.** No auto-approvals, auto-comments, or auto-merges.

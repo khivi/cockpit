@@ -398,7 +398,7 @@ branch ref only when HEAD sits at the merged head with nothing on top.
     `_dedupe_workspaces` (scoped to workspaces whose cwd resolves under this
     repo's worktrees — a foreign repo's same-named workspace is never grouped or
     closed; sorts by the PID in cmux `workspace:<pid>` refs — limux refs are
-    UUIDs), focus, nudges, and the orphan-workspace reaper
+    UUIDs), nudges, and the orphan-workspace reaper
     (`_reap_workspace_orphans` — its idle-safety gate reads the cmux-only `idle=`
     pill, so on limux it could only ever defer).
 
@@ -413,7 +413,7 @@ branch ref only when HEAD sits at the merged head with nothing on top.
   a bucket is the union of its repos' contributions, so a repo that never
   reported makes it shrink, which reads as tickets having been finished.
 
-  So a limux daemon does everything except render pills/colors and nudge/focus.
+  So a limux daemon does everything except render pills/colors and nudge.
   (Before, `cycle_repo`'s single `if ctx.headless: return` ran *before* all of
   this, so limux wrote only the statusline cache — every merged worktree, Linear
   transition, and fast-forward was stranded.)

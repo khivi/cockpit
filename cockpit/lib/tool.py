@@ -4,7 +4,7 @@ cmux and limux share most CLI verbs, but a handful diverge:
   - `list-workspaces` JSON layout (`current_directory` vs `cwd`)
   - `--json` flag position (global on limux, per-command on cmux)
   - `new-workspace` flags (`--name` / `--focus` are cmux-only)
-  - `focus` verb (cmux-only; limux has no equivalent)
+  - pills, groups and tints (cmux's verbs; see `cmux.py::_CMUX_ONLY_VERBS`)
 
 This module owns only the *policy* decision: it resolves the configured
 backend and answers `is_cmux()` / `is_limux()`. It has no dependency on the

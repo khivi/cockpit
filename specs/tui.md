@@ -122,6 +122,9 @@
   `signal.signal(` appears nowhere in `tui/app.py`.
 - [tui.diff-key~1] No row key opens a diff. The `d` key does not exist.
   Asserted structurally: `render_diff` appears nowhere under `cockpit/tui/`.
+- [tui.focus-limux~1] Given limux, `f` selects the row's workspace, or the one
+  it just spawned, as on cmux. A select that the backend refuses shows a
+  warning toast that names the backend. That toast never says "focused".
 - [tui.nudge-key~1] (untested: design rationale) There is no manual nudge key
   with a canned message. A manual send is `a`'s typed line.
 - [stdout.queue-writer~1] One process-wide `_QueueWriter` captures every tick

@@ -24,7 +24,7 @@ In short — the full tour is [`FEATURES.md`](FEATURES.md):
 - `git ≥ 2.30`, [`gh`](https://cli.github.com/) (authenticated), Claude Code
 - A workspace backend on `PATH` — this is what opens and focuses a terminal per worktree. Without one the table and statusline still work; nothing can be spawned:
   - [`cmux`](https://github.com/manaflow-ai/cmux) — macOS: `brew install --cask cmux`
-  - [`limux`](https://github.com/am-will/limux) — Linux port ([releases](https://github.com/am-will/limux/releases) / AUR `limux-bin`); spawns/closes but lacks cmux's focus/pill/color verbs
+  - [`limux`](https://github.com/am-will/limux) — Linux port ([releases](https://github.com/am-will/limux/releases) / AUR `limux-bin`); 0.1.23 or newer to focus; no status pills, sidebar colors, nudges or asks there
 - Optional statusline: [`cship`](https://github.com/stephenleo/cship) + [`starship`](https://starship.rs/) — `curl -fsSL https://cship.dev/install.sh | bash`, then `use_cship: true`
 
 ## Install
