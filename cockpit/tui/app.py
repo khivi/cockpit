@@ -1970,7 +1970,7 @@ class CockpitApp(App[None]):
         who = wt.label or wt.short
         try:
             select_workspace(ref, check=True)
-        except (RuntimeError, FileNotFoundError):
+        except (RuntimeError, FileNotFoundError, SystemExit):
             self._notify(
                 f"{who} is open, but {resolve_tool()} could not focus it",
                 severity="warning",
