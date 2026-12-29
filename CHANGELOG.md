@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.3.0](https://github.com/khivi/cockpit/compare/v6.2.5...v6.3.0) (2026-12-29)
+
+
+### Features
+
+* **gh:** add self_approval_only so a reviewed PR shows approved only on my approval ([#768](https://github.com/khivi/cockpit/issues/768)) ([4aed346](https://github.com/khivi/cockpit/commit/4aed34628aa3203ed2e42204d68c1c393a8aa1da))
+
 ## [6.2.5](https://github.com/khivi/cockpit/compare/v6.2.4...v6.2.5) (2026-12-29)
 
 
