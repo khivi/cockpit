@@ -537,7 +537,9 @@ def test_list_relevant_prs_evicts_cached_prs_the_light_phase_no_longer_returns()
 def test_list_relevant_prs_without_a_cache_hydrates_everything():
     fresh = _issue_pr(number=7, branch="khivi/new", updated_at="a")
 
-    def hydrate(owner, name, self_user, stale, light, cache, host=""):
+    def hydrate(
+        owner, name, self_user, stale, light, cache, host="", self_approval_only=False
+    ):
         for num in stale:
             cache[num] = (fresh, light[num])
 
@@ -1536,6 +1538,42 @@ def test_fetch_wake_snapshot_reads_the_live_pr(monkeypatch):
     assert "pullRequest(number: 683)" in seen["query"]
     assert seen["variables"] == {"owner": "o", "name": "n"}
     assert seen["host"] == "ghe.x"
+
+
+@pytest.mark.covers("gh.self-approval-only~1")
+def test_fetch_wake_snapshot_applies_self_approval_only(monkeypatch):
+    """The snooze baseline must read approval the way the cycle does, or the
+    next tick sees a different decision and wakes the snooze just set."""
+    from cockpit.lib.gh import fetch_wake_snapshot
+
+    node = _full_pr_node(
+        state="OPEN", reviewDecision="APPROVED", author={"login": "vishal"}
+    )
+    monkeypatch.setattr("cockpit.lib.gh.repo_identity", lambda d: ("o", "n", ""))
+    monkeypatch.setattr(
+        "cockpit.lib.gh._graphql",
+        lambda *_a: {"data": {"repository": {"pullRequest": node}}},
+    )
+    monkeypatch.setattr("cockpit.lib.gh.self_user_for_host", lambda h: "khivi")
+    default = fetch_wake_snapshot(Path("/x"), 1)
+    assert default is not None and default["review"] == "APPROVED"
+    snap = fetch_wake_snapshot(Path("/x"), 1, self_approval_only=True)
+    assert snap is not None and snap["review"] == "REVIEW_REQUIRED"
+
+
+@pytest.mark.covers("gh.self-approval-only~1")
+def test_list_relevant_prs_threads_self_approval_only_to_hydration():
+    seen: dict = {}
+
+    def hydrate(*_a, self_approval_only=False, **_k):
+        seen["flag"] = self_approval_only
+
+    with (
+        patch("cockpit.lib.gh._fetch_light_phase", return_value={7: "a"}),
+        patch("cockpit.lib.gh._hydrate_stale", side_effect=hydrate),
+    ):
+        list_relevant_prs("o", "n", "khivi", [], self_approval_only=True)
+    assert seen == {"flag": True}
 
 
 @pytest.mark.covers("nudge.snooze-live~1")

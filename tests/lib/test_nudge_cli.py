@@ -209,7 +209,7 @@ def _patched_snooze_collaborators(**overrides):
         "_resolve_pr": lambda verb: (7, "acme", "acme__7"),
         "load_pref": lambda key: NudgePref(),
         "current_branch": lambda cwd: "feature",
-        "fetch_wake_snapshot": lambda cwd, pr: None,
+        "fetch_wake_snapshot": lambda cwd, pr, _flag=False: None,
         "find_pr_payload_for_cwd": lambda cwd, branch: {
             "total": 3,
             "review": "APPROVED",
@@ -254,7 +254,7 @@ def test_snooze_snapshots_live_state_over_a_stale_cache():
         patch.multiple(
             nudge_cli,
             **_patched_snooze_collaborators(
-                fetch_wake_snapshot=lambda cwd, pr: live,
+                fetch_wake_snapshot=lambda cwd, pr, _flag=False: live,
                 find_pr_payload_for_cwd=lambda cwd, branch: {
                     "total": 2,
                     "review": "REVIEW_REQUIRED",

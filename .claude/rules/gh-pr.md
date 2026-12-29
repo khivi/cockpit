@@ -15,7 +15,7 @@ A cross-repo head the user did not author (`foreign_fork=True`) is renamed `pr-<
 
 GitHub returns null on an approved PR when a ruleset declares the required reviewers. Defaulting it to `REVIEW_REQUIRED` hides the `approved` pill.
 
-- A reported decision always wins. The fallback runs only on null.
+- A reported decision always wins. The fallback runs only on null. Exception: `self_approval_only` on a PR I do not author replaces the decision with my own latest verdict (`only_reviewer`).
 - Per reviewer, latest of APPROVED, CHANGES_REQUESTED, DISMISSED wins; COMMENTED and PENDING keep the prior verdict. CHANGES_REQUESTED beats APPROVED across reviewers.
 - Exclude the PR author's reviews and every Bot review, matching `_unaddressed`.
 - Derive it at the one construction site, so `primary_issue`, the `approved` pill, `update_branch_skip_reason` and `wake_signature` agree. **Do not** re-derive approval at a renderer or gate.

@@ -95,6 +95,7 @@ from cockpit.lib.config import (
     resolve_theme,
     resolve_tui_theme,
     save_tui_theme,
+    self_approval_only,
     stable_python,
 )
 from cockpit.lib.daemon import release_pidfile
@@ -2287,7 +2288,7 @@ class CockpitApp(App[None]):
             # so `wake_on` would be built from an empty payload ("0|") and the very
             # next slow tick would wake the snooze it just set.
             payload = (
-                fetch_wake_snapshot(wt.path, pr)
+                fetch_wake_snapshot(wt.path, pr, self_approval_only())
                 or find_pr_payload(wt.branch, self._cache_repo_name(repo))
                 or {}
             )

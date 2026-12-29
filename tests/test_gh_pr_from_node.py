@@ -658,3 +658,53 @@ def test_null_review_decision_ignores_reviewers_who_cannot_push(states, decision
     from cockpit.lib.gh import _review_decision
 
     assert _review_decision(_reviews_node(*states), "khivi") == decision
+
+
+# ── self_approval_only: on a PR I review, only my own verdict counts ────────
+
+
+@pytest.mark.covers("gh.self-approval-only~1")
+@pytest.mark.parametrize(
+    ("states", "decision"),
+    [
+        ((("khivi", "APPROVED"),), "APPROVED"),
+        ((("khivi", "APPROVED"), ("bob", "CHANGES_REQUESTED")), "APPROVED"),
+        ((("bob", "APPROVED"),), "REVIEW_REQUIRED"),
+        ((("bob", "APPROVED"), ("khivi", "CHANGES_REQUESTED")), "CHANGES_REQUESTED"),
+        ((("khivi", "APPROVED"), ("khivi", "DISMISSED")), "REVIEW_REQUIRED"),
+        ((("khivi", "APPROVED"), ("khivi", "COMMENTED")), "APPROVED"),
+        ((("khivi", "COMMENTED"),), "REVIEW_REQUIRED"),
+    ],
+)
+def test_self_approval_only_reads_only_my_verdict(states, decision):
+    pr = _pr_from_node(
+        _reviews_node(*states, author="alice"), "khivi", self_approval_only=True
+    )
+    assert pr is not None
+    assert pr.review_decision == decision
+
+
+@pytest.mark.covers("gh.self-approval-only~1")
+def test_self_approval_only_overrides_a_reported_approval():
+    node = _reviews_node(("bob", "APPROVED"), author="alice")
+    node["reviewDecision"] = "APPROVED"
+    pr = _pr_from_node(node, "khivi", self_approval_only=True)
+    assert pr is not None
+    assert pr.review_decision == "REVIEW_REQUIRED"
+
+
+@pytest.mark.covers("gh.self-approval-only-scope~1")
+def test_self_approval_only_off_keeps_others_approval():
+    pr = _pr_from_node(_reviews_node(("bob", "APPROVED"), author="alice"), "khivi")
+    assert pr is not None
+    assert pr.review_decision == "APPROVED"
+
+
+@pytest.mark.covers("gh.self-approval-only-scope~1")
+@pytest.mark.parametrize("self_user", ["khivi", ""])
+def test_self_approval_only_leaves_my_own_pr_alone(self_user):
+    """My PR, or an unknown login (which reads as mine), keeps GitHub's verdict."""
+    node = _reviews_node(("bob", "APPROVED"))  # author khivi
+    pr = _pr_from_node(node, self_user, self_approval_only=True)
+    assert pr is not None
+    assert pr.review_decision == "APPROVED"

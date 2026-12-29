@@ -4695,7 +4695,11 @@ async def test_snooze_snapshots_live_state_over_a_stale_cache(monkeypatch, tmp_p
     )
     monkeypatch.setattr(
         "cockpit.tui.app.fetch_wake_snapshot",
-        lambda path, pr: {"total": 2, "review": "CHANGES_REQUESTED", "headRefOid": "b0"}
+        lambda path, pr, _flag=False: {
+            "total": 2,
+            "review": "CHANGES_REQUESTED",
+            "headRefOid": "b0",
+        }
         if (path, pr) == (wt.path, 683)
         else None,
     )
