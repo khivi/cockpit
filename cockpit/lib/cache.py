@@ -28,6 +28,7 @@ parsing JSON in every subprocess is too expensive.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -536,16 +537,29 @@ def load_spawn_failures() -> list[dict]:
     return failures if isinstance(failures, list) else []
 
 
+@functools.cache
+def _validated_flat_dir(flat: Path) -> Path:
+    """Create `flat` 0700 and check it. Memoized per path; a failure is not cached."""
+    flat.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = flat.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise PermissionError(f"{flat} is not a directory this user owns")
+    if st.st_mode & 0o077:
+        flat.chmod(0o700)
+    return flat
+
+
 def _ensure_flat_cache_dir() -> Path:
     """The flat cache dir, created 0700. Raises PermissionError when it is a
-    symlink or another user's: its cells feed the footer and the TUI."""
-    FLAT_CACHE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    st = FLAT_CACHE_DIR.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
-        raise PermissionError(f"{FLAT_CACHE_DIR} is not a directory this user owns")
-    if st.st_mode & 0o077:
-        FLAT_CACHE_DIR.chmod(0o700)
-    return FLAT_CACHE_DIR
+    symlink or another user's. The full check is memoized; one `lstat` per call
+    re-runs it when the dir was removed or swapped for a non-directory."""
+    try:
+        live = stat.S_ISDIR(FLAT_CACHE_DIR.lstat().st_mode)
+    except OSError:
+        live = False
+    if not live:
+        _validated_flat_dir.cache_clear()
+    return _validated_flat_dir(FLAT_CACHE_DIR)
 
 
 def atomic_write(path: Path, payload: str) -> None:
@@ -629,9 +643,14 @@ def session_cache(stem: str, sid: str | None) -> Path:
     return _ensure_flat_cache_dir() / f"{stem}{suffix}"
 
 
+@functools.lru_cache(maxsize=512)
+def _resolved_slug(cwd: str) -> str:
+    return str(Path(cwd).resolve()).replace("/", "-").lstrip("-")
+
+
 def _cwd_key(cwd: os.PathLike[str] | str) -> str:
     """Filesystem-safe slug for an absolute cwd: `/` → `-`, leading dash stripped."""
-    return str(Path(cwd).resolve()).replace("/", "-").lstrip("-")
+    return _resolved_slug(os.fspath(cwd))
 
 
 def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
