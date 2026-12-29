@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.3.1](https://github.com/khivi/cockpit/compare/v6.3.0...v6.3.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **cache:** seed transcript via the shared project slug ([#770](https://github.com/khivi/cockpit/issues/770)) ([bc935dd](https://github.com/khivi/cockpit/commit/bc935ddd6c9a71471379d1e80c4fdf48a5c217a5))
+
 ## [6.3.0](https://github.com/khivi/cockpit/compare/v6.2.5...v6.3.0) (2026-12-29)
 
 
