@@ -1555,9 +1555,10 @@ def test_fetch_wake_snapshot_applies_self_approval_only(monkeypatch):
         lambda *_a: {"data": {"repository": {"pullRequest": node}}},
     )
     monkeypatch.setattr("cockpit.lib.gh.self_user_for_host", lambda h: "khivi")
-    assert fetch_wake_snapshot(Path("/x"), 1)["review"] == "APPROVED"
+    default = fetch_wake_snapshot(Path("/x"), 1)
+    assert default is not None and default["review"] == "APPROVED"
     snap = fetch_wake_snapshot(Path("/x"), 1, self_approval_only=True)
-    assert snap["review"] == "REVIEW_REQUIRED"
+    assert snap is not None and snap["review"] == "REVIEW_REQUIRED"
 
 
 @pytest.mark.covers("gh.self-approval-only~1")

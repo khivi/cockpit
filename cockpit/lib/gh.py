@@ -1062,7 +1062,7 @@ def _workflow_run(suite: dict) -> tuple[tuple, int] | None:
 
 
 def _pr_from_node(
-    n: dict, self_user: str = "", self_approval_only: bool = False
+    n: dict, self_user: str = "", *, self_approval_only: bool = False
 ) -> PR | None:
     author = (n.get("author") or {}).get("login")
     if not author:
@@ -1309,7 +1309,11 @@ def _hydrate_stale(
     repo = heavy_data["data"]["repository"]
     for i, num in enumerate(stale):
         node = repo.get(f"pr{i}")
-        pr = _pr_from_node(node, self_user, self_approval_only) if node else None
+        pr = (
+            _pr_from_node(node, self_user, self_approval_only=self_approval_only)
+            if node
+            else None
+        )
         if pr:
             cache[num] = (pr, light_by_number.get(num, ""))
 
@@ -1429,7 +1433,9 @@ def fetch_wake_snapshot(
         return None
     node = ((data.get("data") or {}).get("repository") or {}).get("pullRequest")
     pr = (
-        _pr_from_node(node, self_user_for_host(host), self_approval_only)
+        _pr_from_node(
+            node, self_user_for_host(host), self_approval_only=self_approval_only
+        )
         if node
         else None
     )
