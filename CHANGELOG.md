@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.2.5](https://github.com/khivi/cockpit/compare/v6.2.4...v6.2.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **tui:** let `f` focus a workspace on limux ([#766](https://github.com/khivi/cockpit/issues/766)) ([2154544](https://github.com/khivi/cockpit/commit/2154544ee6264d7a93bb08a8c892b7db437adcda))
+
 ## [6.2.4](https://github.com/khivi/cockpit/compare/v6.2.3...v6.2.4) (2026-12-28)
 
 
