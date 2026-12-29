@@ -458,6 +458,39 @@ def test_workspace_cwds_include_self_keeps_own_workspace(monkeypatch):
         assert workspace_cwds(include_self=True) == {"workspace:2": Path("/tmp/dash")}
 
 
+@pytest.mark.parametrize("self_id", ["SELF-UUID", "workspace:self"])
+def test_workspace_cwds_skips_own_limux_workspace(monkeypatch, self_id):
+    # limux sets LIMUX_WORKSPACE_ID, not CMUX_WORKSPACE_ID; match id or ref.
+    payload = (
+        '{"workspaces":['
+        '{"ref":"workspace:self","id":"SELF-UUID","cwd":"/tmp/dash"},'
+        '{"ref":"workspace:other","id":"OTHER-UUID","cwd":"/tmp/wt"}'
+        "]}"
+    )
+    monkeypatch.delenv("CMUX_WORKSPACE_ID", raising=False)
+    monkeypatch.setenv("LIMUX_WORKSPACE_ID", self_id)
+    with (
+        patch("cockpit.lib.tool.resolve_tool", return_value="limux"),
+        patch("cockpit.lib.cmux.shutil.which", return_value="/usr/bin/limux"),
+        patch("cockpit.lib.cmux.run", return_value=payload),
+    ):
+        assert workspace_cwds() == {"workspace:other": Path("/tmp/wt")}
+
+
+def test_own_workspace_id_reads_the_resolved_backends_var(monkeypatch):
+    from cockpit.lib.tool import own_workspace_id
+
+    monkeypatch.setenv("CMUX_WORKSPACE_ID", "C")
+    monkeypatch.setenv("LIMUX_WORKSPACE_ID", "L")
+    with patch("cockpit.lib.tool.resolve_tool", return_value="cmux"):
+        assert own_workspace_id() == "C"
+    with patch("cockpit.lib.tool.resolve_tool", return_value="limux"):
+        assert own_workspace_id() == "L"
+    monkeypatch.setenv("LIMUX_WORKSPACE_ID", "")
+    with patch("cockpit.lib.tool.resolve_tool", return_value="limux"):
+        assert own_workspace_id() is None
+
+
 def test_workspace_cwds_parses_limux_json():
     payload = '{"workspace_id":"123","workspaces":[{"ref":"workspace:abc-def","cwd":"/tmp/wt"}]}'
     # limux path bypasses the cmux() wrapper because --json is a global flag

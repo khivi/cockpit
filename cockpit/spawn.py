@@ -178,6 +178,7 @@ from cockpit.lib.tickets import (
     provider_for,
     ticket_repo_candidates,
 )
+from cockpit.lib.tool import own_workspace_id
 from cockpit.lib.trello import trello_seed
 
 
@@ -324,7 +325,7 @@ def _caller_workspace_cwd() -> Path | None:
     """The cwd cmux reports for the workspace this process runs in, or None
     outside one. Not `os.getcwd()`: the calling session may have `cd`'d away,
     and `broadcast --worktree` matches the workspace's own cwd exactly."""
-    if not os.environ.get("CMUX_WORKSPACE_ID"):
+    if not own_workspace_id():
         return None
     try:
         everyone = workspace_cwds(include_self=True)

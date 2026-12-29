@@ -15,6 +15,7 @@ cmux CLI wrapper. The per-backend *actions* that encode those divergences
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 
@@ -53,6 +54,13 @@ def is_cmux() -> bool:
 
 def is_limux() -> bool:
     return resolve_tool() == "limux"
+
+
+def own_workspace_id() -> str | None:
+    """The caller's own workspace id from the backend's env (`CMUX_WORKSPACE_ID`
+    or `LIMUX_WORKSPACE_ID`), or None outside one."""
+    var = "LIMUX_WORKSPACE_ID" if is_limux() else "CMUX_WORKSPACE_ID"
+    return os.environ.get(var) or None
 
 
 def has_workspace_backend() -> bool:
