@@ -37,6 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from .git import main_worktree_path, url_host
+from .jira import JIRA_API_TOKEN_ENV
+from .linear import LINEAR_API_KEY_ENV
+from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -958,8 +961,6 @@ def linear_token_env(cfg: dict | None = None, repo_entry: dict | None = None) ->
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
-    from .linear import LINEAR_API_KEY_ENV
-
     return LINEAR_API_KEY_ENV
 
 
@@ -1003,8 +1004,6 @@ def jira_token_env(cfg: dict | None = None, repo_entry: dict | None = None) -> s
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
-    from .jira import JIRA_API_TOKEN_ENV
-
     return JIRA_API_TOKEN_ENV
 
 
@@ -1121,8 +1120,6 @@ def trello_key_env(cfg: dict | None = None, repo_entry: dict | None = None) -> s
     val = _tickets_field(cfg, repo_entry, "key_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
-    from .trello import TRELLO_API_KEY_ENV
-
     return TRELLO_API_KEY_ENV
 
 
@@ -1134,8 +1131,6 @@ def trello_token_env(cfg: dict | None = None, repo_entry: dict | None = None) ->
     val = _tickets_field(cfg, repo_entry, "token_env")
     if isinstance(val, str) and val.strip():
         return val.strip()
-    from .trello import TRELLO_API_TOKEN_ENV
-
     return TRELLO_API_TOKEN_ENV
 
 
@@ -1160,6 +1155,17 @@ _CREDENTIAL_ENV_READERS = (
     trello_token_env,
 )
 
+# The names cockpit uses when nothing is configured — always treated as
+# credential-bearing, even if some repo points its own field elsewhere.
+_DEFAULT_CREDENTIAL_ENVS = frozenset(
+    {
+        LINEAR_API_KEY_ENV,
+        JIRA_API_TOKEN_ENV,
+        TRELLO_API_KEY_ENV,
+        TRELLO_API_TOKEN_ENV,
+    }
+)
+
 
 def credential_env_names(cfg: dict | None = None) -> set[str]:
     """Every env var *name* that holds a ticket-provider credential under `cfg`.
@@ -1181,19 +1187,7 @@ def credential_env_names(cfg: dict | None = None) -> set[str]:
     orgs = cfg.get("orgs")
     if isinstance(orgs, dict):
         sources += [o for o in orgs.values() if isinstance(o, dict)]
-    from .jira import JIRA_API_TOKEN_ENV
-    from .linear import LINEAR_API_KEY_ENV
-    from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
-
-    # Names cockpit uses when nothing is configured: always credential-bearing,
-    # even if some repo points its own field elsewhere.
-    defaults = {
-        LINEAR_API_KEY_ENV,
-        JIRA_API_TOKEN_ENV,
-        TRELLO_API_KEY_ENV,
-        TRELLO_API_TOKEN_ENV,
-    }
-    return defaults | {
+    return set(_DEFAULT_CREDENTIAL_ENVS) | {
         reader(cfg, src) for reader in _CREDENTIAL_ENV_READERS for src in sources
     }
 
