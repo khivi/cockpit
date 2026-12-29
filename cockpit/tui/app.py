@@ -1964,17 +1964,29 @@ class CockpitApp(App[None]):
         so a `print` is invisible — a notification is the only on-screen cue."""
         self.call_from_thread(self.notify, message, severity=severity, timeout=timeout)
 
+    def _select_and_notify(self, ref: str, done: str, wt: Worktree) -> None:
+        # `check=True` so a refused select (a limux older than 0.1.23 has no
+        # such verb) is reported, not toasted as focused.
+        who = wt.label or wt.short
+        try:
+            select_workspace(ref, check=True)
+        except (RuntimeError, FileNotFoundError, SystemExit):
+            self._notify(
+                f"{who} is open, but {resolve_tool()} could not focus it",
+                severity="warning",
+            )
+            return
+        self._notify(f"{done} {who}")
+
     @work(thread=True, group="focus", exit_on_error=False)
     def _focus_worktree(self, path_str: str) -> None:
         # `f`: get me into this row's session. Focus the row's workspace,
         # spawning one first when it doesn't have one — a single "take me there"
         # verb (the former `w`/open key folds in here: focus was just spawn's
-        # trailing step). On cmux it focuses; on limux (which can spawn but has
-        # no select verb) it spawns and the user switches via limux's own UI. The
-        # spawn reuses the daemon's exact spawn+pill helpers, so an `f`-spawned
-        # workspace is indistinguishable from a daemon-spawned one; the next tick
-        # adopts it by cwd (path-keyed, not pill-keyed) so it is never
-        # double-spawned. Spawning is not a cache write, so the
+        # trailing step). The spawn reuses the daemon's exact spawn+pill helpers,
+        # so an `f`-spawned workspace is indistinguishable from a daemon-spawned
+        # one; the next tick adopts it by cwd (path-keyed, not pill-keyed) so it
+        # is never double-spawned. Spawning is not a cache write, so the
         # daemon-is-sole-writer invariant still holds.
         backend = resolve_tool()
         if backend == "none":
@@ -2002,11 +2014,7 @@ class CockpitApp(App[None]):
             # Another workspace's session `cd`'d in; spawning would duplicate it.
             ref = next(iter(refs_at(workspace_cwds(), [Path(host)])), None)
         if ref is not None:
-            if backend == "cmux":
-                select_workspace(ref)
-                self._notify(f"focused {wt.label or wt.short}")
-            else:
-                self._notify(f"workspace already open: {wt.label or wt.short}")
+            self._select_and_notify(ref, "focused", wt)
             return
         payload = (
             find_pr_payload(wt.branch, self._cache_repo_name(repo))
@@ -2043,11 +2051,7 @@ class CockpitApp(App[None]):
         if new_ref is None:
             self._notify(f"open failed: {wt.label or wt.short}", severity="error")
             return
-        if backend == "cmux":
-            select_workspace(new_ref)
-            self._notify(f"opened + focused {wt.label or wt.short}")
-        else:
-            self._notify(f"opened {wt.label or wt.short} — switch via limux")
+        self._select_and_notify(new_ref, "opened + focused", wt)
         self.call_from_thread(
             self._kick_slow, str(Path(os.path.expanduser(repo["path"])))
         )

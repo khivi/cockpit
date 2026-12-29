@@ -230,9 +230,8 @@ class FooterBar(Horizontal):
 
     # Row actions that only work on one backend — rendered only when the resolved
     # backend ("cmux" | "limux" | "none") is in the action's set. `f` (focus)
-    # both spawns a missing workspace and focuses an existing one; spawning works
-    # on cmux AND limux (focus is the cmux-only bonus — on limux `f` spawns and
-    # the user switches via limux's own UI), so it's hidden only on "none" (no
+    # both spawns a missing workspace and focuses an existing one; both
+    # work on cmux AND limux, so it's hidden only on "none" (no
     # backend to spawn into).
     BACKEND_ACTIONS: ClassVar[dict[str, frozenset[str]]] = {
         "focus_row": frozenset({"cmux", "limux"}),

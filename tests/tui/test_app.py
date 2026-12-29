@@ -23,6 +23,7 @@ import pytest
 from textual.widgets import Input, Static
 
 from cockpit.lib import ask_queue, diff_comments
+from cockpit.lib.cmux import select_workspace
 from cockpit.lib.config import apply_org_defaults
 from cockpit.lib.git import Worktree
 from cockpit.tui.app import CockpitApp
@@ -673,23 +674,48 @@ async def test_single_click_does_not_focus(monkeypatch, tmp_path):
     assert refs == []  # single click only moves the cursor
 
 
-async def test_focus_existing_does_not_select_on_limux(monkeypatch, tmp_path):
-    # limux has no select verb: `f` on a row that already has a workspace just
-    # reports it's open — it never spawns a duplicate and never selects.
+@pytest.mark.covers("tui.focus-limux~1")
+async def test_focus_existing_selects_on_limux(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
-    monkeypatch.setattr("cockpit.tui.app.resolve_tool", lambda: "limux")
-    refs: list[str] = []
-    monkeypatch.setattr(
-        "cockpit.tui.app.select_workspace", lambda ref, **k: refs.append(ref)
-    )
+    cap, cwds = _patch_focus(monkeypatch, backend="limux", has_ws=True)
+    cwds["ws1"] = wt.path
     app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app._render_table([("repo", "repo", None, "none", [wt])])
-        await pilot.pause()
-        await pilot.press("f")
-        await pilot.pause(0.6)
-    assert refs == []
+    await _press_focus(app, wt)
+    assert cap["select"] == ["ws1"]
+    assert cap["orphan"] == [] and cap["pr"] == []
+
+
+@pytest.mark.covers("tui.focus-limux~1")
+@pytest.mark.parametrize("has_ws", [True, False])
+async def test_a_refused_select_is_never_toasted_as_focused(
+    monkeypatch, tmp_path, has_ws
+):
+    # A limux too old for `select-workspace` exits nonzero. The real
+    # `select_workspace` runs here, so dropping its `check=True` fails this.
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    _, cwds = _patch_focus(monkeypatch, backend="limux", has_ws=has_ws)
+    cwds["ws1"] = wt.path
+
+    def refuse(*args, check=True):
+        if check:
+            raise RuntimeError("unknown command: select-workspace")
+        return ""
+
+    monkeypatch.setattr("cockpit.tui.app.select_workspace", select_workspace)
+    monkeypatch.setattr("cockpit.lib.cmux.cmux", refuse)
+    app, _ = _make_app()
+    toasts: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app,
+        "notify",
+        lambda message, *, severity="information", **_k: toasts.append(
+            (severity, message)
+        ),
+    )
+    await _press_focus(app, wt)
+    ((severity, message),) = toasts
+    assert severity == "warning"
+    assert "limux" in message and "focused" not in message
 
 
 def _patch_focus(monkeypatch, *, backend, has_ws):
@@ -845,14 +871,14 @@ async def test_focus_follows_auto_prompt(
     assert kw["actor"] == "tui"
 
 
-async def test_focus_spawns_without_select_on_limux(monkeypatch, tmp_path):
-    # limux can spawn but not select — `f` creates the workspace, never focuses.
+@pytest.mark.covers("tui.focus-limux~1")
+async def test_focus_spawns_then_selects_on_limux(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     cap, _ = _patch_focus(monkeypatch, backend="limux", has_ws=False)
     app, _ = _make_app()
     await _press_focus(app, wt)
     assert cap["orphan"] == [wt.branch]
-    assert cap["select"] == []
+    assert cap["select"] == ["ws2"]
 
 
 async def test_focus_noop_when_tool_none(monkeypatch, tmp_path):

@@ -80,7 +80,7 @@ from cockpit.lib.daemon import reassert_pidfile
 from cockpit.lib.gh import gh_self_user, require_gh
 from cockpit.lib.git import Worktree, require_git, worktrees
 from cockpit.lib.preflight import preflight, preflight_daemon_checks
-from cockpit.lib.tool import is_cmux
+from cockpit.lib.tool import is_cmux, own_workspace_id
 from cockpit.orchestrators.cycle import cycle_all, restore_trailing_folds
 from cockpit.orchestrators.ticket_inbox import active_ids as active_ticket_ids
 
@@ -551,7 +551,7 @@ def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
     from cockpit.tui.app import CockpitApp
 
     claim_pidfile()  # exits 1 if a live daemon already holds it
-    self_ws = os.environ.get("CMUX_WORKSPACE_ID")
+    self_ws = own_workspace_id()
 
     def _slow(
         on_repo_done: Callable[[], None] | None = None,

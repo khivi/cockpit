@@ -1471,15 +1471,14 @@ def workspace_cwds(*, include_self: bool = False) -> dict[str, Path]:
         data = json.loads(out)
     except json.JSONDecodeError as e:
         raise CmuxUnavailable(f"{label} returned non-JSON: {e}") from e
-    # `CMUX_WORKSPACE_ID` is the caller's own workspace UUID `id` (not its
-    # `ref`); absent outside cmux/limux, so the guard degrades to skipping
-    # nobody. See the docstring for why self is excluded by default.
-    self_id = None if include_self else os.environ.get("CMUX_WORKSPACE_ID")
+    # cmux's env id is the workspace UUID `id`; limux's may be the `ref`, so
+    # match either. Absent outside a workspace: skip nobody.
+    self_id = None if include_self else tool.own_workspace_id()
     cwds: dict[str, Path] = {}
     for ws in data.get("workspaces", []):
-        if self_id and ws.get("id") == self_id:
-            continue
         ref = ws.get("ref")
+        if self_id and self_id in (ws.get("id"), ref):
+            continue
         cwd = ws.get(cwd_key)
         if ref and cwd:
             cwds[ref] = Path(cwd)
@@ -1500,7 +1499,7 @@ def answers_by_cwd(
 ) -> dict[Path, Answer]:
     """Newest `Completed` notification per workspace cwd. `Waiting` entries are
     cmux's idle ping, not an answer, so they never count."""
-    self_id = os.environ.get("CMUX_WORKSPACE_ID")
+    self_id = tool.own_workspace_id()
     cwd_by_id = {
         ws["id"]: Path(ws["current_directory"])
         for ws in workspaces
