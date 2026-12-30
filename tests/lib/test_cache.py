@@ -482,10 +482,7 @@ def test_write_git_state_cache_writes_repo_name(_clean_git_env, cache_dir, tmp_p
     slug = cache_mod._cwd_key(repo)
     assert (cache_dir / f"git-repo-{slug}").read_text() == "cockpit"
     assert (cache_dir / f"git-repo-tag-{slug}").read_text() == "♻️"
-    # The sidebar colour is cached as its `/color` hue, the one the footer tints with.
-    assert (cache_dir / f"git-repo-color-{slug}").read_text() == "blue"
-    cache_mod.write_git_state_cache(repo, "cockpit", "", "Charcoal")
-    assert (cache_dir / f"git-repo-color-{slug}").read_text() == ""
+    assert (cache_dir / f"git-repo-color-{slug}").read_text() == "Teal"
     # Empty repo_name clears the cell.
     cache_mod.write_git_state_cache(repo, "")
     assert (cache_dir / f"git-repo-{slug}").read_text() == ""

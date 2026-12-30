@@ -131,14 +131,3 @@ CMUX_TO_CLAUDE_COLOR: dict[str, str | None] = {
     "Brown": "red",
     "Charcoal": None,
 }
-
-# Claude `/color` hue → colorizer for the footer's repo name. Basic ANSI codes,
-# so the tint follows the terminal palette the way `/color` does under the ANSI
-# themes. ANSI has no orange; 166 reads on light and dark backgrounds.
-CLAUDE_COLOR_ANSI: dict[str, Colorizer] = {
-    "red": _ansi("31"),
-    "orange": _ansi("38;5;166"),
-    "green": _ansi("32"),
-    "blue": _ansi("34"),
-    "purple": _ansi("35"),
-}

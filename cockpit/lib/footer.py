@@ -25,7 +25,7 @@ from .cache import (
 )
 from .claude import iso_to_epoch
 from .colors import (
-    CLAUDE_COLOR_ANSI,
+    CMUX_COLOR_ANSI,
     Colorizer,
     amber,
     azure,
@@ -403,7 +403,8 @@ def print_repo(cwd: os.PathLike[str] | str) -> str:
     """`<tag> <repo>` — the owning repo name, so a session shows which repo it's in.
 
     The icon is the repo's `sidebar_tag` (`git-repo-tag` cell), else 📁. The
-    name takes the session's `/color` hue (`git-repo-color` cell), else slate.
+    name takes the repo's `sidebar_color` tint (`git-repo-color` cell), the
+    same one the TUI uses, else slate.
 
     Reads the daemon-written `git-repo-<cwd-slug>` cell (see
     `cache.write_git_state_cache`). Empty when the cell is unset (cold start
@@ -413,7 +414,7 @@ def print_repo(cwd: os.PathLike[str] | str) -> str:
     if not raw:
         return ""
     icon = read_text(cwd_cache("git-repo-tag", cwd)) or ICON_REPO
-    tint = CLAUDE_COLOR_ANSI.get(read_text(cwd_cache("git-repo-color", cwd)), slate)
+    tint = CMUX_COLOR_ANSI.get(read_text(cwd_cache("git-repo-color", cwd)), slate)
     return f"{slate(icon)} {tint(raw)}"
 
 
