@@ -1413,7 +1413,7 @@ def test_prepare_cycle_skips_repo_on_cmux_unavailable(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
-        cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
+        cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": []
     )
     monkeypatch.setattr(cycle, "fetch_merged_branches", lambda *_a, **_k: {})
     monkeypatch.setattr(cycle, "is_cmux", lambda: True)
@@ -1455,7 +1455,7 @@ def test_prepare_cycle_prunes_worktrees_before_listing(tmp_path, monkeypatch):
     def _record_prune(_p):
         calls.append("prune")
 
-    def _record_list(_p, _prefix="", _name="", _tag=""):
+    def _record_list(_p, _prefix="", _name="", _tag="", _color=""):
         calls.append("list")
         return []
 
@@ -1527,7 +1527,7 @@ def test_prepare_cycle_warns_when_review_prs_fetch_fails(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(cycle, "repo_identity", lambda _p: ("ai-needl", "repo", ""))
     monkeypatch.setattr(
-        cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
+        cycle, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": []
     )
     monkeypatch.setattr(cycle, "workspace_state", lambda: ({}, {}))
     monkeypatch.setattr(cycle, "fetch_merged_branches", lambda *_a, **_k: {})

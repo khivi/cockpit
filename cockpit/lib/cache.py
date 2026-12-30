@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .colors import CMUX_TO_CLAUDE_COLOR
 from .config import CACHE_DIR, ensure_state_dirs
 from .pills import ci_glyph as _ci_glyph
 from .pills import decide_pills
@@ -942,7 +943,10 @@ def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
 
 
 def write_git_state_cache(
-    cwd: os.PathLike[str] | str, repo_name: str = "", sidebar_tag: str = ""
+    cwd: os.PathLike[str] | str,
+    repo_name: str = "",
+    sidebar_tag: str = "",
+    sidebar_color: str = "",
 ) -> None:
     """Snapshot `cwd`'s local git state (branch + status counts + ahead/behind
     of origin, plus the owning repo name) into flat cells. Reader-side
@@ -954,6 +958,8 @@ def write_git_state_cache(
     footer's `print_repo`. It rides this writer because the daemon already knows
     it per worktree; readers can't derive it (no git). `sidebar_tag` goes
     in `git-repo-tag`, so the footer shows the same glyph as the sidebar.
+    `sidebar_color`'s `/color` hue goes in `git-repo-color`, so the footer's
+    repo name matches the session's prompt bar.
 
     Daemon-only writer. Called from:
       - slow tick: `_write_pr_caches` in `orchestrators.cycle` (once per
@@ -984,6 +990,8 @@ def write_git_state_cache(
     repo_path = cwd_cache("git-repo", cwd)
     atomic_write(repo_path, repo_name or "")
     atomic_write(cwd_cache("git-repo-tag", cwd), sidebar_tag)
+    hue = CMUX_TO_CLAUDE_COLOR.get(sidebar_color) or ""
+    atomic_write(cwd_cache("git-repo-color", cwd), hue)
 
     branch = current_branch(cwd)
     if not branch:

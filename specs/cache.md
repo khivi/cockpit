@@ -96,6 +96,9 @@ and the rationale behind each rule.
   `pr-nudge` cell after a bell. It stays empty when the cell is empty.
 - [footer.attention~1] The context and rate-limit fields print only from 70%
   (the highest window, for rate-limit), where their colour turns orange.
+- [footer.repo-tint~1] The footer's repo name takes the session's `/color` hue
+  from its repo's `sidebar_color`, in a basic ANSI colour. The tag stays slate,
+  and a repo with no hue (Charcoal, or unset) prints its name in slate.
 
 ## Background tasks
 

@@ -1824,6 +1824,7 @@ def _prepare_cycle(
             repo_entry.get("branch_prefix", ""),
             repo_entry.get("name", ""),
             repo_entry.get("sidebar_tag", ""),
+            repo_entry.get("sidebar_color") or "",
         )
         # cmux AND limux can list workspaces ('none' has no tool). Fetch the cwd
         # map on limux too — autoclose uses it to close the merged worktree's
@@ -1974,7 +1975,7 @@ def _write_pr_caches(ctx: RepoCycle) -> None:
         pr_bases={p.branch: p.base for p in ctx.prs if p.state == "OPEN" and p.base},
     )
     for wt in ctx.wts:
-        write_git_state_cache(wt.path, wt.repo_name, wt.sidebar_tag)
+        write_git_state_cache(wt.path, wt.repo_name, wt.sidebar_tag, wt.sidebar_color)
     wt_by_branch = {wt.branch: wt for wt in ctx.wts}
     open_branches = {p.branch for p in ctx.prs if p.state == "OPEN"}
     # Resolve every PR's Linear-delivery block in one batched pass BEFORE the

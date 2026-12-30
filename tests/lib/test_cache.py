@@ -471,16 +471,21 @@ def test_write_git_state_cache_writes_ahead(_clean_git_env, cache_dir, tmp_path)
     assert (cache_dir / f"git-sync-{slug}").read_text() == "3 0"
 
 
+@pytest.mark.covers("footer.repo-tint~1")
 def test_write_git_state_cache_writes_repo_name(_clean_git_env, cache_dir, tmp_path):
     """The owning repo name rides the git-state writer into the git-repo cell,
     even outside a repo (so a stale value can't survive a cwd leaving a repo)."""
     from tests.fixtures import make_git_repo
 
     repo = make_git_repo(tmp_path, branch="main")
-    cache_mod.write_git_state_cache(repo, "cockpit", "♻️")
+    cache_mod.write_git_state_cache(repo, "cockpit", "♻️", "Teal")
     slug = cache_mod._cwd_key(repo)
     assert (cache_dir / f"git-repo-{slug}").read_text() == "cockpit"
     assert (cache_dir / f"git-repo-tag-{slug}").read_text() == "♻️"
+    # The sidebar colour is cached as its `/color` hue, the one the footer tints with.
+    assert (cache_dir / f"git-repo-color-{slug}").read_text() == "blue"
+    cache_mod.write_git_state_cache(repo, "cockpit", "", "Charcoal")
+    assert (cache_dir / f"git-repo-color-{slug}").read_text() == ""
     # Empty repo_name clears the cell.
     cache_mod.write_git_state_cache(repo, "")
     assert (cache_dir / f"git-repo-{slug}").read_text() == ""
