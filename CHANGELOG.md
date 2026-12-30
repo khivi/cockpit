@@ -1,5 +1,16 @@
 # Changelog
 
+## [7.0.0](https://github.com/khivi/cockpit/compare/v6.3.1...v7.0.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* the statusLine, hooks and commands that `cockpit setup` wrote to ~/.claude are removed and replaced by the mod. Re-run `cockpit setup`.
+
+### Features
+
+* replace the Claude Code statusLine, hooks and commands with a cockpit mod ([#761](https://github.com/khivi/cockpit/issues/761)) ([76cb2ce](https://github.com/khivi/cockpit/commit/76cb2ce102561eb289e35f49bc026127f91b4792))
+
 ## [6.3.1](https://github.com/khivi/cockpit/compare/v6.3.0...v6.3.1) (2026-12-29)
 
 
