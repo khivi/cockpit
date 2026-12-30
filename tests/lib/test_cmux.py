@@ -685,19 +685,19 @@ def test_deliver_followup_types_one_line_on_limux_without_the_mod():
     assert ("send-key", "--workspace", "workspace:1", "enter") in calls
 
 
-@pytest.mark.covers("spawn.session-color~2")
+@pytest.mark.covers("spawn.session-color~3")
 def test_set_session_color_queues_a_command_entry():
     calls: list[tuple] = []
     a, b, c = _on_cmux(_listing_cmux(calls))
     with a, b, c:
         cmux_mod.set_session_color("workspace:1", "Teal")
     [entry] = _queued()
-    assert entry["text"] == "/color cyan"
+    assert entry["text"] == "/color blue"
     assert not [c for c in calls if c[0] in ("send", "send-key")]
 
 
 @pytest.mark.parametrize("sidebar_color", [None, "", "Charcoal"])
-@pytest.mark.covers("spawn.session-color~2")
+@pytest.mark.covers("spawn.session-color~3")
 def test_set_session_color_queues_nothing_without_a_matching_hue(sidebar_color):
     a, b, c = _on_cmux(_listing_cmux())
     with a, b, c:
@@ -3833,7 +3833,7 @@ def test_limux_spawn_queues_color_prefix_body_under_the_spawn_id():
     assert m, cmd
     assert cmd.startswith("env -u 'TOK' ")
     assert [e["text"] for e in _queued(m.group(1))] == [
-        "/color cyan",
+        "/color blue",
         "/prefix",
         _BIG_BODY,
     ]
@@ -3846,7 +3846,7 @@ def test_cmux_spawn_queues_a_big_body_unchanged_under_the_workspace_uuid():
     cmd = _seed_spawn("cmux", _listing_cmux(calls))
 
     assert cmd == "env -u 'TOK' claude"
-    assert [e["text"] for e in _queued()] == ["/color cyan", "/prefix", _BIG_BODY]
+    assert [e["text"] for e in _queued()] == ["/color blue", "/prefix", _BIG_BODY]
     assert not [c for c in calls if c[0] in ("send", "send-key")]
 
 

@@ -102,7 +102,7 @@ those identify one repo, so preflight rejects them there.
     { "name": "svc-auth",    "path": "~/src/acme/svc-auth",    "org": "acme" },
     { "name": "svc-billing", "path": "~/src/acme/svc-billing", "org": "acme" },
     { "name": "svc-web",     "path": "~/src/acme/svc-web",     "org": "acme",
-      "sidebar_color": "Cyan" }
+      "sidebar_color": "Teal" }
   ],
   "orgs": {
     "acme": {

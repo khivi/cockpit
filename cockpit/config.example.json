@@ -103,7 +103,7 @@
       }
     },
     "acme-labs": {
-      "sidebar_color": "Cyan",
+      "sidebar_color": "Teal",
       "sidebar_tag": "{repo}",
       "branch_prefix": "yourusername/",
       "tickets": {
