@@ -12,11 +12,11 @@ Per cycle, for every repo registered in $COCKPIT_HOME/config.json:
 
 Modes:
   --watch         long-running daemon (Textual TUI); SIGUSR1 kicks a cycle
-  --setup         re-run statusLine + Claude Code hooks/commands setup, then exit
+  --setup         re-run the cockpit mod's settings entry, then exit
   --watch --setup run setup, then the daemon
 
 Sibling entry points (each script does one job):
-  cockpit/statusline.py   statusLine shim — pipes Claude Code's stdin to cship
+  cockpit/mod_cmd.py  `cockpit mod` — the cockpit mod's CLI half
   cockpit/spawn.py    `cockpit new` — create worktree + workspace
 
 Failure policy: each cycle MUST exit 0 even on GitHub API errors. Errors go to
@@ -29,15 +29,13 @@ import argparse
 import asyncio
 import contextlib
 import os
-import shutil
-import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from cockpit.lib import ask_queue, diff_comments, seed_queue, transcript
+from cockpit.lib import deliver, diff_comments, transcript
 from cockpit.lib.cache import (
     delivered_ticket_ids,
     republish_pr_caches_from_disk,
@@ -51,9 +49,11 @@ from cockpit.lib.cache import (
     write_worktree_cost_cache,
 )
 from cockpit.lib.cmux import (
+    MOD_REQUIRED_MSG,
     CmuxUnavailable,
     blocked_reasons,
     latest_answers,
+    mod_missing_for_spawn,
     nudge_if_idle,
     reassert_idle_pills,
     reconcile_workspace_names,
@@ -65,15 +65,8 @@ from cockpit.lib.cmux_config import disable_native_pr_row
 from cockpit.lib.config import (
     claude_integration_present,
     ensure_state_dirs,
-    install_claude_commands,
-    install_claude_hooks,
-    install_cship_default_config,
-    install_cship_statusline_if_configured,
-    install_starship_default_config,
     load_config,
-    repin_interpreter_if_stale,
-    save_config_value,
-    stable_python,
+    migrate_claude_integration,
     teardown_claude_integration,
 )
 from cockpit.lib.daemon import reassert_pidfile
@@ -225,8 +218,8 @@ def _nudge_diff_comments(
     id set means a nudge per *batch of notes*: an agent that reads them and never
     runs `--ack` is not re-nudged (the ids are unchanged and the 📝 column still
     shows them), while a note added afterwards changes the set and does send.
-    The record only lands on a send the gate accepted, so a refusal retries on
-    the next tick — the same rule `a` used for marking delivered.
+    The record lands only once the session takes the queued entry, so a
+    refusal or an expired entry retries on a later tick.
     """
     sent = []
     for path, pend in found.items():
@@ -237,74 +230,18 @@ def _nudge_diff_comments(
         ids = tuple(sorted(c.id for c in pend))
         if pill_state.get(key) == ids:
             continue
-        if nudge_if_idle(ref, DIFF_COMMENTS_NUDGE, dry=dry, tag="diff-comments"):
+
+        def _record(key: str = key, ids: tuple = ids) -> None:
             pill_state[key] = ids
+
+        if nudge_if_idle(
+            ref,
+            DIFF_COMMENTS_NUDGE,
+            dry=dry,
+            tag="diff-comments",
+            on_delivered=_record,
+        ):
             sent.append(ref)
-    return sent
-
-
-def _drain_seed_queue(live_refs: set[str], *, dry: bool) -> list[str]:
-    """Re-deliver seed prompts a spawn could not hand to a booting composer.
-
-    The daemon's **third** automatic send, and the only one that is a *retry*
-    rather than a new message: the body was already requested by the user (they
-    spawned the workspace), `cmux.deliver_followup` proved it never landed, and
-    `lib/seed_queue.py` kept it. It clears the same bar as the other two — the
-    send is derived from state, not canned, and there is exactly one workspace
-    it could go to, the one named in the marker.
-
-    `nudge_if_idle` is the whole point of deferring it here rather than
-    retrying harder inside the spawn: it only fires at a moment the session
-    provably accepts input, which is the condition that was missing when the
-    body was first typed. No `pref_key` — mute and snooze mean "stop telling me
-    about this PR", and this is the user's own first-turn prompt, so suppressing
-    it would discard their input the way it would for `a` or a diff note.
-
-    A marker is retired only on a send the gate ACCEPTED. Under `dry` an
-    eligible workspace returns False from `nudge_if_idle` (it sent nothing), so
-    the queue survives a dry run for free — no second `dry` branch here.
-    """
-    for path in seed_queue.prune_stale():
-        print(f"  seed prompt expired unsent: {path.name}", flush=True)
-    sent = []
-    for path, req in seed_queue.iter_pending():
-        # A workspace closed before it ever came to rest takes its body with
-        # it; there is nothing left to deliver to and the ref may be reused.
-        if req.ref not in live_refs:
-            seed_queue.pop(path)
-            print(f"  seed prompt dropped, workspace gone: {req.ref}", flush=True)
-            continue
-        if nudge_if_idle(req.ref, req.text, dry=dry, tag="seed-retry"):
-            seed_queue.pop(path)
-            sent.append(req.ref)
-    return sent
-
-
-def _drain_ask_queue(cwds: Mapping[str, Path], *, dry: bool) -> list[str]:
-    """Deliver `a`/`A` lines a busy session refused (`lib/ask_queue.py`).
-
-    Not a fourth automatic send: like the seed retry it carries no text of
-    cockpit's own — the user typed the line and chose the workspace, and this
-    only picks the moment, through the same gate `a` would have used. No
-    `pref_key` for the same reason `a` has none.
-
-    Runs after `_drain_seed_queue`, so a fresh workspace's first-turn body lands
-    before anything typed at it. Dropped unsent when the ref is gone *or* now
-    sits at a different cwd, since cmux reuses refs. Retired only on an
-    accepted send, so a dry run keeps the queue.
-    """
-    for path in ask_queue.prune_stale():
-        print(f"  queued ask expired unsent: {path.name}", flush=True)
-    sent = []
-    for path, req in ask_queue.iter_pending():
-        live = cwds.get(req.ref)
-        if live is None or (req.cwd and Path(live).resolve() != Path(req.cwd)):
-            ask_queue.pop(path)
-            print(f"  queued ask dropped, workspace gone: {req.ref}", flush=True)
-            continue
-        if nudge_if_idle(req.ref, req.text, dry=dry, tag="ask-queued"):
-            ask_queue.pop(path)
-            sent.append(req.ref)
     return sent
 
 
@@ -504,14 +441,16 @@ def _fast_tick(state: dict) -> None:
     # session at rest reachable at all, so nudging first would refuse exactly the
     # workspaces it was about to heal. `nudge_if_idle` carries its own `dry`
     # gate, so unlike the block above this runs either way and prints instead.
+    # Before the diff nudge: a confirmed delivery records its ids, and a pruned
+    # entry frees its ref from the pending gate.
+    deliver.confirm()
+    if not state.get("dry"):
+        for path in deliver.prune_expired():
+            print(f"  delivery expired unsent: {path.parent.name}", flush=True)
     for ref in _nudge_diff_comments(
         notes, cwds, pill_state, dry=state.get("dry", False)
     ):
-        print(f"  diff comments handed to {ref}", flush=True)
-    for ref in _drain_seed_queue(set(cwds), dry=state.get("dry", False)):
-        print(f"  seed prompt re-delivered to {ref}", flush=True)
-    for ref in _drain_ask_queue(cwds, dry=state.get("dry", False)):
-        print(f"  queued ask delivered to {ref}", flush=True)
+        print(f"  diff comments queued for {ref}", flush=True)
     _write_worktree_cells(pending)
     _write_session_wait_cells(pending, cwds)
     _write_held_by_cells(pending, cwds)
@@ -592,66 +531,6 @@ def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
     os._exit(rc)
 
 
-def _statusline_command() -> str:
-    return f"{stable_python()} -P -m cockpit.cli statusline"
-
-
-_CSHIP_INSTALL = "curl -fsSL https://cship.dev/install.sh | bash"
-
-
-def _prompt_yes(question: str, *, default: bool) -> bool:
-    """Ask a y/n question on a TTY. Returns `default` immediately when stdin or
-    stdout isn't a terminal, so scripted / CI `cockpit setup` stays silent."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return default
-    suffix = "[Y/n]" if default else "[y/N]"
-    try:
-        reply = input(f"{question} {suffix} ").strip().lower()
-    except EOFError:
-        return default
-    return default if not reply else reply.startswith("y")
-
-
-def _maybe_enable_statusline(*, install_deps: bool) -> None:
-    """Interactive opt-in for the cship/starship footer statusline. No-op when
-    it's already enabled or on a non-TTY (there, config drives it as before).
-
-    On opt-in, ensures cship+starship are present — with `--install-deps` it runs
-    the cship.dev installer; otherwise it prints the command and leaves the
-    feature off until the user installs them and re-runs setup — then persists
-    `use_cship: true` so the wiring that follows picks it up.
-    """
-    if load_config().get("use_cship"):
-        return
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return
-    if not _prompt_yes(
-        "Enable the Claude Code footer statusline "
-        "(model / context / cost / PR pills)? Needs cship + starship.",
-        default=False,
-    ):
-        return
-    missing = [b for b in ("cship", "starship") if shutil.which(b) is None]
-    if missing:
-        if install_deps:
-            print(f"installing statusline deps: {_CSHIP_INSTALL} -s -- --yes")
-            # `_CSHIP_INSTALL` is a fixed constant, not user input - shell=True
-            # is required to pipe curl into bash.
-            subprocess.run(  # noqa: S602
-                f"{_CSHIP_INSTALL} -s -- --yes", shell=True, check=False
-            )
-            missing = [b for b in ("cship", "starship") if shutil.which(b) is None]
-        if missing:
-            print(
-                f"{', '.join(missing)} not on PATH — install "
-                f"(cship: `{_CSHIP_INSTALL}`; starship: https://starship.rs) and re-run "
-                "`cockpit setup`. (statusline not enabled yet)"
-            )
-            return
-    save_config_value("use_cship", True)
-    print('statusline enabled ("use_cship": true).')
-
-
 def _report_backend() -> None:
     """Print the resolved workspace backend so the user sees what's active."""
     from cockpit.lib.tool import resolve_tool
@@ -669,22 +548,11 @@ def _report_backend() -> None:
 def _run_setup(args: argparse.Namespace) -> None:
     if args.reset:
         teardown_claude_integration()
-        save_config_value("use_cship", False)
         print("reset: cleared prior setup — configuring fresh.")
-    _maybe_enable_statusline(install_deps=args.install_deps)
-    install_cship_default_config()
-    install_starship_default_config()
-    install_cship_statusline_if_configured(_statusline_command())
-    install_claude_hooks()
-    install_claude_commands()
+    migrate_claude_integration()
     if is_cmux():
         disable_native_pr_row()
     _report_backend()
-    if not load_config().get("use_cship"):
-        print(
-            "tip: enable the footer statusline any time by re-running "
-            "`cockpit setup` (or `cockpit setup --install-deps`)."
-        )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -698,22 +566,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--setup",
         action="store_true",
-        help="Re-run setup (cship.toml + starship.toml + statusLine + "
-        "Claude hooks + Claude commands), then exit, or with --watch start "
-        "the daemon. Interactive on a TTY.",
-    )
-    p.add_argument(
-        "--install-deps",
-        action="store_true",
-        help="With --setup: run the cship.dev installer for the statusline "
-        "dependencies instead of just printing the command.",
+        help="Re-run setup (the cockpit mod's ~/.claude/settings.json entry), "
+        "then exit, or with --watch start the daemon.",
     )
     p.add_argument(
         "--reset",
         action="store_true",
-        help="With --setup: undo prior cockpit ~/.claude writes and reset the "
-        "statusline opt-in, then set up fresh (re-prompts). Leaves your "
-        "~/.config/cockpit config and cship/starship seeds in place.",
+        help="With --setup: undo prior cockpit ~/.claude writes, then set up "
+        "fresh. Leaves your ~/.config/cockpit config in place.",
     )
     p.add_argument(
         "--dry",
@@ -744,24 +604,27 @@ def main(argv: list[str] | None = None) -> int:
         _run_setup(args)
         if not args.watch:
             return 0
-        # Setup may have just installed cship/starship or the backend, so the
-        # daemon-only checks preflight skipped for setup run now.
+        # Setup may have just installed the backend, so the daemon-only checks
+        # preflight skipped for setup run now.
         preflight_daemon_checks(load_config())
 
     if args.watch:
-        # Heal a stale `{python}` pin left by a `brew upgrade` before rendering.
-        repin_interpreter_if_stale()
-        # Re-assert an *existing* Claude integration (repair drift, e.g. a hook
-        # left dangling by a `brew upgrade`), but never force-install onto a user
-        # who hasn't run `cockpit setup` — respect the opt-out, just hint. Writes
-        # are idempotent (only on content change).
-        if claude_integration_present():
-            install_claude_hooks()
-            install_claude_commands()
-        else:
+        # Migrate and re-assert an *existing* integration (a pre-mod install,
+        # or a mod entry a `brew upgrade` left stale), but never install onto a
+        # user who hasn't run `cockpit setup`. Writes only on content change.
+        # Not under --dry: from `./dev.sh` it would point the real settings.json
+        # at this worktree's mod and .venv python.
+        if not args.dry and claude_integration_present():
+            migrate_claude_integration()
+        if mod_missing_for_spawn():
             print(
-                "tip: run `cockpit setup` to wire cockpit into Claude Code "
-                "(idle nudge, statusline, /cockpit-new /cockpit-close).",
+                f"warn: {MOD_REQUIRED_MSG}; spawns are refused until then.",
+                file=sys.stderr,
+            )
+        elif not args.dry and not claude_integration_present():
+            print(
+                "tip: run `cockpit setup` to load the cockpit mod into Claude "
+                "Code (footer, idle pills, /cockpit-new /cockpit-close).",
                 file=sys.stderr,
             )
         cfg = load_config()

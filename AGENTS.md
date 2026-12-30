@@ -24,14 +24,14 @@ Subsystem rules live in `.claude/rules/`. Claude Code loads each file when a ses
 
 - `.claude/rules/tui.md`: the `cockpit watch` TUI, row keys, header, brief.
 - `.claude/rules/sidebar.md`: the `pr` pill, stacked-PR groups, review and snoozed folds, workspace names.
-- `.claude/rules/cmux.md`: nudge idle-gate, the three automatic sends, events, diff, broadcast, nudge prefs, capabilities.
+- `.claude/rules/cmux.md`: nudge idle-gate, delivery through the mod's queue, the two automatic sends, events, diff, broadcast, nudge prefs, capabilities.
 - `.claude/rules/tickets.md`: `tickets` config and routing, devdone, done-on-merge, failed spawns, ticket inbox.
 - `.claude/rules/tickets-ui.md`: the ticket inbox screen, its repo picker and the `c` check.
 - `.claude/rules/github.md`: `gh api` host, PR-per-branch, check suites, stale-branch updates.
 - `.claude/rules/gh-pr.md`: trunk-headed PR branches, the `reviewDecision` fallback.
 - `.claude/rules/spawn.md`: background worktree creation.
 - `.claude/rules/prompts.md`: prompt templates, the Slack source, session-scoped cells, `wt-cost`.
-- `.claude/rules/config.md`: the six `idle-pill` hooks, the `orgs` defaults layer.
+- `.claude/rules/config.md`: the cockpit mod's pills and settings entry, the `orgs` defaults layer.
 - `.claude/rules/teardown.md`: the two destructive primitives.
 - `.claude/rules/testing.md`: test layout, suite isolation, test style by layer.
 
@@ -61,17 +61,17 @@ Each cycle re-reads `git worktree list` and cmux's workspace list. Only PR paylo
 
 - **Add entry points as `cockpit <sub>` in `cli.py`**, never as file-path invocations. A new argparse parser goes in `cli.py::parsers`, which the `doc-cli-drift` pre-commit hook reads to reject docs naming a flag that no longer exists.
 - **`teardown`** (`config.teardown_claude_integration`) inverts `setup`'s `~/.claude` writes. Run it *before* `brew uninstall`.
-- **Claude footprint:** `setup` idempotently writes the statusLine command, idle-pill hooks, command templates under `~/.claude/commands/` and cmux's `sidebar.showPullRequests`, each inverted by `teardown_claude_integration`.
-- **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no plugin, marketplace or self-update path. The version is static in `pyproject.toml`, and `preflight._warn_cockpit_not_on_path` only warns.
-- **`_COCKPIT_HOOKS` is exactly six hooks**, listed in `.claude/rules/config.md`, each with a reader in `idle-pill`. **Do not** add one without a reader. `install_claude_hooks` sweeps every event in the file, since a retired hook sits under an event the template no longer names.
-- **`{python}` pin:** starship configs and the statusLine use `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python`, which maps a brew `Cellar/<formula>/<version>` interpreter to its unversioned `opt/<formula>` symlink so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `config.repin_interpreter_if_stale` re-pins at `watch` startup, rewriting only the interpreter prefix and its `-P`.
-- **`-P` stays**, because both commands run in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it (`_repin_text` adds it to older pins). `cockpit/hooks/cmux-idle-pill.sh` ships in the wheel and is `bash`-exec'd, so it needs no exec bit. Its `python3` helpers run with `-I` for the same reason.
-- **Slash commands are user commands, not a plugin.** A `cockpit/claude_commands/*.md` template documents the CLI and **never** reimplements it. `parse_args` **errors** on a bare `--context`, because an unexpanded flag means the substitution failed: **do not** teach the CLI to synthesize its own context. Templates install as flat hyphenated files, since colon-namespacing is plugin-only. hatchling ships only VCS-tracked files, so `git add` a new template.
+- **Claude footprint:** `setup` idempotently writes the mod entry (two `env` keys in `~/.claude/settings.json`) and cmux's `sidebar.showPullRequests`, each inverted by `teardown_claude_integration`. It first removes a pre-mod install (`migrate_claude_integration`).
+- **Distribution** is a brew formula whose source of truth is the tap repo `khivi/homebrew-cockpit`. **Do not** vendor it here. There is no marketplace and no self-update path: one mod, loaded by path from the installed package (`config.mod_dir`). The version is static in `pyproject.toml`, and `preflight._warn_cockpit_not_on_path` only warns.
+- **The mod is the only Claude-side code** (`cockpit/mod/`). It draws the footer band, owns the `idle=`/`blocked=` pills, submits queued deliveries and registers the slash commands. Each hook shells out to `cockpit mod <verb>`, so the logic stays in Python. **Do not** add a settings.json hook or statusLine beside it. hatchling ships only VCS-tracked files, so `git add` a new mod file.
+- **`{python}` pin:** the mod's `COCKPIT_ARGV` uses `{python} -P -m cockpit.cli <sub>`, pinned at setup to `config.stable_python`, which maps a brew `Cellar/<formula>/<version>` interpreter to its unversioned `opt/<formula>` symlink so `brew upgrade` cannot dangle it. **Never run setup from inside a worktree venv**: it bakes in an ephemeral `.venv/bin/python`. `watch` re-pins `COCKPIT_ARGV` through `migrate_claude_integration`.
+- **`-P` stays**, because it runs in the session cwd, often a PR head, and `-m` would import a planted `cockpit/` package from it. **Do not** drop it.
+- **Slash commands are mod commands** (`$.command.register`), and each runs its `cockpit <sub>` with the typed words as argv, never through a shell. A bare `--context` becomes a prompt that asks the session to write the context and re-run, because only the session holds it. `parse_args` still **errors** on a bare `--context`: **do not** teach the CLI to synthesize its own context.
 - **Cockpit ships no agent skill.** **Do not** add one for a gesture the daemon already sends a command for: it delivers review notes by sending the literal `DIFF_COMMENTS_NUDGE`, which a typed command serves.
 
 ### Only the daemon writes the cache; renderers read
 
-`lib/starship.py` field printers are strictly read-only. The slow tick (300s, `cycle.py::cycle_all`) is the full reconcile. The fast tick (30s, `cockpit.py::_fast_tick`) is network-free, and its cmux writes are `dry`-gated. A new cell needs a writer in `cache.py` and a call site in a tick. **Never** let a renderer read source state directly.
+`lib/footer.py` field printers are strictly read-only. The slow tick (300s, `cycle.py::cycle_all`) is the full reconcile. The fast tick (30s, `cockpit.py::_fast_tick`) is network-free, and its cmux writes are `dry`-gated. A new cell needs a writer in `cache.py` and a call site in a tick. **Never** let a renderer read source state directly.
 
 Cell text is externally authored. `cache.py::strip_control` neutralizes it inside `read_text`, because Rich's `Text` strips BEL but not ESC, so a title could inject its own OSC 8 link.
 
@@ -81,7 +81,7 @@ Cell text is externally authored. `cache.py::strip_control` neutralizes it insid
 
 Key every flat cell by worktree path (`cache.py::cwd_cache`) or session id. **Never** key by branch: same-named worktrees in different repos would merge.
 
-- Use the worktree, not repo+branch: only the path is held by all three renderers (TUI, starship, `restamp_pref`).
+- Use the worktree, not repo+branch: only the path is held by all three renderers (TUI, mod footer, `restamp_pref`).
 - The path travels in the PR payload (`write_pr_cache`'s `cwd`), because `republish_pr_caches_from_disk` has only the JSON. Dedup per worktree.
 - A PR with no local worktree writes no cells, but its JSON snapshot is still written.
 - `find_pr_payload_for_cwd` prefers the snapshot stamped with this worktree and falls back to a branch match only among unstamped payloads. A snapshot stamped with another worktree is that worktree's. Callers pass the worktree root, never the shell cwd.
@@ -89,12 +89,12 @@ Key every flat cell by worktree path (`cache.py::cwd_cache`) or session id. **Ne
 
 ### `$COCKPIT_HOME` may be inside a file-sync folder — write pid-scoped, warn on conflicts
 
-- `config.py::_atomic_write_text` puts `os.getpid()` in its temp name, because a fixed `<name>.tmp` lets the losing process's content land under the winner's name. **Do not** go back to a fixed suffix or re-inline the write at a `config.py` call site. A sibling module with its own state dir may repeat the pattern, as `seed_queue.enqueue` does.
+- `config.py::_atomic_write_text` puts `os.getpid()` in its temp name, because a fixed `<name>.tmp` lets the losing process's content land under the winner's name. **Do not** go back to a fixed suffix or re-inline the write at a `config.py` call site. A sibling module with its own state dir may repeat the pattern, as `deliver.enqueue` does.
 - `preflight._warn_sync_conflicts` only surfaces a conflicted copy. Match only `conflicted copy` and `.sync-conflict-`, because other spellings look like ordinary filenames and a false alarm trains the user to ignore a real warning.
 
 ### Machine-local runtime state lives in `$COCKPIT_RUNTIME_DIR`, never `$COCKPIT_HOME`
 
-`config.COCKPIT_RUNTIME_DIR` owns `PID_FILE`, `daemon_signal.STATE_DIR` and `seed_queue.STATE_DIR`. It does not follow `COCKPIT_HOME`. These files key on local cmux refs, so under a synced home machines would fight over one pidfile, drain each other's close queue and type each other's prompts.
+`config.COCKPIT_RUNTIME_DIR` owns `PID_FILE`, `daemon_signal.STATE_DIR` and `deliver.STATE_DIR`. It does not follow `COCKPIT_HOME`. These files key on local cmux refs, so under a synced home machines would fight over one pidfile, drain each other's close queue and type each other's prompts.
 
 - **Not** `$TMPDIR` (the pidfile is an IPC rendezvous and `TMPDIR` resolves per launch context) or a hostname stamp (`gethostname()` drifts on macOS).
 - Name the legacy files, never read or delete them: reading honours a close from an unknown machine, and another machine may still use them.
@@ -132,7 +132,7 @@ An agent that drives a nanolize review of this repo passes the arguments in `.na
 - **`tool: none`** → every cmux write becomes a no-op through the existing gates. **Not** a dev-only code branch.
 - **`--dry`** → also suppresses cache writes, so snapshot mode copies the real PR JSONs in. It covers what `tool: none` misses: `_maybe_autoclose` (removes worktrees, `git branch -D`) and tracker writes. It gates the reconcile cycle (`ctx.dry`), the fast tick (`state["dry"]`) and the TUI row keys that reach outside (`n`/`f`/`h`/`a`, via `_blocked_by_dry`), not `c`/`C` (they only enqueue) or `m`/`z` (they touch only `COCKPIT_HOME`). **Do not** narrow it back to the cycle.
 
-`dev.sh` forces `--dry` onto every `watch`. **Do not** re-hardcode `dry=False` in `cockpit.py` or add a second dev-only suppression path. It refuses `setup` (bakes a dying `.venv/bin/python`), `new` and `close` (`tool: none` and `--dry` do not gate git, and its config points at real repos). **Do not** add a subcommand that mutates through git without a refusal beside it.
+`dev.sh` forces `--dry` onto every `watch`. **Do not** re-hardcode `dry=False` in `cockpit.py` or add a second dev-only suppression path. It refuses `setup` (bakes a dying `.venv/bin/python`), `new` and `close` (`tool: none` and `--dry` do not gate git, and its config points at real repos). **Do not** add a subcommand that mutates through git without a refusal beside it. The one exception is `--claude`: its `/cockpit-new` and `/cockpit-close` run real git on purpose, to try the new code, and it warns on launch.
 
 ### `.claude/skills/` is repo-local dev tooling — never an install target
 

@@ -1,7 +1,6 @@
 """Tests for cockpit/cockpit.py CLI dispatch.
 
-`--setup` seeds statusLine + starship/cship configs; `--watch` does NOT touch
-those files. Pipeline tests live in tests/orchestrators/test_cycle.py.
+`--setup` writes the mod entry; `--watch` only migrates an existing install. Pipeline tests live in tests/orchestrators/test_cycle.py.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.asserts import expected_starship as _expected_starship
 from tests.fixtures import (
     make_bin_on_path as _make_bin_on_path,
 )
@@ -25,12 +23,10 @@ from tests.fixtures import (
 )
 
 
-def test_cli_footer_flag_runs_only_footer_setup(tmp_path, monkeypatch):
-    """`--setup` installs cship.toml + starship.toml + statusLine and exits."""
-    cockpit_config = _setup_cockpit_config(
-        tmp_path, monkeypatch, {"repos": [], "use_cship": True}
-    )
-    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "cship", "starship")
+def test_cli_setup_installs_the_mod_and_runs_no_cycle(tmp_path, monkeypatch):
+    """`--setup` writes the mod entry into settings.json and exits."""
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
     import cockpit.cockpit as cockpit
@@ -45,25 +41,22 @@ def test_cli_footer_flag_runs_only_footer_setup(tmp_path, monkeypatch):
 
     assert cockpit.main(["--setup"]) == 0
 
-    cship_toml = tmp_path / "xdg" / "cship.toml"
-    assert cship_toml.exists()
-    assert cship_toml.read_text() == cockpit_config.CSHIP_DEFAULT_TOML.read_text()
-
-    starship_toml = tmp_path / "xdg" / "starship.toml"
-    assert starship_toml.exists()
-    assert starship_toml.read_text() == _expected_starship(cockpit_config)
-
     settings = _json.loads((tmp_path / ".claude" / "settings.json").read_text())
-    assert settings["statusLine"]["type"] == "command"
-    assert settings["statusLine"]["command"].endswith(" -P -m cockpit.cli statusline")
+    assert "statusLine" not in settings
+    assert settings["env"]["CLAUDE_CODE_PLUGIN_DIRS"].endswith("/cockpit/mod")
+    assert _json.loads(settings["env"]["COCKPIT_ARGV"])[1:] == [
+        "-P",
+        "-m",
+        "cockpit.cli",
+    ]
+    assert not (tmp_path / "xdg" / "starship.toml").exists()
 
 
 def test_cli_watch_does_not_touch_footer_files(tmp_path, monkeypatch):
-    """`--watch` never seeds either toml or writes the statusLine, and it does
-    NOT force-install the Claude integration onto a user who never ran setup —
-    with no cockpit hooks present it only hints, leaving settings.json alone."""
-    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": [], "use_cship": True})
-    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "cship", "starship")
+    """`--watch` never seeds starship.toml, and it does NOT install the mod onto
+    a user who never ran setup — it only hints, leaving settings.json alone."""
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
 
     import cockpit.cockpit as cockpit
@@ -73,7 +66,6 @@ def test_cli_watch_does_not_touch_footer_files(tmp_path, monkeypatch):
     monkeypatch.setattr(cockpit, "_watch", lambda *_a, **_kw: 0)
 
     assert cockpit.main(["--watch"]) == 0
-    assert not (tmp_path / "xdg" / "cship.toml").exists()
     assert not (tmp_path / "xdg" / "starship.toml").exists()
     assert not (
         tmp_path / ".claude" / "settings.json"
@@ -95,14 +87,27 @@ def test_cli_watch_reasserts_existing_claude_integration(tmp_path, monkeypatch):
     reasserted = []
     monkeypatch.setattr(cockpit, "claude_integration_present", lambda: True)
     monkeypatch.setattr(
-        cockpit, "install_claude_hooks", lambda: reasserted.append("hooks")
-    )
-    monkeypatch.setattr(
-        cockpit, "install_claude_commands", lambda: reasserted.append("cmds")
+        cockpit, "migrate_claude_integration", lambda: reasserted.append("migrate")
     )
 
     assert cockpit.main(["--watch"]) == 0
-    assert reasserted == ["hooks", "cmds"]
+    assert reasserted == ["migrate"]
+
+
+def test_a_dry_watch_never_migrates_the_claude_integration(tmp_path, monkeypatch):
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    cockpit = _reload_cockpit()
+    monkeypatch.setattr(cockpit, "_build_state", lambda *_a: {})
+    monkeypatch.setattr(cockpit, "_watch", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(cockpit, "claude_integration_present", lambda: True)
+
+    def boom():
+        raise AssertionError("a dry watch wrote ~/.claude/settings.json")
+
+    monkeypatch.setattr(cockpit, "migrate_claude_integration", boom)
+    assert cockpit.main(["--watch", "--dry"]) == 0
 
 
 def test_watch_dry_flag_reaches_the_cycle(tmp_path, monkeypatch):
@@ -168,27 +173,6 @@ def test_watch_is_not_dry_by_default(tmp_path, monkeypatch):
 
     assert cockpit.main(["--watch"]) == 0
     assert built[-1]["dry"] is False
-
-
-def test_cli_exits_when_use_cship_and_cship_missing(tmp_path, monkeypatch, capsys):
-    """Preflight runs on every cockpit invocation: `use_cship: true` without
-    cship on PATH must hard-fail before any dispatch — same contract as the
-    standalone `lib.preflight.preflight()` test suite."""
-    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": [], "use_cship": True})
-    bin_dir = _make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "starship")
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-
-    import cockpit.cockpit as cockpit
-
-    importlib.reload(cockpit)
-
-    import pytest
-
-    with pytest.raises(SystemExit) as exc:
-        cockpit.main(["--watch"])
-    assert exc.value.code == 2
-    assert "`cship`" in capsys.readouterr().err
 
 
 def test_fast_tick_reconciles_workspace_names(tmp_path, monkeypatch):
@@ -416,7 +400,7 @@ def test_watch_runs_app_on_own_loop(monkeypatch):
     assert isinstance(loop, asyncio.AbstractEventLoop)
 
 
-# ---- interactive setup: statusline opt-in / --install-deps / --reset --------
+# ---- setup: --reset and --watch --setup -------------------------------------
 
 
 def _reload_cockpit():
@@ -431,129 +415,20 @@ def _force_tty(monkeypatch):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
 
 
-def test_prompt_yes_non_tty_returns_default(monkeypatch):
-    cockpit = _reload_cockpit()
-    # pytest's captured stdin isn't a TTY, so the default is returned unprompted.
-    assert cockpit._prompt_yes("q?", default=True) is True
-    assert cockpit._prompt_yes("q?", default=False) is False
-
-
-def test_maybe_enable_statusline_noop_when_already_enabled(monkeypatch):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {"use_cship": True})
-    saved = []
-    monkeypatch.setattr(cockpit, "save_config_value", lambda *a: saved.append(a))
-    cockpit._maybe_enable_statusline(install_deps=False)
-    assert saved == []
-
-
-def test_maybe_enable_statusline_noop_non_tty(monkeypatch):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    saved = []
-    monkeypatch.setattr(cockpit, "save_config_value", lambda *a: saved.append(a))
-    cockpit._maybe_enable_statusline(install_deps=False)  # non-TTY under pytest
-    assert saved == []
-
-
-def test_maybe_enable_statusline_accept_deps_present_enables(monkeypatch):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    _force_tty(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda _p: "y")
-    monkeypatch.setattr(cockpit.shutil, "which", lambda b: "/usr/bin/" + b)
-
-    def _no_install(*_a, **_k):
-        raise AssertionError("must not install when deps already present")
-
-    monkeypatch.setattr(cockpit.subprocess, "run", _no_install)
-    saved: dict = {}
-    monkeypatch.setattr(
-        cockpit, "save_config_value", lambda k, v: saved.__setitem__(k, v)
-    )
-    cockpit._maybe_enable_statusline(install_deps=False)
-    assert saved == {"use_cship": True}
-
-
-def test_maybe_enable_statusline_missing_no_flag_prints_skips(monkeypatch, capsys):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    _force_tty(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda _p: "y")
-    monkeypatch.setattr(cockpit.shutil, "which", lambda _b: None)
-    saved: dict = {}
-    monkeypatch.setattr(
-        cockpit, "save_config_value", lambda k, v: saved.__setitem__(k, v)
-    )
-    cockpit._maybe_enable_statusline(install_deps=False)
-    assert saved == {}  # not enabled until cship present
-    assert "cship.dev" in capsys.readouterr().out
-
-
-def test_maybe_enable_statusline_starship_missing_skips(monkeypatch, capsys):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    _force_tty(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda _p: "y")
-    # cship resolves, starship doesn't — the post-install re-check must catch this too.
-    monkeypatch.setattr(
-        cockpit.shutil, "which", lambda b: "/usr/bin/cship" if b == "cship" else None
-    )
-    saved: dict = {}
-    monkeypatch.setattr(
-        cockpit, "save_config_value", lambda k, v: saved.__setitem__(k, v)
-    )
-    cockpit._maybe_enable_statusline(install_deps=False)
-    assert saved == {}  # not enabled while starship is still missing
-    assert "starship" in capsys.readouterr().out
-
-
-def test_maybe_enable_statusline_install_deps_runs_installer(monkeypatch):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    _force_tty(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda _p: "y")
-    state = {"installed": False}
-    monkeypatch.setattr(
-        cockpit.shutil, "which", lambda b: ("/x/" + b) if state["installed"] else None
-    )
-    monkeypatch.setattr(
-        cockpit.subprocess, "run", lambda *a, **k: state.__setitem__("installed", True)
-    )
-    saved: dict = {}
-    monkeypatch.setattr(
-        cockpit, "save_config_value", lambda k, v: saved.__setitem__(k, v)
-    )
-    cockpit._maybe_enable_statusline(install_deps=True)
-    assert state["installed"] is True
-    assert saved == {"use_cship": True}
-
-
-def test_maybe_enable_statusline_decline(monkeypatch):
-    cockpit = _reload_cockpit()
-    monkeypatch.setattr(cockpit, "load_config", lambda: {})
-    _force_tty(monkeypatch)
-    monkeypatch.setattr("builtins.input", lambda _p: "n")
-    saved: dict = {}
-    monkeypatch.setattr(
-        cockpit, "save_config_value", lambda k, v: saved.__setitem__(k, v)
-    )
-    cockpit._maybe_enable_statusline(install_deps=False)
-    assert saved == {}
-
-
-def test_setup_reset_tears_down_and_resets_use_cship(tmp_path, monkeypatch):
-    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": [], "use_cship": True})
-    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "cship", "starship")
+def test_setup_reset_tears_down_before_installing(tmp_path, monkeypatch):
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     cockpit = _reload_cockpit()
     calls = []
     monkeypatch.setattr(
         cockpit, "teardown_claude_integration", lambda: calls.append("teardown")
     )
+    monkeypatch.setattr(
+        cockpit, "migrate_claude_integration", lambda: calls.append("migrate")
+    )
     assert cockpit.main(["--setup", "--reset"]) == 0
-    assert calls == ["teardown"]
-    assert cockpit.load_config().get("use_cship") is False
+    assert calls == ["teardown", "migrate"]
 
 
 @pytest.mark.parametrize(
@@ -579,7 +454,6 @@ def test_watch_with_setup_runs_setup_then_the_daemon(
         return 0
 
     monkeypatch.setattr(cockpit, "_watch", fake_watch)
-    monkeypatch.setattr(cockpit, "repin_interpreter_if_stale", lambda: None)
     monkeypatch.setattr(cockpit, "claude_integration_present", lambda: False)
     assert cockpit.main(argv) == 0
     assert calls == expected
@@ -606,12 +480,26 @@ def test_watch_with_setup_prints_each_startup_warning_once(
     monkeypatch.setattr(cockpit, "_run_setup", lambda _a: daemon_runs.append("setup"))
     monkeypatch.setattr(cockpit, "_build_state", lambda _dry: {})
     monkeypatch.setattr(cockpit, "_watch", lambda *_a: 0)
-    monkeypatch.setattr(cockpit, "repin_interpreter_if_stale", lambda: None)
     monkeypatch.setattr(cockpit, "claude_integration_present", lambda: False)
     assert cockpit.main(["--watch", "--setup"]) == 0
     err = capsys.readouterr().err
     assert err.count("no workspace tool on PATH") == 1
     assert daemon_runs == ["setup", "h", "b"]
+
+
+@pytest.mark.covers("spawn.requires-mod-watch~1")
+def test_watch_warns_once_when_spawns_lack_the_mod(tmp_path, monkeypatch, capsys):
+    _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+    _make_bin_on_path(tmp_path, monkeypatch, "gh", "git")
+    cockpit = _reload_cockpit()
+    monkeypatch.setattr(cockpit, "_build_state", lambda _dry: {})
+    monkeypatch.setattr(cockpit, "_watch", lambda *_a: 0)
+    monkeypatch.setattr(cockpit, "claude_integration_present", lambda: False)
+    monkeypatch.setattr(cockpit, "mod_missing_for_spawn", lambda: True)
+    assert cockpit.main(["--watch"]) == 0
+    err = capsys.readouterr().err
+    assert err.count("cockpit setup") == 1
+    assert "spawns are refused" in err
 
 
 def test_main_without_watch_or_setup_exits():
@@ -1039,6 +927,8 @@ def _nudge_fixture(tmp_path, monkeypatch, *, pending, workspace=True):
 
     def _accept(ref, msg, **kw):
         sends.append((ref, msg, kw))
+        if kw.get("on_delivered"):
+            kw["on_delivered"]()  # the mod took the entry
         return True
 
     monkeypatch.setattr(cockpit, "nudge_if_idle", _accept)
@@ -1135,130 +1025,6 @@ def test_the_nudge_is_dry_gated(tmp_path, monkeypatch):
 
 
 # ── seed-queue drain (the daemon's third automatic send) ─────────────────────
-
-
-def _drain_fixture(monkeypatch, *, accepted=True):
-    """Return (cockpit, sends) with `nudge_if_idle` recorded rather than sent.
-
-    Mirrors `nudge_if_idle`'s real contract: it returns "the nudge actually
-    fired", which is False under `dry` even for an eligible workspace. The drain
-    retires a marker only on True, so that contract is what keeps a dry run from
-    silently emptying the queue.
-    """
-    import cockpit.cockpit as cockpit
-
-    importlib.reload(cockpit)
-    sends: list[tuple] = []
-
-    def fake_nudge(ref, text, **kwargs):
-        sends.append((ref, text, kwargs))
-        return accepted and not kwargs.get("dry", False)
-
-    monkeypatch.setattr(cockpit, "nudge_if_idle", fake_nudge)
-    return cockpit, sends
-
-
-def test_a_queued_seed_is_redelivered_and_retired(monkeypatch):
-    """The whole point: a body the spawn could not hand over reaches the session
-    on a later tick, once `nudge_if_idle` finds it at rest."""
-    from cockpit.lib import seed_queue
-
-    cockpit, sends = _drain_fixture(monkeypatch)
-    seed_queue.enqueue(seed_queue.SeedRequest(ref="workspace:1", text="the body"))
-
-    out = cockpit._drain_seed_queue({"workspace:1"}, dry=False)
-
-    assert out == ["workspace:1"]
-    assert sends[0][0] == "workspace:1" and sends[0][1] == "the body"
-    # No `pref_key`: mute and snooze mean "stop telling me about this PR", and
-    # this is the user's own first-turn prompt.
-    assert "pref_key" not in sends[0][2]
-    assert seed_queue.iter_pending() == []
-
-
-def test_a_refused_send_keeps_the_marker_for_the_next_tick(monkeypatch):
-    """A mid-turn session is never interrupted, so the gate refuses and the body
-    must survive to try again — retiring on refusal would drop it for good."""
-    from cockpit.lib import seed_queue
-
-    cockpit, _sends = _drain_fixture(monkeypatch, accepted=False)
-    seed_queue.enqueue(seed_queue.SeedRequest(ref="workspace:1", text="the body"))
-
-    assert cockpit._drain_seed_queue({"workspace:1"}, dry=False) == []
-    assert [r.ref for _p, r in seed_queue.iter_pending()] == ["workspace:1"]
-
-
-def test_a_dry_run_delivers_nothing_and_keeps_the_queue(monkeypatch):
-    """`--dry` reaches the gate rather than skipping the drain, so the run still
-    reports what it would send. `nudge_if_idle` returns False under dry, which
-    is what leaves the marker in place without a second `dry` branch here."""
-    from cockpit.lib import seed_queue
-
-    cockpit, sends = _drain_fixture(monkeypatch)
-    seed_queue.enqueue(seed_queue.SeedRequest(ref="workspace:1", text="the body"))
-
-    assert cockpit._drain_seed_queue({"workspace:1"}, dry=True) == []
-    assert sends and sends[0][2].get("dry") is True
-    assert [r.ref for _p, r in seed_queue.iter_pending()] == ["workspace:1"]
-
-
-def test_a_marker_for_a_closed_workspace_is_dropped_unsent(monkeypatch):
-    """A workspace that went away before it came to rest takes its body with it,
-    and the ref can be reused — typing the body into whoever holds it next is
-    the failure this guard exists for."""
-    from cockpit.lib import seed_queue
-
-    cockpit, sends = _drain_fixture(monkeypatch)
-    seed_queue.enqueue(seed_queue.SeedRequest(ref="workspace:gone", text="the body"))
-
-    assert cockpit._drain_seed_queue({"workspace:1"}, dry=False) == []
-    assert sends == []
-    assert seed_queue.iter_pending() == []
-
-
-def test_the_drain_costs_nothing_when_the_queue_is_empty(monkeypatch):
-    """The ordinary tick. No directory, no reads, no gate calls."""
-    cockpit, sends = _drain_fixture(monkeypatch)
-
-    assert cockpit._drain_seed_queue({"workspace:1"}, dry=False) == []
-    assert sends == []
-
-
-@pytest.mark.covers("ask-queue.deliver~1")
-@pytest.mark.parametrize(
-    ("accepted", "dry", "retired"),
-    [(True, False, True), (False, False, False), (True, True, False)],
-)
-def test_a_queued_ask_is_delivered_and_retired_only_on_acceptance(
-    monkeypatch, tmp_path, accepted, dry, retired
-):
-    from cockpit.lib import ask_queue
-
-    cockpit, sends = _drain_fixture(monkeypatch, accepted=accepted)
-    ask_queue.enqueue("workspace:1", "rebase please", str(tmp_path.resolve()))
-
-    out = cockpit._drain_ask_queue({"workspace:1": tmp_path}, dry=dry)
-
-    assert out == (["workspace:1"] if retired else [])
-    assert sends[0][:2] == ("workspace:1", "rebase please")
-    assert "pref_key" not in sends[0][2]
-    assert (ask_queue.iter_pending() == []) is retired
-
-
-@pytest.mark.covers("ask-queue.ref-moved~1")
-@pytest.mark.parametrize("listing", [{}, {"workspace:1": "elsewhere"}])
-def test_a_queued_ask_whose_ref_moved_is_dropped_unsent(monkeypatch, tmp_path, listing):
-    """cmux reuses refs: a line typed for one worktree must never reach
-    whatever now holds its ref."""
-    from cockpit.lib import ask_queue
-
-    cockpit, sends = _drain_fixture(monkeypatch)
-    ask_queue.enqueue("workspace:1", "rebase please", str(tmp_path.resolve()))
-    cwds = {r: tmp_path / p for r, p in listing.items()}
-
-    assert cockpit._drain_ask_queue(cwds, dry=False) == []
-    assert sends == []
-    assert ask_queue.iter_pending() == []
 
 
 # ---- --watch poll-interval validation ---------------------------------------

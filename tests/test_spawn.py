@@ -398,7 +398,7 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
         )
         return "ws:test"
 
-    def fake_deliver_followup(ref, text, *, cwd=None):
+    def fake_deliver_followup(ref, text, *, tag="", deliver_id=None):
         followup_calls.append((ref, text))
         # Also synthesized into cmux-style tuples, like `spawn_workspace` above:
         # `deliver_followup` IS the send pair (plus a readiness wait and the
@@ -412,7 +412,9 @@ def spawn_main(cockpit_repo, monkeypatch, capsys):
     monkeypatch.setattr(spawn, "deliver_followup", fake_deliver_followup)
     color_calls: list[tuple[str, str | None]] = []
     monkeypatch.setattr(
-        spawn, "set_session_color", lambda ref, c: color_calls.append((ref, c))
+        spawn,
+        "set_session_color",
+        lambda ref, c, *, deliver_id=None: color_calls.append((ref, c)),
     )
     monkeypatch.setattr(spawn, "workspace_names", lambda: {})
     monkeypatch.setattr(spawn, "workspace_cwds", lambda *, include_self=False: {})
@@ -473,6 +475,17 @@ def test_source_flags_are_strictly_mutex(spawn_main, argv, present):
     assert code == 1
     assert "at most one" in err
     assert present in err
+
+
+@pytest.mark.covers("spawn.requires-mod~2")
+def test_new_without_the_mod_exits_2_and_creates_nothing(spawn_main, monkeypatch):
+    import cockpit.spawn as spawn
+
+    monkeypatch.setattr(spawn, "mod_missing_for_spawn", lambda: True)
+    code, _out, err = spawn_main(["--branch", "khivi/b", "--repo", "testrepo"])
+    assert code == 2
+    assert "cockpit setup" in err
+    assert spawn_main.cmux_calls == []
 
 
 def test_no_source_and_no_cwd_is_error(spawn_main):
@@ -1896,6 +1909,53 @@ def test_prefix_and_body_split_into_two_sends(spawn_main, cockpit_repo, monkeypa
     assert "#99" in body
 
 
+@pytest.mark.parametrize("backend", ["cmux", "limux"])
+@pytest.mark.covers("spawn.cmux-seed-order~2")
+def test_new_spawn_queues_color_prefix_then_body(
+    spawn_main, cockpit_repo, monkeypatch, backend
+):
+    import cockpit.lib.cmux as cmux_mod
+    import cockpit.spawn as spawn
+
+    _set_config_key(cockpit_repo, "skills", {"session": "/session-coordination"})
+    monkeypatch.setattr(cmux_mod.tool, "resolve_tool", lambda: backend)
+    monkeypatch.setattr(
+        spawn,
+        "pr_for_branch",
+        lambda *_a, **_kw: {
+            "number": 99,
+            "title": "fix the thing",
+            "author": {"login": "me"},
+            "url": "https://github.com/owner/repo/pull/99",
+        },
+    )
+    order: list[str] = []
+    ids: set[str | None] = set()
+
+    def color(_r, _c, *, deliver_id=None):
+        ids.add(deliver_id)
+        order.append("color")
+
+    def follow(_r, t, *, tag="", deliver_id=None):
+        ids.add(deliver_id)
+        order.append(t)
+        return True
+
+    monkeypatch.setattr(spawn, "set_session_color", color)
+    monkeypatch.setattr(spawn, "deliver_followup", follow)
+    spawn_main(["has-a-pr", "--repo", "testrepo"])
+
+    cmd = _cmux_kwarg(spawn_main.cmux_calls[0], "command")
+    assert cmd.endswith(" claude")
+    assert order[:2] == ["color", "/session-coordination"]
+    assert len(order) == 3 and "#99" in order[2]
+    [deliver_id] = ids
+    if backend == "cmux":
+        assert deliver_id is None and "COCKPIT_DELIVER_ID" not in cmd
+    else:
+        assert deliver_id and f"COCKPIT_DELIVER_ID='{deliver_id}' claude" in cmd
+
+
 def test_body_only_no_prefix_stays_single_send(spawn_main, monkeypatch):
     """No `prompt_prefix` configured → the body rides in as the initial command
     and there is NO follow-up send (unchanged single-send behavior)."""
@@ -2074,7 +2134,7 @@ def test_attach_delivers_prompt_via_cmux_send(spawn_main, monkeypatch):
         for c in spawn_main.cmux_calls
     ), "prompt must be submitted with Enter"
     assert not any("new-workspace" in c for c in spawn_main.cmux_calls)
-    assert "delivered prompt to existing workspace attach-only" in err
+    assert "queued prompt to existing workspace attach-only" in err
 
 
 @pytest.mark.covers("spawn.attach-delivery-reported~1")
@@ -2088,7 +2148,7 @@ def test_attach_reports_a_failed_delivery(spawn_main, monkeypatch):
     _workspace_at_worktree(monkeypatch, "workspace:7")
     attempts = []
 
-    def refused(ref, text, *, cwd=None):
+    def refused(ref, text, *, tag=""):
         attempts.append(ref)
         return False
 
@@ -2818,7 +2878,7 @@ def test_path_fallback_attaches_when_name_mismatches(
     assert sends, "expected cmux send on path-matched attach"
     assert sends[0][2] == "wt:1"
     assert "do Y" in sends[0][3]
-    assert "delivered prompt to existing workspace daemon-slug" in err
+    assert "queued prompt to existing workspace daemon-slug" in err
 
 
 @pytest.mark.covers("spawn.name-match-at-worktree~1")
@@ -3392,3 +3452,20 @@ def test_succeeded_spawn_leaves_the_result_file_empty(
     code, _out, err = spawn_main(["fresh-branch", "--repo", "testrepo"])
     assert code == 0, err
     assert result.read_text() == ""
+
+
+@pytest.mark.covers("spawn.seed-undelivered~1")
+def test_undelivered_task_body_exits_nonzero(spawn_main, monkeypatch, cockpit_repo):
+    import cockpit.spawn as spawn
+    from cockpit.lib.cmux import Launch
+
+    monkeypatch.setattr(
+        spawn, "split_for_launch", lambda *_a, **_k: Launch(None, ["body"])
+    )
+    monkeypatch.setattr(spawn, "launch_deliver_id", lambda *_a: None)
+    monkeypatch.setattr(spawn, "deliver_followup", lambda *_a, **_k: False)
+    code, _out, err = spawn_main(
+        ["--repo", "testrepo", "--branch", "khivi/undelivered"]
+    )
+    assert code == 1
+    assert "task not delivered" in err

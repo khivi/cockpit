@@ -1,13 +1,13 @@
 """cockpit — unified console entry point (`[project.scripts] cockpit`).
 
 A thin subcommand dispatcher over the per-feature modules. Each subcommand
-lazily imports only the module it needs, so the latency-sensitive render path
-(`cockpit starship <field>`, `cockpit statusline`) never pays to import the
+lazily imports only the module it needs, so the latency-sensitive paths
+(`cockpit mod <verb>`) never pay to import the
 heavy reconcile/spawn modules.
 
 Subcommands:
   watch                 long-running daemon (Textual TUI)
-  setup                 (re)install the statusLine config + Claude Code hooks/commands
+  setup                 (re)install the cockpit mod into ~/.claude/settings.json
   teardown              reverse setup's ~/.claude writes (run before brew uninstall)
   new    [args]         create a worktree + workspace
   close  [args]         queue a worktree + workspace teardown for the daemon
@@ -20,9 +20,9 @@ Subcommands:
   config tickets [args] print the cwd repo's resolved ticket provider + scope
 
 Config-invoked shims — dispatched exactly like the above, but never typed:
-  statusline            Claude Code statusLine shim (reads stdin → renders)
-  starship <field>      starship field printer / `warm`
-  idle-pill <phase>     Claude Code hook shim → cmux idle pill (stop/prompt/…)
+  mod <verb>            the cockpit mod's calls (stash/stop/state/footer/dir)
+  statusline, idle-pill, seed, starship
+                        retired; exit 0 so a pre-mod settings.json stays quiet
 """
 
 from __future__ import annotations
@@ -47,17 +47,19 @@ _SUBCOMMANDS = (
     "config",
 )
 
-# Named as literal command strings inside ~/.claude/settings.json and
-# ~/.config/starship.toml by `cockpit setup`, so those spellings outlive any
-# rename here (`_COCKPIT_HOOK_CMD_RE` still matches a retired `statusline` hook
-# to sweep older installs). Kept out of `_SUBCOMMANDS` so the usage line lists
-# only what a human types; dispatch treats both tuples identically.
+# Called by the mod, a pre-mod settings.json, or a retired starship.toml, so
+# those spellings outlive any rename here. Kept out of `_SUBCOMMANDS` so the
+# usage line lists only what a human types; dispatch treats both tuples alike.
 _SHIM_SUBCOMMANDS = (
+    "mod",
     "statusline",
     "starship",
     "idle-pill",
     "seed",
 )
+# Until the next major release: the window between `brew upgrade` and the
+# migration that `watch`/`setup` run leaves the old statusLine and hooks live.
+_RETIRED_SHIMS = ("statusline", "idle-pill", "seed", "starship")
 
 
 def _usage() -> str:
@@ -74,7 +76,7 @@ def parsers() -> dict[str, argparse.ArgumentParser | None]:
     Read by `scripts/check_doc_cli_drift.py`. Imports every subcommand module,
     so it stays off the dispatch path.
     """
-    from cockpit import broadcast, close, config_cmd, diff, ports_cmd, spawn
+    from cockpit import broadcast, close, config_cmd, diff, mod_cmd, ports_cmd, spawn
     from cockpit import cockpit as daemon
     from cockpit.lib import nudge_cli
 
@@ -89,6 +91,7 @@ def parsers() -> dict[str, argparse.ArgumentParser | None]:
         "broadcast": broadcast.build_parser(),
         "ports": ports_cmd.build_parser(),
         "config": config_cmd.build_parser(),
+        "mod": mod_cmd.build_parser(),
     }
     for sub in (*_SUBCOMMANDS, *_SHIM_SUBCOMMANDS):
         table.setdefault(sub, None)
@@ -118,8 +121,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return daemon_main([f"--{sub}", *rest])
 
-    # statusline + starship are the hot render path — route straight to the
-    # leaf module, skipping the daemon preflight that setup/starship never run.
     if sub == "teardown":
         # No argparse here, so an ignored `--help` would run the uninstall.
         if rest in (["-h"], ["--help"]):
@@ -133,59 +134,12 @@ def main(argv: list[str] | None = None) -> int:
         teardown_claude_integration()
         return 0
 
-    if sub == "statusline":
-        from cockpit.statusline import main as statusline_main
+    if sub in _RETIRED_SHIMS:
+        return 0
+    if sub == "mod":
+        from cockpit.mod_cmd import main as mod_main
 
-        return statusline_main()
-    if sub == "starship":
-        from cockpit.starship import main as starship_main
-
-        return starship_main(["cockpit-starship", *rest])
-
-    # idle-pill is a Claude Code hook shim — exec the packaged shell script with
-    # the phase arg (stop/prompt). Kept off the render path and never fatal: a
-    # Claude hook must not break a session.
-    if sub == "idle-pill":
-        import os
-        from pathlib import Path
-
-        script = Path(__file__).resolve().parent / "hooks" / "cmux-idle-pill.sh"
-        if not script.exists():
-            print(f"cockpit: idle-pill script missing at {script}", file=sys.stderr)
-            return 0
-        # Run via `bash` rather than execv'ing the script directly: a wheel does
-        # not reliably preserve the file's exec bit, so relying on it would break
-        # the hook on a fresh brew install.
-        if rest[:1] == ["stop"]:
-            # The script's python runs with -I and cannot import cockpit, so the
-            # bg-tasks cell is written here. The payload is replayed on stdin from
-            # an unlinked file so bash still replaces this process: a child would
-            # outlive a hook timeout and write `idle=` late.
-            import tempfile
-
-            from cockpit.lib.claude import stash_bg_tasks
-
-            try:
-                payload = sys.stdin.buffer.read()
-            except OSError:
-                payload = b""
-            stash_bg_tasks(payload)
-            # A failed replay still execs: the script falls back on empty stdin.
-            try:
-                with tempfile.TemporaryFile() as replay:
-                    replay.write(payload)
-                    replay.seek(0)
-                    os.dup2(replay.fileno(), 0)
-            except OSError:
-                pass
-        os.execvp("bash", ["bash", str(script), *rest])  # noqa: S606
-        return 0  # type: ignore[unreachable]  # execvp replaces the process
-
-    # Run by the `/cockpit-seed` template's `!` injection, never typed.
-    if sub == "seed":
-        from cockpit.lib.seed_bodies import main as seed_main
-
-        return seed_main(rest)
+        return mod_main(rest)
 
     if sub == "close":
         from cockpit.close import main as close_main

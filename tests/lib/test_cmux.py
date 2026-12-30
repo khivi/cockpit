@@ -7,6 +7,7 @@ mapping from `decide_pills` output).
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -17,7 +18,7 @@ from unittest.mock import patch
 import pytest
 
 import cockpit.lib.cmux as cmux_mod
-from cockpit.lib import seed_bodies, seed_queue
+from cockpit.lib import deliver
 from cockpit.lib.cmux import (
     ACTIONABLE_KEYS,
     COCKPIT_KEY,
@@ -586,300 +587,122 @@ def test_spawn_workspace_cmux_polls_for_new_ref():
     assert ref == "workspace:2"
 
 
-# ── deliver_followup (two-send prompt_prefix flow) ───────────────────────────
+# ── deliver_followup / set_session_color (queued for the mod) ────────────────
+
+_UUID = "AAAA-1111"
 
 
-def test_deliver_followup_sends_text_then_enter_when_ready():
-    """Once claude reports a `claude_code=` state (TUI up), the body is typed
-    into the workspace and submitted with Enter."""
-    calls: list[tuple] = []
-
-    def fake_cmux(*args, **_kwargs):
-        calls.append(args)
-        if args[0] == "list-status":
-            return "claude_code=Idle icon=x color=#fff\n"
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        ok = deliver_followup("workspace:1", "the task body")
-
-    assert ok is True
-    send = next(c for c in calls if c[0] == "send")
-    assert "--workspace" in send and "workspace:1" in send
-    assert "the task body" in send
-    assert any(c[0] == "send-key" and "enter" in c for c in calls)
-
-
-@pytest.mark.covers("send.one-line~1")
-def test_deliver_followup_collapses_the_text_to_one_line():
-    """`cmux send` synthesizes keypresses, so a newline arrives as Enter — i.e.
-    submit. Un-normalized, "do X\ndo Y" submits "do X" as its own truncated
-    instruction and leaves "do Y" behind. `nudge_if_idle` collapses inside the
-    gate; this is the funnel for every send that does NOT go through it."""
-    calls: list[tuple] = []
-
-    def fake_cmux(*args, **_kwargs):
-        calls.append(args)
-        if args[0] == "list-status":
-            return "claude_code=Idle icon=x color=#fff\n"
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        assert deliver_followup("workspace:1", "rebase onto main\nthen force-push")
-
-    send = next(c for c in calls if c[0] == "send")
-    body = send[-1]
-    assert "\n" not in body
-    assert "rebase onto main" in body and "then force-push" in body
-    # One submission, not one per fragment.
-    assert sum(1 for c in calls if c[0] == "send-key") == 1
-
-
-def test_deliver_followup_polls_until_claude_boots():
-    """Keystrokes wait for the TUI: poll `list-status` until claude registers a
-    state, sleeping between polls, so the body isn't dropped mid-boot."""
-    statuses = iter(["", "", "claude_code=Running icon=x\n"])
-
-    def fake_cmux(*args, **_kwargs):
-        if args[0] == "list-status":
-            return next(statuses)
-        return ""
-
-    sleeps: list[float] = []
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.cmux.time.sleep", side_effect=sleeps.append),
-    ):
-        ok = deliver_followup("workspace:1", "body")
-
-    assert ok is True
-    assert len(sleeps) == 2  # slept after the first two not-ready polls
-
-
-def test_deliver_followup_send_failure_returns_false():
-    """A send failure (e.g. broken pipe) is logged, not raised."""
-
-    def fake_cmux(*args, **_kwargs):
-        if args[0] == "list-status":
-            return "claude_code=Idle\n"
-        if args[0] == "send":
-            raise RuntimeError("broken pipe")
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        assert deliver_followup("workspace:1", "body") is False
-
-
-def test_a_body_that_never_landed_is_queued_for_the_daemon_to_retry():
-    """Detecting the drop only turns a silent loss into a warning in
-    `spawn.log`, which nobody reads. The body goes to the queue so the fast tick
-    can re-deliver it through `nudge_if_idle`, which fires only when the session
-    provably accepts input — the condition missing when it was first typed."""
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(["❯ \n"])),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is False
-
-    pending = seed_queue.iter_pending()
-    assert [(r.ref, r.text) for _p, r in pending] == [("workspace:1", "do the thing")]
-
-
-def test_a_send_that_raised_is_queued_too():
-    """A dead socket is as undelivered as a dropped keystroke, and the workspace
-    usually outlives the blip."""
-
-    def fake_cmux(*args, **_kwargs):
-        if args[0] == "list-status":
-            return "claude_code=Idle\n"
-        if args[0] == "send":
-            raise RuntimeError("broken pipe")
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        assert deliver_followup("workspace:1", "body") is False
-
-    assert [r.ref for _p, r in seed_queue.iter_pending()] == ["workspace:1"]
-
-
-def test_a_failed_ENTER_is_not_queued_because_the_body_is_already_typed():
-    """The one failure that must NOT retry. The composer holds the body and only
-    the submit failed, so a re-delivery types a second copy in front of it and
-    submits both — the text is on screen where the user can press Enter."""
-
-    def fake_cmux(*args, **_kwargs):
-        if args[0] == "list-status":
-            return "claude_code=Idle\n"
-        if args[0] == "send-key":
-            raise RuntimeError("socket gone")
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        assert deliver_followup("workspace:1", "body") is False
-
-    assert seed_queue.iter_pending() == []
-
-
-def test_a_delivered_body_queues_nothing():
-    """The queue is a failure path only — a marker written on success would be
-    re-delivered as a duplicate on the next tick."""
-    with (
-        patch(
-            "cockpit.lib.cmux.cmux",
-            side_effect=_followup_cmux(["❯ \n", "❯ do the thing\n"]),
-        ),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is True
-
-    assert seed_queue.iter_pending() == []
-
-
-def test_deliver_followup_enter_failure_returns_false():
-    """The submit is its own round-trip now that the body is confirmed between
-    the two, so a `send-key` that fails after a `send` that worked is its own
-    path — the text sits in the composer unsubmitted and the caller must hear
-    about it."""
-
-    def fake_cmux(*args, **_kwargs):
-        if args[0] == "list-status":
-            return "claude_code=Idle\n"
-        if args[0] == "send-key":
-            raise RuntimeError("socket gone")
-        return ""
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-    ):
-        assert deliver_followup("workspace:1", "body") is False
-
-
-def _followup_cmux(screens, calls=None):
-    """A `cmux` stub whose `read-screen` answers come from `screens`, an
-    iterable of successive screen dumps (the last one repeats)."""
-    remaining = list(screens)
+def _listing_cmux(calls=None, *, uuid=_UUID, ref="workspace:1"):
+    """A `cmux` stub whose workspace listing maps `ref` to `uuid`."""
 
     def fake_cmux(*args, **_kwargs):
         if calls is not None:
             calls.append(args)
+        if args[:2] == ("rpc", "workspace.list"):
+            return json.dumps({"workspaces": [{"ref": ref, "id": uuid}]})
         if args[0] == "list-status":
             return "claude_code=Idle icon=x color=#fff\n"
-        if args[0] == "read-screen":
-            return remaining.pop(0) if len(remaining) > 1 else remaining[0]
         return ""
 
     return fake_cmux
 
 
-def test_deliver_followup_submits_only_after_the_body_shows_in_the_composer():
-    """Enter is pressed against a composer confirmed to hold the body, never on
-    faith. `_claude_ready` is true seconds before Claude Code takes input, so a
-    send that exits 0 is not evidence of delivery."""
-    calls: list[tuple] = []
-    # Blank composer before the send, body echoed after it.
-    screens = ["❯ \n", "❯ do the thing\n"]
+def _queued(uuid=_UUID):
+    from cockpit.lib import deliver
 
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(screens, calls)),
+    return [json.loads(p.read_text()) for p in deliver.entries(uuid)]
+
+
+def _on_cmux(stub):
+    return (
+        patch("cockpit.lib.cmux.cmux", side_effect=stub),
         patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
         patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is True
-
-    verbs = [c[0] for c in calls]
-    assert verbs.count("send") == 1
-    assert verbs.count("send-key") == 1
-    # The confirming read comes between the typing and the submit.
-    assert verbs.index("read-screen", verbs.index("send")) < verbs.index("send-key")
+    )
 
 
-@pytest.mark.covers("spawn.seed-enter~1")
-@pytest.mark.covers("spawn.seed-budget~1")
-def test_deliver_followup_retries_a_body_that_never_lands_then_refuses_to_submit():
-    """A body the composer never echoes is re-typed, and if it still never
-    appears the delivery is reported instead of submitted — pressing Enter on
-    an unconfirmed composer is what silently lost the prompt, and it would also
-    submit whatever the retry stacked up."""
+@pytest.mark.covers("deliver.nudge-waits-idle~1")
+def test_deliver_followup_queues_the_whole_body_on_cmux():
     calls: list[tuple] = []
-    printed: list[str] = []
-
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(["❯ \n"], calls)),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-        patch("builtins.print", side_effect=lambda *a, **_k: printed.append(str(a[0]))),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is False
-
-    verbs = [c[0] for c in calls]
-    assert verbs.count("send") == 2  # _FOLLOWUP_SEND_ATTEMPTS
-    assert "send-key" not in verbs
-    assert any("never reached the composer" in p for p in printed)
+    a, b, c = _on_cmux(_listing_cmux(calls))
+    with a, b, c:
+        assert deliver_followup("workspace:1", "line one\nline two") is True
+    [entry] = _queued()
+    assert entry["text"] == "line one\nline two"
+    assert entry["wait_idle"] is False
+    assert not [c for c in calls if c[0] in ("send", "send-key")]
 
 
-def test_deliver_followup_sends_unverified_when_the_screen_cannot_be_read():
-    """An unreadable screen is not evidence of a dropped send. limux has no
-    `read-screen` at all, so verification fails OPEN to the single send rather
-    than refusing every delivery on a backend that can never confirm one."""
+@pytest.mark.covers("deliver.nudge-waits-idle~1")
+def test_nudge_queues_its_entry_with_wait_idle_on_cmux():
+    """The daemon's idle gate can be stale by the time the mod polls, so the
+    mod must hold a nudge until the session is idle itself."""
     calls: list[tuple] = []
+    a, b, c = _on_cmux(_listing_cmux(calls))
+    with a, b, c:
+        assert nudge_if_idle("workspace:1", "fix CI", tag="t") is True
+    [entry] = _queued()
+    assert entry["text"] == "fix CI"
+    assert entry["wait_idle"] is True
 
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux([""], calls)),
+
+def test_deliver_followup_queues_nothing_for_an_unknown_ref():
+    a, b, c = _on_cmux(_listing_cmux(ref="workspace:9"))
+    with a, b, c:
+        assert deliver_followup("workspace:1", "body") is False
+    assert _queued() == []
+
+
+def _on_limux(stub):
+    return (
+        patch("cockpit.lib.cmux.cmux", side_effect=stub),
         patch("cockpit.lib.tool.resolve_tool", return_value="limux"),
         patch("cockpit.lib.tool.is_cmux", return_value=False),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is True
-
-    verbs = [c[0] for c in calls]
-    assert verbs.count("send") == 1
-    assert verbs.count("send-key") == 1
-    assert "read-screen" not in verbs
+    )
 
 
-def test_deliver_followup_skips_verification_when_the_body_is_already_on_screen():
-    """Re-delivering a prompt a session already received leaves it in
-    scrollback, so an echo match would prove nothing about THIS send. The
-    ambiguity fails open to one unverified send, not to a retry loop."""
+def test_workspace_uuid_on_limux_is_the_ref_suffix():
+    with patch("cockpit.lib.tool.resolve_tool", return_value="limux"):
+        assert cmux_mod.workspace_uuid("workspace:AAAA-1111") == "AAAA-1111"
+        assert cmux_mod.workspace_uuid("AAAA-1111") == "AAAA-1111"
+
+
+def test_deliver_followup_queues_the_whole_body_on_limux():
     calls: list[tuple] = []
-    screens = ["❯ \n⏺ earlier: do the thing\n"]
+    a, b, c = _on_limux(lambda *a, **_k: calls.append(a))
+    with a, b, c:
+        assert deliver_followup(f"workspace:{_UUID}", "a\nb") is True
+    assert [e["text"] for e in _queued()] == ["a\nb"]
+    assert not any(c[0] in ("send", "send-key") for c in calls)
 
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(screens, calls)),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is True
 
-    verbs = [c[0] for c in calls]
-    assert verbs.count("send") == 1
-    assert verbs.count("send-key") == 1
-    # Only the pre-send probe — no post-send confirmation was attempted.
-    assert verbs.count("read-screen") == 1
+def test_deliver_followup_types_one_line_on_limux_without_the_mod():
+    calls: list[tuple] = []
+    a, b, c = _on_limux(lambda *a, **_k: calls.append(a))
+    with a, b, c, patch("cockpit.lib.cmux._mod_queue", return_value=False):
+        assert deliver_followup("workspace:1", "a\nb") is True
+    assert ("send", "--workspace", "workspace:1", "a b") in calls
+    assert ("send-key", "--workspace", "workspace:1", "enter") in calls
+
+
+@pytest.mark.covers("spawn.session-color~2")
+def test_set_session_color_queues_a_command_entry():
+    calls: list[tuple] = []
+    a, b, c = _on_cmux(_listing_cmux(calls))
+    with a, b, c:
+        cmux_mod.set_session_color("workspace:1", "Teal")
+    [entry] = _queued()
+    assert entry["text"] == "/color cyan"
+    assert not [c for c in calls if c[0] in ("send", "send-key")]
+
+
+@pytest.mark.parametrize("sidebar_color", [None, "", "Charcoal"])
+@pytest.mark.covers("spawn.session-color~2")
+def test_set_session_color_queues_nothing_without_a_matching_hue(sidebar_color):
+    a, b, c = _on_cmux(_listing_cmux())
+    with a, b, c:
+        cmux_mod.set_session_color("workspace:1", sidebar_color)
+    assert _queued() == []
 
 
 # ── rename_workspace_if_needed / reconcile_workspace_names ───────────────────
@@ -1034,10 +857,16 @@ def _close_against(listings: list[str]):
             return ""
         return remaining.pop(0) if len(remaining) > 1 else remaining[0]
 
+    # A fake clock that only sleeping advances, so a slow runner cannot hit the deadline.
+    clock = [0.0]
+
+    def fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+
     with (
         patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
-        patch("cockpit.lib.cmux.time.sleep"),
-        patch.object(cmux_mod, "_FORCE_CLOSE_TIMEOUT_SECONDS", 0.05),
+        patch("cockpit.lib.cmux.time.sleep", side_effect=fake_sleep),
+        patch("cockpit.lib.cmux.time.monotonic", side_effect=lambda: clock[0]),
     ):
         ok = cmux_close_workspace_best_effort("workspace:1")
     return ok, [c for c in calls if c[0] == "close-workspace"]
@@ -2119,13 +1948,13 @@ def test_fan_out_marker_survives_one_line_and_the_dry_print(capsys):
     assert FAN_OUT_MARKER + "reload skills" in out
 
 
-@pytest.mark.covers("send.one-line~1")
+@pytest.mark.covers("send.one-line~2")
 def test_one_line_collapses_real_newlines():
     assert one_line("first\nsecond") == "first second"
     assert one_line("a\r\nb") == "a b"
 
 
-@pytest.mark.covers("send.one-line~1")
+@pytest.mark.covers("send.one-line~2")
 def test_one_line_collapses_literal_backslash_escapes():
     r"""The two-character `\n` is what `cmux send` documents as Enter, so it is
     just as dangerous as a real newline — and far likelier, since it survives
@@ -2135,7 +1964,7 @@ def test_one_line_collapses_literal_backslash_escapes():
     assert one_line(r"a\tb") == "a b"
 
 
-@pytest.mark.covers("send.one-line~1")
+@pytest.mark.covers("send.one-line~2")
 def test_one_line_leaves_a_plain_message_untouched():
     assert one_line("fix CI") == "fix CI"
     assert one_line("/compact") == "/compact"
@@ -2821,21 +2650,37 @@ def _resumed_spawn(spawn, *args, **kw):
     return sw.call_args.args[2], deliver
 
 
-@pytest.mark.covers("spawn.resume~1")
+@pytest.mark.covers("spawn.resume~3")
 def test_spawn_pr_workspace_resumes_prior_conversation_without_seeding():
     cmd, deliver = _resumed_spawn(cmux_mod.spawn_pr_workspace, _pr(), _wt())
     assert cmd == "claude --continue"
     deliver.assert_not_called()
 
 
-@pytest.mark.covers("spawn.resume~1")
+@pytest.mark.covers("spawn.resume~3")
 def test_spawn_orphan_workspace_resumes_prior_conversation_without_seeding():
     cmd, deliver = _resumed_spawn(cmux_mod.spawn_orphan_workspace, _wt(), review=False)
     assert cmd == "claude --continue"
     deliver.assert_not_called()
 
 
-@pytest.mark.covers("spawn.resume~1")
+@pytest.mark.covers("spawn.resume~3")
+@pytest.mark.parametrize("orphan", [False, True])
+def test_resume_does_not_queue_the_session_prefix(monkeypatch, orphan):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: True)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr("cockpit.lib.prompts.prompt_prefix", lambda: "/setup")
+    if orphan:
+        cmd, deliver = _resumed_spawn(
+            cmux_mod.spawn_orphan_workspace, _wt(), review=False
+        )
+    else:
+        cmd, deliver = _resumed_spawn(cmux_mod.spawn_pr_workspace, _pr(), _wt())
+    assert cmd == "claude --continue"
+    deliver.assert_not_called()
+
+
+@pytest.mark.covers("spawn.resume~3")
 def test_spawn_workspaces_without_prior_conversation_seed_the_prompt():
     cases: list[tuple[Any, tuple, dict[str, Any]]] = [
         (cmux_mod.spawn_pr_workspace, (_pr(), _wt()), {}),
@@ -2864,7 +2709,7 @@ def _patched_pr_spawn(
     invocation in call order, so tests can assert both gating and ordering."""
     calls: list[tuple] = []
 
-    def _deliver(ref, text, *, cwd=None):
+    def _deliver(ref, text, *, tag="", deliver_id=None):
         calls.append(("deliver_followup", ref, text))
         return True
 
@@ -2933,7 +2778,7 @@ def _patched_orphan_spawn(
 ):
     calls: list[tuple] = []
 
-    def _deliver(ref, text, *, cwd=None):
+    def _deliver(ref, text, *, tag="", deliver_id=None):
         calls.append(("deliver_followup", ref, text))
         return True
 
@@ -3624,194 +3469,6 @@ def test_clear_pr_pills_clears_every_pr_pill_key():
     assert all(a[0] == "clear-status" for a in calls)
 
 
-# ── post-submit body check (the screen cannot see a long body) ───────────────
-
-
-def _delivered(text, submitted, capsys, cwd="/wt"):
-    """Run a successful `deliver_followup` whose transcript reports `submitted`,
-    and hand back what it printed."""
-    screens = ["❯ \n", f"❯ {text}\n"]
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(screens)),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-        patch(
-            "cockpit.lib.cmux.transcript.submitted_body", return_value=submitted
-        ) as probe,
-    ):
-        assert deliver_followup("workspace:1", text, cwd=Path(cwd)) is True
-    return capsys.readouterr().out, probe
-
-
-@pytest.mark.covers("spawn.seed-garbled~1")
-def test_a_garbled_body_is_reported_after_submission(capsys):
-    """The screen check confirms only the first 24 characters, so loss after
-    them is invisible to it — a live prompt lost two chunks from its middle
-    with its prefix intact and was submitted silently."""
-    sent = "You are starting a fresh task on branch dat-340. Rename the branch."
-    out, _ = _delivered(sent, "You are starting a fresh ame the branch.", capsys)
-    assert "garbled" in out
-    assert str(len(sent)) in out
-
-
-@pytest.mark.covers("spawn.seed-garbled~1")
-def test_an_intact_body_is_not_reported(capsys):
-    sent = "You are starting a fresh task on branch dat-340. Rename the branch."
-    out, _ = _delivered(sent, sent, capsys)
-    assert "garbled" not in out
-
-
-@pytest.mark.covers("spawn.seed-garbled~1")
-def test_an_absent_transcript_record_says_nothing(capsys):
-    """No record must never read as corruption: the transcript is appended
-    asynchronously, so "not there yet" and "arrived wrong" are different."""
-    out, _ = _delivered("do the thing", None, capsys)
-    assert "garbled" not in out
-
-
-@pytest.mark.covers("spawn.seed-garbled~1")
-def test_the_check_is_skipped_without_a_cwd(capsys):
-    """A caller with no worktree keeps byte-identical prior behaviour."""
-    screens = ["❯ \n", "❯ do the thing\n"]
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(screens)),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-        patch("cockpit.lib.cmux.transcript.submitted_body") as probe,
-    ):
-        assert deliver_followup("workspace:1", "do the thing") is True
-    probe.assert_not_called()
-    assert "garbled" not in capsys.readouterr().out
-
-
-@pytest.mark.covers("spawn.seed-garbled~1")
-def test_a_garbled_body_is_not_queued_for_retry(capsys):
-    """A garbled body still REACHED the session, so a retry stacks a second
-    prompt on a turn already acting on the first — the reason a failed Enter
-    is not queued either."""
-    sent = "You are starting a fresh task on branch dat-340. Rename the branch."
-    screens = ["❯ \n", f"❯ {sent}\n"]
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=_followup_cmux(screens)),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-        patch("cockpit.lib.cmux.transcript.submitted_body", return_value="garbage"),
-        patch("cockpit.lib.cmux.seed_queue.enqueue") as enqueue,
-    ):
-        assert deliver_followup("workspace:1", sent, cwd=Path("/wt")) is True
-    enqueue.assert_not_called()
-
-
-# ── seed body by command token (`seed_bodies`) ───────────────────────────────
-
-
-def _echoing_cmux(calls, *, send_lands=True):
-    """A `cmux` stub whose composer shows whatever was last sent."""
-    composer = [""]
-
-    def fake_cmux(*args, **_kwargs):
-        calls.append(args)
-        if args[0] == "list-status":
-            return "claude_code=Idle icon=x color=#fff\n"
-        if args[0] == "send" and send_lands:
-            composer[0] = args[-1]
-        if args[0] == "read-screen":
-            return f"❯ {composer[0]}\n"
-        return ""
-
-    return fake_cmux
-
-
-def _install_seed_command():
-    seed_bodies.COMMAND_PATH.parent.mkdir(parents=True, exist_ok=True)
-    seed_bodies.COMMAND_PATH.write_text("x")
-
-
-def _deliver_with(stub, text, **kwargs):
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=stub),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        return deliver_followup("workspace:1", text, **kwargs)
-
-
-@pytest.mark.covers("spawn.seed-token~1")
-def test_with_the_template_installed_only_the_token_is_typed():
-    """The body travels by file, so the keystroke path carries a few dozen
-    characters and the body keeps the newlines `one_line` would flatten."""
-    _install_seed_command()
-    calls: list[tuple] = []
-    body = "You are starting a fresh task.\n\n- step one\n- step two"
-
-    assert _deliver_with(_echoing_cmux(calls), body) is True
-
-    sends = [c[-1] for c in calls if c[0] == "send"]
-    assert len(sends) == 1
-    assert sends[0].startswith("/cockpit-seed ")
-    seed_id = sends[0].removeprefix("/cockpit-seed ")
-    assert seed_bodies.read(seed_id) == body
-    assert any(c[0] == "send-key" and "enter" in c for c in calls)
-
-
-@pytest.mark.covers("spawn.seed-token~1")
-def test_without_the_template_the_body_is_typed_as_before():
-    """A user who upgraded without re-running `cockpit setup` would get
-    "Unknown command" for a token, losing the body silently."""
-    calls: list[tuple] = []
-    assert _deliver_with(_echoing_cmux(calls), "do X\ndo Y") is True
-    sends = [c[-1] for c in calls if c[0] == "send"]
-    assert sends == ["do X do Y"]
-    assert not list(seed_bodies.STATE_DIR.glob("*.txt"))
-
-
-@pytest.mark.covers("spawn.seed-token~1")
-def test_an_unwritable_store_falls_back_to_typing_the_body(tmp_path):
-    _install_seed_command()
-    blocker = tmp_path / "blocker"
-    blocker.write_text("")
-    seed_bodies.STATE_DIR = blocker / "seed-bodies"
-    calls: list[tuple] = []
-    assert _deliver_with(_echoing_cmux(calls), "do the thing") is True
-    assert [c[-1] for c in calls if c[0] == "send"] == ["do the thing"]
-
-
-@pytest.mark.covers("spawn.seed-token~1")
-def test_an_undelivered_token_is_what_gets_queued():
-    """The retry re-sends the token through `nudge_if_idle`; the body file is
-    still there because a read never consumes it."""
-    _install_seed_command()
-    calls: list[tuple] = []
-    assert _deliver_with(_echoing_cmux(calls, send_lands=False), "a body") is False
-
-    [(_p, req)] = seed_queue.iter_pending()
-    assert req.text.startswith("/cockpit-seed ")
-    assert seed_bodies.read(req.text.removeprefix("/cockpit-seed ")) == "a body"
-
-
-@pytest.mark.covers("spawn.seed-garbled~1", "spawn.seed-token~1")
-def test_the_garble_check_compares_the_body_not_the_token(capsys):
-    """The transcript records the expanded body, so comparing it to the typed
-    token would report every token delivery as garbled."""
-    _install_seed_command()
-    body = "You are starting a fresh task on branch dat-340.\nRename it."
-    calls: list[tuple] = []
-    with patch(
-        "cockpit.lib.cmux.transcript.submitted_body", return_value=body + "\n"
-    ) as probe:
-        assert _deliver_with(_echoing_cmux(calls), body, cwd=Path("/wt")) is True
-    assert probe.call_args.args[1] == body[: cmux_mod._FOLLOWUP_ECHO_PREFIX_CHARS]
-    assert "garbled" not in capsys.readouterr().out
-
-    with patch("cockpit.lib.cmux.transcript.submitted_body", return_value=body[:30]):
-        assert _deliver_with(_echoing_cmux(calls), body, cwd=Path("/wt")) is True
-    assert "garbled" in capsys.readouterr().out
-
-
 @pytest.mark.parametrize(
     ("reason", "pending"),
     [
@@ -3964,37 +3621,6 @@ def test_spawn_orphan_workspace_confines_only_when_told_the_head_is_foreign(revi
     assert ("--setting-sources user" in cmd) is review
 
 
-# ── set_session_color (`/color` from the repo's sidebar_color) ───────────────
-
-
-def _color_with(stub, sidebar_color):
-    with (
-        patch("cockpit.lib.cmux.cmux", side_effect=stub),
-        patch("cockpit.lib.tool.resolve_tool", return_value="cmux"),
-        patch("cockpit.lib.tool.is_cmux", return_value=True),
-        patch("cockpit.lib.cmux.time.sleep"),
-    ):
-        cmux_mod.set_session_color("workspace:1", sidebar_color)
-
-
-@pytest.mark.covers("spawn.session-color~1")
-def test_set_session_color_types_the_command_even_with_the_seed_template():
-    """A `/cockpit-seed` token would expand `/color` as model text, not run it."""
-    _install_seed_command()
-    calls: list[tuple] = []
-    _color_with(_echoing_cmux(calls), "Teal")
-    assert [c[-1] for c in calls if c[0] == "send"] == ["/color cyan"]
-    assert sum(c[0] == "send-key" and "enter" in c for c in calls) == 2
-
-
-@pytest.mark.parametrize("sidebar_color", [None, "", "Charcoal"])
-@pytest.mark.covers("spawn.session-color~1")
-def test_set_session_color_sends_nothing_without_a_matching_hue(sidebar_color):
-    calls: list[tuple] = []
-    _color_with(_echoing_cmux(calls), sidebar_color)
-    assert calls == []
-
-
 @pytest.mark.parametrize(
     "spawn,args,kw",
     [
@@ -4014,6 +3640,41 @@ def test_spawn_workspaces_color_the_session_before_the_followup(spawn, args, kw)
         spawn(*args, strip_env=(), deny=(), sidebar_color="Blue", **kw)
     texts = [c.args[1] for c in deliver.call_args_list]
     assert texts == ["/color blue", "task"]
+
+
+@pytest.mark.covers("spawn.cmux-seed-order~2")
+@pytest.mark.parametrize(
+    ("backend", "launched", "queued"),
+    [
+        ("cmux", False, ["/color blue", "/prefix", "task"]),
+        ("limux", False, ["/color blue", "/prefix", "task"]),
+        ("none", True, ["/color blue", "task"]),
+    ],
+)
+@pytest.mark.parametrize(
+    "spawn,args,kw",
+    [
+        (cmux_mod.spawn_pr_workspace, (_pr(), _wt()), {}),
+        (cmux_mod.spawn_orphan_workspace, (_wt(),), {"review": False}),
+    ],
+)
+def test_cmux_spawns_queue_the_prefix_instead_of_launching_with_it(
+    spawn, args, kw, backend, launched, queued
+):
+    with (
+        patch.object(cmux_mod.tool, "resolve_tool", return_value=backend),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/prefix", "task")),
+        patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n") as sw,
+        patch("cockpit.lib.cmux.deliver_followup") as deliver,
+        patch("cockpit.lib.cmux.cmux"),
+        patch("cockpit.lib.cmux.launch_deliver_id", return_value=None),
+        patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
+    ):
+        spawn(*args, strip_env=(), deny=(), sidebar_color="Blue", **kw)
+    assert ("/prefix" in sw.call_args.args[2]) is launched
+    assert [c.args[1] for c in deliver.call_args_list] == queued
 
 
 @pytest.mark.covers("spawn.auto-prompt-off~3")
@@ -4103,3 +3764,230 @@ def test_latest_answers_is_none_when_cmux_cannot_be_read(replies):
 def test_latest_answers_is_none_off_cmux_and_empty_when_nothing_answered():
     assert _answers_with({}, is_cmux=False) is None
     assert _answers_with({"list-notifications": "[]", "rpc": "{}"}) == {}
+
+
+def test_cmux_nudge_resolves_workspace_uuid_once():
+    """The `delivery pending` check and the enqueue share one uuid lookup."""
+    with (
+        patch("cockpit.lib.cmux.cmux", return_value=_idle_status_lines()),
+        patch("cockpit.lib.cmux.tool.is_cmux", return_value=True),
+        patch("cockpit.lib.cmux.workspace_uuid", return_value="U-1") as uuid_of,
+        patch("cockpit.lib.cmux.deliver.entries", return_value=[]),
+        patch("cockpit.lib.cmux.deliver.enqueue", return_value="p") as enqueue,
+    ):
+        assert nudge_if_idle("workspace:1", "fix CI", tag="t") is True
+
+    uuid_of.assert_called_once_with("workspace:1")
+    assert enqueue.call_args.args[0] == "U-1"
+
+
+# ── spawn seeds queued whole, under the spawn id on limux ────────────────────
+
+_BIG_BODY = "".join(
+    f"line {i}\t\"double\" 'single' $HOME `tick` naïve – 日本語 ✓ \\n\n"
+    for i in range(300)
+)
+
+
+def _seed_spawn(tool_name, stub):
+    """Spawn a PR session with `/prefix` + `_BIG_BODY`; returns the launch command."""
+    launched: list[str] = []
+
+    def launch(_n, _p, cmd):
+        launched.append(cmd)
+        return "workspace:1"
+
+    with (
+        patch("cockpit.lib.cmux.cmux", side_effect=stub),
+        patch("cockpit.lib.tool.resolve_tool", return_value=tool_name),
+        patch("cockpit.lib.cmux.transcript.has_conversation", return_value=False),
+        patch("cockpit.lib.cmux.build_pr_prompt", return_value="ignored"),
+        patch(
+            "cockpit.lib.cmux.split_prompt_prefix", return_value=("/prefix", _BIG_BODY)
+        ),
+        patch(
+            "cockpit.lib.cmux.spawn_workspace",
+            side_effect=launch,
+        ),
+        patch("cockpit.lib.cmux.apply_pills", return_value=frozenset()),
+        patch("cockpit.lib.cmux.one_line", side_effect=AssertionError("typed")),
+    ):
+        cmux_mod.spawn_pr_workspace(
+            _pr(), _wt(), strip_env=("TOK",), deny=(), sidebar_color="Teal"
+        )
+    [cmd] = launched
+    return cmd
+
+
+@pytest.mark.covers("spawn.cmux-seed-order~2")
+def test_limux_spawn_queues_color_prefix_body_under_the_spawn_id():
+    calls: list[tuple] = []
+
+    def stub(*a, **_k):
+        calls.append(a)
+        return ""
+
+    cmd = _seed_spawn("limux", stub)
+
+    m = re.search(r"COCKPIT_DELIVER_ID='?([0-9a-f-]{36})'? claude$", cmd)
+    assert m, cmd
+    assert cmd.startswith("env -u 'TOK' ")
+    assert [e["text"] for e in _queued(m.group(1))] == [
+        "/color cyan",
+        "/prefix",
+        _BIG_BODY,
+    ]
+    assert not [c for c in calls if c[0] in ("send", "send-key")]
+
+
+@pytest.mark.covers("spawn.cmux-seed-order~2")
+def test_cmux_spawn_queues_a_big_body_unchanged_under_the_workspace_uuid():
+    calls: list[tuple] = []
+    cmd = _seed_spawn("cmux", _listing_cmux(calls))
+
+    assert cmd == "env -u 'TOK' claude"
+    assert [e["text"] for e in _queued()] == ["/color cyan", "/prefix", _BIG_BODY]
+    assert not [c for c in calls if c[0] in ("send", "send-key")]
+
+
+@pytest.mark.parametrize("backend", ["cmux", "limux"])
+@pytest.mark.covers("spawn.requires-mod~2")
+def test_daemon_spawns_without_the_mod_create_nothing_and_warn(
+    monkeypatch, capsys, backend
+):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: False)
+    monkeypatch.setattr(cmux_mod.tool, "resolve_tool", lambda: backend)
+    created: list[tuple] = []
+    monkeypatch.setattr(cmux_mod, "spawn_workspace", lambda *a, **k: created.append(a))
+    kw: dict[str, Any] = {"strip_env": (), "deny": ()}
+    assert cmux_mod.spawn_pr_workspace(_pr(), _wt(), **kw) is None
+    assert cmux_mod.spawn_orphan_workspace(_wt(), review=False, **kw) is None
+    assert created == []
+    assert capsys.readouterr().err.count("cockpit setup") == 2
+
+
+@pytest.mark.covers("spawn.requires-mod~2")
+def test_tool_none_does_not_need_the_mod(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: False)
+    monkeypatch.setattr(cmux_mod.tool, "resolve_tool", lambda: "none")
+    assert cmux_mod.mod_missing_for_spawn() is False
+
+
+@pytest.mark.covers("deliver.no-mod-ask~1")
+def test_queue_delivery_refuses_without_the_mod(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: False)
+    monkeypatch.setattr(cmux_mod, "workspace_uuid", lambda ref: "uuid-1")
+    assert cmux_mod.queue_delivery("workspace:1", "hi", tag="t", ttl=60) is False
+    assert not deliver.all_entries()
+
+
+@pytest.mark.covers("spawn.seed-undelivered~1")
+def test_launch_deliver_id_retries_the_uuid_lookup(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: True)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(cmux_mod.time, "sleep", lambda _s: None)
+    answers = iter([None, "uuid-1"])
+    monkeypatch.setattr(cmux_mod, "workspace_uuid", lambda _r: next(answers))
+    monkeypatch.setattr(cmux_mod, "_only_surface", lambda _u: None)
+    launch = cmux_mod.Launch(None, ["body"])
+    assert cmux_mod.launch_deliver_id("workspace:9", launch) == "uuid-1"
+
+
+@pytest.mark.covers("spawn.seed-undelivered~1")
+def test_launch_deliver_id_keys_on_the_one_surface(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: True)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(cmux_mod, "workspace_uuid", lambda _r: "ws-1")
+    listing = {"surfaces": [{"id": "sf-1"}]}
+    monkeypatch.setattr(cmux_mod, "cmux", lambda *_a, **_k: json.dumps(listing))
+    launch = cmux_mod.Launch(None, ["body"])
+    assert cmux_mod.launch_deliver_id("workspace:9", launch) == "ws-1/sf-1"
+    # Two surfaces, or an unreadable listing: the bare workspace queue.
+    listing["surfaces"].append({"id": "sf-2"})
+    assert cmux_mod.launch_deliver_id("workspace:9", launch) == "ws-1"
+    monkeypatch.setattr(cmux_mod, "cmux", lambda *_a, **_k: "not json")
+    assert cmux_mod.launch_deliver_id("workspace:9", launch) == "ws-1"
+
+
+@pytest.mark.covers("spawn.seed-undelivered~1")
+def test_launch_deliver_id_gives_up_after_the_retries(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: True)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(cmux_mod.time, "sleep", lambda _s: None)
+    calls = []
+    monkeypatch.setattr(cmux_mod, "workspace_uuid", lambda r: calls.append(r))
+    assert (
+        cmux_mod.launch_deliver_id("workspace:9", cmux_mod.Launch(None, ["b"])) is None
+    )
+    assert len(calls) == 5
+
+
+@pytest.mark.parametrize(
+    ("backend", "mod", "deliver_id", "limux", "want"),
+    [
+        ("cmux", True, None, False, "u-1"),
+        ("cmux", False, None, False, None),
+        ("cmux", False, "d", False, "d"),
+        ("limux", True, None, False, None),
+        ("limux", True, None, True, "ref-1"),
+        ("limux", False, None, True, None),
+        ("limux", True, "d", False, "d"),
+    ],
+)
+def test_route_picks_queue_key_or_typed(
+    monkeypatch, backend, mod, deliver_id, limux, want
+):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: mod)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: backend == "cmux")
+    monkeypatch.setattr(cmux_mod.tool, "is_limux", lambda: backend == "limux")
+    monkeypatch.setattr(
+        cmux_mod, "workspace_uuid", lambda ref: "u-1" if backend == "cmux" else "ref-1"
+    )
+    assert cmux_mod._route("workspace:1", deliver_id, limux=limux) == want
+
+
+def test_route_cmux_lookup_failure_is_queued_not_typed(monkeypatch):
+    monkeypatch.setattr(cmux_mod, "_mod_queue", lambda: True)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(cmux_mod, "workspace_uuid", lambda ref: None)
+    assert cmux_mod._route("workspace:1") == ""
+
+
+@pytest.mark.covers("spawn.seed-undelivered~1")
+@pytest.mark.parametrize("orphan", [False, True])
+@pytest.mark.parametrize("delivered", [True, False])
+def test_daemon_spawn_queues_under_the_launch_key_and_warns_on_a_lost_seed(
+    monkeypatch, capsys, orphan, delivered
+):
+    monkeypatch.setattr(
+        cmux_mod, "split_for_launch", lambda *_a, **_k: cmux_mod.Launch(None, ["body"])
+    )
+    monkeypatch.setattr(cmux_mod, "launch_deliver_id", lambda _r, _l: "ws-1/sf-1")
+    seen: list[tuple] = []
+
+    def _followup(ref, text, *, tag="", deliver_id=None):
+        seen.append(("seed", text, deliver_id))
+        return delivered
+
+    monkeypatch.setattr(cmux_mod, "deliver_followup", _followup)
+    monkeypatch.setattr(
+        cmux_mod,
+        "set_session_color",
+        lambda ref, color, *, deliver_id=None: seen.append(("color", deliver_id)),
+    )
+    with (
+        patch("cockpit.lib.cmux.spawn_workspace", return_value="workspace:n"),
+        patch("cockpit.lib.cmux.apply_pills"),
+        patch("cockpit.lib.cmux._set_status"),
+        patch("cockpit.lib.cmux.apply_wip_pill"),
+    ):
+        if orphan:
+            cmux_mod.spawn_orphan_workspace(
+                _wt(), strip_env=(), deny=(), review=False, sidebar_color="blue"
+            )
+        else:
+            cmux_mod.spawn_pr_workspace(
+                _pr(), _wt(), strip_env=(), deny=(), sidebar_color="blue"
+            )
+    assert seen == [("color", "ws-1/sf-1"), ("seed", "body", "ws-1/sf-1")]
+    assert ("seed not delivered" in capsys.readouterr().err) is (not delivered)

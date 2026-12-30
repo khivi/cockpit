@@ -37,11 +37,10 @@ A plain-text message goes out behind `cmux.FAN_OUT_MARKER`, so a receiving
 session knows not to relay it; a slash command goes out verbatim.
 
 This module writes no cache cell, pill, `pill_state` or config. Under
-`--worktree` a ref refused only as busy (`rest_pending`) is handed to
-`ask_queue`, so the daemon delivers it once the session is at rest, exactly as
-for `a`. That is what lets one agent hand a line to a sibling's session. The
-wider scopes still print skips and forget them: one marker per ref means a
-fan-out would overwrite any `a` line already queued there.
+`--worktree` a ref refused only as busy (`rest_pending`) is queued past the
+gate (`cmux.queue_delivery`), and the mod submits it once the session is
+idle, exactly as for `a`. That is what lets one agent hand a line to a
+sibling's session. The wider scopes still print skips and forget them.
 """
 
 from __future__ import annotations
@@ -51,17 +50,18 @@ import os
 import sys
 from pathlib import Path
 
-from cockpit.lib import ask_queue
 from cockpit.lib.cmux import (
     CmuxUnavailable,
     fan_out_text,
     nudge_if_idle,
+    queue_delivery,
     refs_at,
     rest_pending,
     skip_summary,
     workspace_cwds,
 )
 from cockpit.lib.config import load_config
+from cockpit.lib.deliver import ASK_TTL
 from cockpit.lib.git import repo_worktree_paths, worktrees
 
 
@@ -178,7 +178,14 @@ def main(argv: list[str] | None = None) -> int:
     sent = sum(
         1
         for ref in refs
-        if nudge_if_idle(ref, text, dry=args.dry, tag="broadcast", skips=skips)
+        if nudge_if_idle(
+            ref,
+            text,
+            dry=args.dry,
+            tag="broadcast",
+            skips=skips,
+            ttl=ASK_TTL,
+        )
     )
 
     queued = []
@@ -187,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             ref
             for ref, reason in sorted(skips.items())
             if rest_pending(reason)
-            and ask_queue.enqueue(ref, text, str(target)) is not None
+            and queue_delivery(ref, text, tag="broadcast", ttl=ASK_TTL, wait_idle=True)
         ]
         for ref in queued:
             del skips[ref]
@@ -200,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             f"workspace(s){scope} would receive it"
         )
     else:
-        print(f"cockpit broadcast: sent to {sent}/{len(refs)} workspace(s){scope}")
+        print(f"cockpit broadcast: queued for {sent}/{len(refs)} workspace(s){scope}")
     if queued:
         print(f"  queued until idle ({len(queued)}): {', '.join(queued)}")
     _print_skips(skips, retry=not args.dry)

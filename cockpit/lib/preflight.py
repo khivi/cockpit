@@ -2,7 +2,6 @@
 
 Hard-fails (sys.exit(2)) on missing required binaries:
   - `gh`, `git` — always
-  - `cship`, `starship` — when `use_cship: true`
 
 Soft-warns (stderr only) on missing optional backend:
   - `cmux` / `limux` — drops cockpit into cache-only mode
@@ -15,6 +14,7 @@ the daemon needs.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,7 +27,6 @@ from .config import COCKPIT_HOME, COCKPIT_RUNTIME_DIR
 from .tool import resolve_tool
 
 REQUIRED_BINARIES = ("gh", "git")
-CSHIP_BINARIES = ("cship", "starship")
 
 
 def _die(msg: str) -> NoReturn:
@@ -38,7 +37,7 @@ def _die(msg: str) -> NoReturn:
 def _validate_sidebar_colors(cfg: dict) -> None:
     """Hard-fail on a repo `sidebar_color` that isn't a cmux color name.
 
-    The field is cosmetic, but a typo is caught here (like the use_cship gate)
+    The field is cosmetic, but a typo is caught here (like the `gh`/`git` gate)
     so it surfaces at daemon start with the valid set listed — rather than as a
     silent no-tint discovered cycles later. cmux is imported lazily to keep
     preflight's import graph to the stdlib + leaf colors/tool modules.
@@ -499,21 +498,91 @@ def _validate_ticket_close_on_merge(cfg: dict) -> None:
 def _warn_cockpit_not_on_path() -> None:
     """Soft-warn when the `cockpit` console script isn't on PATH.
 
-    The daemon itself runs fine via `python -m cockpit.cli`, and the seeded
-    statusline/starship commands use the interpreter + module dispatch — but the
-    Claude Code hooks (`cockpit setup` writes) and `cockpit new`/`cockpit close`
-    invoke the bare `cockpit` console script, which needs it on PATH. Warn once
-    at start so a missing install surfaces here, not as an opaque
-    command-not-found later.
+    The daemon runs via `python -m cockpit.cli`, and the mod uses the pinned
+    `COCKPIT_ARGV`, but it falls back to the bare `cockpit` console script when
+    that is unset, as do the prompts the mod submits. Warn once at start so a
+    missing install surfaces here, not as an opaque command-not-found later.
     """
     if shutil.which("cockpit") is None:
         print(
             f"{yellow('cockpit:')} the `cockpit` command is not on PATH. The "
-            "daemon runs, but the Claude Code hooks invoke it directly. "
+            "daemon runs, but the cockpit mod falls back to it. "
             "Install with `brew install khivi/cockpit/cockpit`.",
             file=sys.stderr,
             flush=True,
         )
+
+
+CLAUDE_FLOOR = (2, 1, 352)
+_CLAUDE_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
+
+
+def _warn_claude_floor() -> None:
+    """Soft-warn when Claude Code is missing or older than the mod needs.
+
+    Never fatal: the daemon works without the mod, only the footer, pills and
+    deliveries go. One warning covers missing, slow, failing and unparsable.
+    """
+    floor = ".".join(map(str, CLAUDE_FLOOR))
+    try:
+        proc = subprocess.run(
+            ["claude", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        m = (
+            _CLAUDE_VERSION_RE.match(proc.stdout.strip())
+            if proc.returncode == 0
+            else None
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        m = None
+    if m is not None and tuple(int(g) for g in m.groups()) >= CLAUDE_FLOOR:
+        return
+    found = f"found {m.group(0)}" if m else "could not read `claude --version`"
+    print(
+        f"{yellow('cockpit:')} the cockpit mod needs Claude Code {floor} or newer "
+        f"({found}). Without it there is no footer, no idle pills and no "
+        "delivery to sessions.",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+_RETIRED_KEYS: dict[str, str] = {
+    "use_cship": "`use_cship` is retired and ignored: the cockpit mod draws the footer. "
+    "Remove it from config.json.",
+}
+
+
+def _warn_retired_keys(cfg: dict) -> None:
+    for key, message in _RETIRED_KEYS.items():
+        if key in cfg:
+            print(f"{yellow('cockpit:')} {message}", file=sys.stderr, flush=True)
+
+
+_RETIRED_FOOTER_CONFIGS: dict[str, str] = {
+    "cship.toml": "still calls cockpit, which no longer feeds cship. "
+    "Delete it if nothing else uses cship.",
+    "starship.toml": "still calls `cockpit starship`, which now prints nothing. "
+    "Remove those modules.",
+}
+
+
+def _warn_retired_footer_configs() -> None:
+    """Point at a pre-mod cship.toml or starship.toml; never edit either. Only a
+    file naming cockpit counts, so a cship or starship user of their own is not nagged."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    for name, message in _RETIRED_FOOTER_CONFIGS.items():
+        path = base / name
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if "cockpit" in text:
+            print(f"{yellow('cockpit:')} {path} {message}", file=sys.stderr, flush=True)
 
 
 _CONFLICT_MARKERS = ("conflicted copy", ".sync-conflict-")
@@ -527,7 +596,7 @@ def _warn_sync_conflicts() -> None:
     nothing about two machines editing the same synced file: Dropbox resolves
     that by renaming one side to `config (conflicted copy 2026-08-25).json` and
     keeping the other. Nothing reads the renamed file, so an edit — a repo you
-    registered, a `use_cship` opt-in, a theme — is silently gone, and the only
+    registered, a nudge default, a theme — is silently gone, and the only
     visible symptom is a setting that "didn't take".
 
     Cockpit cannot prevent this (the resolution happens outside the process,
@@ -822,6 +891,10 @@ def preflight(cfg: dict, *, for_setup: bool = False) -> None:
 
     _warn_cockpit_not_on_path()
 
+    _warn_claude_floor()
+    _warn_retired_keys(cfg)
+    _warn_retired_footer_configs()
+
     validate_config(cfg)
     _warn_sync_conflicts()
     _warn_legacy_runtime_state()
@@ -833,7 +906,7 @@ def preflight(cfg: dict, *, for_setup: bool = False) -> None:
             print(
                 f"{yellow('cockpit:')} cmux not found — using limux. "
                 "Side panel disabled (limux lacks pill support); "
-                "footer/statusline and slash commands work. "
+                "the footer and slash commands work. "
                 "Set 'tool': 'cmux' in config to require cmux instead.",
                 file=sys.stderr,
                 flush=True,
@@ -853,24 +926,8 @@ def preflight(cfg: dict, *, for_setup: bool = False) -> None:
 
 
 def preflight_daemon_checks(cfg: dict) -> None:
-    """Checks `cockpit setup` skips: it may be about to install cship/starship
-    or the backend. `main` reruns them alone after setup, so the shared
-    warnings in `preflight` are not repeated."""
-    if cfg.get("use_cship"):
-        _cship_install = {
-            "cship": "curl -fsSL https://cship.dev/install.sh | bash  (macOS + Linux)",
-            "starship": "https://starship.rs",
-        }
-        for binary in CSHIP_BINARIES:
-            if shutil.which(binary) is None:
-                _die(
-                    f"use_cship=true but `{binary}` is not on PATH. "
-                    f"Install it — {_cship_install.get(binary, binary)} — "
-                    "or turn the footer off with `cockpit setup --reset`, "
-                    "which clears the statusLine too (a hand-edit to "
-                    "use_cship=false leaves it wired to a shim that needs "
-                    "cship)."
-                )
-
+    """Checks `cockpit setup` skips: it may be about to install the backend.
+    `main` reruns them alone after setup, so the shared warnings in `preflight`
+    are not repeated."""
     _warn_unauthenticated_hosts(cfg)
     _validate_workspace_backend()

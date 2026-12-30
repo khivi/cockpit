@@ -8,21 +8,19 @@ Two cache directories, both owned by this module:
 
 2. `$TMPDIR/cockpit-cache/{stem}[-<sid>|-<cwd-slug>]` (referenced as
    `FLAT_CACHE_DIR`). Flat one-string-per-file payloads consumed by
-   `cockpit/starship.py`'s field printers under starship. Written by:
-   - `lib.claude.stash_from_stdin` (session-scoped: context, rate-limit,
+   `lib/footer.py`'s field printers (the mod's band). Written by:
+   - `mod_cmd.stash` (session-scoped: context, rate-limit,
      transcript-path, cost)
    - `write_worktree_cost_cache` (`cockpit.py` fast tick — folds those
      session-scoped `cost-<sid>` cells into one `wt-cost-<cwd>` cell per
      worktree, so the TUI reads a cell instead of source state)
    - `write_worktree_pr_cache` (`cockpit.py` daemon tick, from the PR data
      the daemon fetched — single source of truth for PR-derived fields)
-   - `refresh_pr_data` / `refresh_pr_checks` (the synchronous `warm`
-     prewarm: `cockpit/starship.py warm` → `warm_all`). Both re-derive
-     the flat-cache values from the daemon's per-PR JSON snapshot, so the
-     footer and cmux sidebar share one source.
+   - `republish_pr_caches_from_disk` and `restamp_pref` (re-derive the
+     flat-cache values from the daemon's per-PR JSON snapshot, so the footer
+     and cmux sidebar share one source).
 
-Flat layout exists because starship spawns 8 independent subprocesses per
-render and each one needs to read one cache cell in sub-millisecond time;
+Flat layout exists because each footer field is read separately and needs to read one cache cell in sub-millisecond time;
 parsing JSON in every subprocess is too expensive.
 """
 
@@ -103,16 +101,15 @@ def write_pr_cache(
     `pills` array so both cmux and footer read the same source of truth.
 
     `pref` is the daemon-resolved nudge mute/snooze state. Baked in as `muted`
-    and `snoozed` so `refresh_pr_data` (the `warm` prewarm) can republish the
+    and `snoozed` so `republish_pr_caches_from_disk` can republish the
     same snapshot into the `pr-muted` / `pr-snoozed` flat cells without
     re-reading `nudges`.
 
     `ticket` is the resolved delivery block — `{"tickets": [{"id", "state",
     "title", "url"}], "fetched_at": ts}` — for the tickets this PR delivers (from
     its provider footer: Linear/Jira/Trello/GitHub). Provider-neutral: stored
-    under the `ticket` key (`title` is the enrichment a statusline consumer like
-    cship reads; `url` is the ticket's web link, which three of the four
-    providers can only read out of the PR body — see `cycle._stamp_ticket_urls` —
+    under the `ticket` key (`title` is display text; `url` is the ticket's web link, which three of
+    the four providers can only read out of the PR body — see `cycle._stamp_ticket_urls` —
     so caching it is what lets a renderer link the cell without a `gh` call).
     Network-fetched like the PR itself, so it is cached here rather than
     recomputed every render. The daemon (cycle.py) decides when to refetch vs.
@@ -122,8 +119,8 @@ def write_pr_cache(
     PR whose head the worktree's HEAD has advanced past — see
     `cycle._is_reused_branch_merge`). It is the one place that signal is
     computed (the slow tick holds the worktree); every read path
-    (`find_pr_payload` consumers, `republish_pr_caches_from_disk`,
-    `refresh_pr_data`/`refresh_pr_checks`) trusts the persisted boolean rather
+    (`find_pr_payload` consumers, `republish_pr_caches_from_disk`)
+    trusts the persisted boolean rather
     than re-running `git`, so the fast tick and renderer paths stay
     `git`-free. `headRefOid` is stored alongside for debuggability.
 
@@ -132,7 +129,7 @@ def write_pr_cache(
     it is empty for self-authored PRs. The daemon makes that comparison once
     (it is the only place `self_user` is known) and bakes the result here so
     every flat-cell republish path (`republish_pr_caches_from_disk`,
-    `refresh_pr_data`) can populate the `pr-author` cell without re-resolving
+    `restamp_pref`) can populate the `pr-author` cell without re-resolving
     `self_user`.
     """
     ensure_state_dirs()
@@ -169,7 +166,7 @@ def write_pr_cache(
         "author": other_author,
         # The actionable issue category that warrants a nudge ("" when none) —
         # `PR.nudge_issue`, persisted so every flat-cell republish path
-        # (`republish_pr_caches_from_disk`, `refresh_pr_data`) can populate the
+        # (`republish_pr_caches_from_disk`, `restamp_pref`) can populate the
         # `pr-nudge` cell that drives the TUI 🔔 without recomputing the model's
         # issue logic (the daemon-is-sole-decider invariant).
         "nudge": pr.nudge_issue,
@@ -194,7 +191,7 @@ def restamp_pref(
     cycle had fetched every repo, which reads as a dropped keypress.
 
     Both fields have to move together. The pref file is the authority, but every
-    republish path (`refresh_pr_data`, `republish_pr_caches_from_disk`) reads the
+    republish path (`restamp_pref`, `republish_pr_caches_from_disk`) reads the
     payload's copy of it — so writing only the cells would have the next fast
     tick revert it 30s later.
 
@@ -270,9 +267,8 @@ def find_pr_payload_for_cwd(cwd: os.PathLike[str] | str, branch: str) -> dict | 
     Prefers the snapshot the daemon stamped with this exact worktree path, which
     is unambiguous even when several repos hold a worktree on `branch`. Falls
     back to a branch match among unstamped snapshots, written before the `cwd`
-    field existed (or by a `gh`-less prewarm that never saw a worktree) — a
-    payload from the wrong repo is still better than a blank card, and the next
-    slow tick overwrites it with a stamped one. A snapshot stamped with another
+    field existed. A payload from the wrong repo is still better than a blank
+    card, and the next slow tick overwrites it with a stamped one. A snapshot stamped with another
     worktree belongs to that worktree and is never served here.
 
     A stamp counts only while the worktree still holds the snapshot's branch.
@@ -393,7 +389,7 @@ def prune_closed_pr_caches(
     return pruned
 
 
-# ── flat-file render cache (read by starship field printers) ───────────────
+# ── flat-file render cache (read by the footer field printers) ───────────────
 
 
 # Per-user name and 0700: `gettempdir()` is a shared `/tmp` on Linux and under
@@ -614,7 +610,7 @@ def read_text(path: Path) -> str:
     """Best-effort read; returns empty string on any IO error.
 
     The one seam every flat-cell renderer goes through — the TUI's cells and
-    tooltips, and starship's field printers — so `strip_control` is applied
+    tooltips, and the footer's field printers — so `strip_control` is applied
     here rather than at each of them. Whitespace is stripped first, or a
     trailing newline would come back as a visible U+FFFD.
     """
@@ -647,14 +643,14 @@ def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
     `pr-num` cell, so all three rows rendered whichever repo's PR was written
     last, and `z` on any of them snoozed a PR number belonging to a different
     repo. Every cell is keyed by the worktree path instead, which is unique by
-    construction and is what each of the three renderers (TUI row, starship
+    construction and is what each of the three renderers (TUI row, mod
     footer, tooltip) already has in hand.
     """
     return _ensure_flat_cache_dir() / f"{stem}-{_cwd_key(cwd)}"
 
 
 # ── Per-worktree session cost ───────────────────────────────────────────────
-# `lib.claude.stash_from_stdin` writes one `cost-<sid>` cell per Claude Code
+# `mod_cmd.stash` writes one `cost-<sid>` cell per Claude Code
 # session, keyed by session id. The TUI is keyed by worktree path, so the two
 # need bridging — and the bridge is Claude Code's own project directory, whose
 # name is a lossy-but-deterministic *forward* slug of the session's cwd:
@@ -864,12 +860,12 @@ def _write_pr_flat_cells(
 
     `state` is already resolved (see `_resolve_state`). The `pr-checks` cell is
     deliberately NOT written here — its three writers disagree on purpose
-    (slow tick only when non-empty, fast-tick republish always, the `warm`
-    prewarm via `refresh_pr_checks`), so each handles it itself.
+    (slow tick only when non-empty, fast-tick republish always), so each
+    handles it itself.
 
     `comments` is the unaddressed review-thread count; `total` is the total
     threads opened by others (`pr.total_from_others`). The TUI table renders
-    `unaddressed/total` from the pair; the starship footer reads only
+    `unaddressed/total` from the pair; the mod footer reads only
     `pr-comments`. Both cells write "" when zero so a stale value can't survive.
 
     `author` is the coworker login for an other-authored PR, empty for a
@@ -915,8 +911,8 @@ def _write_pr_flat_cells(
 def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
     """Write one PR snapshot's flat cells (`pr-*` minus `pr-checks`) for `cwd`.
 
-    The shared tail of every republish path — `refresh_pr_data`,
-    `republish_pr_caches_from_disk` and `restamp_pref` — so the three
+    The shared tail of every republish path — `republish_pr_caches_from_disk`
+    and `restamp_pref` — so the three
     can't drift on which fields a cell is derived from.
     """
     _write_pr_flat_cells(
@@ -937,59 +933,12 @@ def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
         base=str(payload.get("base") or ""),
         snoozed=str(payload.get("snoozed") or ""),
     )
-
-
-def refresh_pr_data(cwd: os.PathLike[str] | str, branch: str) -> None:
-    """Repopulate pr-state / pr-num / pr-title / pr-muted / pr-comments /
-    pr-author / pr-nudge flat-cache cells for the worktree at `cwd` from the
-    daemon's per-PR JSON snapshot.
-
-    Empty (no-PR) sentinel = zero-byte file with a fresh mtime; suppresses
-    per-render reads during the 60s TTL.
-
-    The mute cell is copied straight from the JSON's `muted` field — the
-    daemon is the only place mute state is resolved (see write_pr_cache).
-    Importing `nudges` here would defeat the single-authority invariant.
-    """
-    if not branch:
-        return
-    data = find_pr_payload_for_cwd(cwd, branch)
-    # A reused-branch merged/closed snapshot (see write_pr_cache) is treated
-    # like "no PR" — its cells stay empty so the card shows `—`.
-    if data is None or data.get("reusedBranch"):
-        _write_pr_flat_cells(
-            cwd,
-            state="",
-            number=None,
-            title="",
-            muted="",
-            comments=0,
-            total=0,
-            author="",
-            nudge="",
-            ticket_id="",
-            base="",
-            snoozed="",
-        )
-        return
-    _publish_pr_cells(cwd, data)
-
-
-def refresh_pr_checks(cwd: os.PathLike[str] | str, branch: str) -> None:
-    """Repopulate the pr-checks flat-cache cell for the worktree at `cwd` from
-    the daemon's per-PR JSON snapshot, derived via `ci_glyph(payload["ci"])` —
-    the same converter the cmux sidebar uses.
-
-    Empty payload when no PR snapshot exists for the worktree.
-    """
-    if not branch:
-        return
-    cache = cwd_cache("pr-checks", cwd)
-    data = find_pr_payload_for_cwd(cwd, branch)
-    if data is None or data.get("reusedBranch"):
-        atomic_write(cache, "")
-        return
-    atomic_write(cache, _ci_glyph(str(data.get("ci") or "")))
+    # The mod footer's `pr` object, so it reads one cell instead of globbing
+    # every snapshot. Raw `ci`/`review`/`state`: the toast diff compares them.
+    atomic_write(
+        cwd_cache("pr-snapshot", cwd),
+        json.dumps({k: payload.get(k) for k in _PR_SNAPSHOT_KEYS}),
+    )
 
 
 def write_git_state_cache(
@@ -1130,7 +1079,10 @@ def write_worktree_pr_cache(
         atomic_write(cwd_cache("pr-checks", cwd), ci_glyph)
 
 
+_PR_SNAPSHOT_KEYS = ("number", "ci", "review", "state")
+
 _PR_CELLS = (
+    "pr-snapshot",
     "pr-state",
     "pr-num",
     "pr-title",
@@ -1154,7 +1106,7 @@ def clear_pr_flat_cells(cwd: os.PathLike[str] | str) -> None:
     `cycle._is_reused_branch_merge`). The persistent JSON snapshot is kept
     (autoclose/teardown still read it), but the statusline must show no PR, so
     every flat cell (`_PR_CELLS`) is zeroed — the same empty shape the
-    no-PR path in `refresh_pr_data` / `refresh_pr_checks` writes.
+    no-PR path in `republish_pr_caches_from_disk` writes.
     """
     for stem in _PR_CELLS:
         atomic_write(cwd_cache(stem, cwd), "")
@@ -1216,35 +1168,3 @@ def republish_pr_caches_from_disk(branch_by_cwd: Mapping[str, str]) -> None:
         atomic_write(
             cwd_cache("pr-checks", cwd), _ci_glyph(str(payload.get("ci") or ""))
         )
-
-
-def warm_all(branch: str | None = None) -> None:
-    """Synchronous prewarm for the current worktree: PR data + checks + seed a
-    transcript-path from the latest project JSONL if Claude Code hasn't yet
-    fed one via statusLine input.
-    """
-    from .git import current_branch, worktree_root
-
-    cwd = worktree_root(Path.cwd()) or Path.cwd()
-    branch = branch or current_branch(cwd)
-    if not branch:
-        return
-    refresh_pr_data(cwd, branch)
-    refresh_pr_checks(cwd, branch)
-    _seed_transcript_from_project_dir()
-
-
-def _seed_transcript_from_project_dir() -> None:
-    """Pre-seed transcript-path cache (session-less) with the most recent
-    .jsonl under ~/.claude/projects/<project slug> so session-time has
-    something to render on the first statusline tick.
-    """
-    project_dir = CLAUDE_PROJECTS_DIR / _claude_project_slug(Path.cwd())
-    if not project_dir.is_dir():
-        return
-    candidates = sorted(
-        project_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True
-    )
-    if not candidates:
-        return
-    atomic_write(session_cache("transcript-path", None), str(candidates[0]))

@@ -15,7 +15,7 @@ Slack thread. Cockpit joins them, so you stop keeping track of them yourself.
 | [**Tickets**](#tickets) | Linear, Jira, GitHub Issues and Trello in the table, plus an inbox of work you haven't started |
 | [**Reviewing**](#reviewing-your-teams-prs) | A review waiting for you on each coworker PR, never posted without you |
 | [**Closing up**](#closing-up) | Close a worktree without losing work. Merged PRs clean themselves up |
-| [**The statusline**](#the-statusline) | See where a session stands from inside it |
+| [**The footer**](#the-footer) | See where a session stands from inside it |
 | [**Broadcast**](#reaching-every-session-at-once) | Send one line to every idle session |
 | [**Config**](#config-that-scales-past-one-repo) | Defaults for one repo, and an `orgs` block for many |
 | [**Limits and trade-offs**](#limits-and-trade-offs) | What it costs you, and what it won't do |
@@ -145,7 +145,7 @@ explanation. Everything else is in **≡ Menu**.
 
 **Asking a busy session.** `a` never types into a session that is mid-turn or waiting on a
 prompt — your line could answer a permission question by accident. If the session is just
-busy, cockpit queues the line and sends it as soon as the session is free. The toast says
+busy, cockpit queues the line and the session takes it as soon as it is free. The toast says
 why it waited. If it says `Needs input`, the session may be waiting on you. A queued line
 expires after ten minutes. If the session is not reachable at all, your draft is kept for
 the next `a`.
@@ -298,8 +298,9 @@ when the stack's tip is snoozed; the command tells you which PR that is. Use `z`
 dashboard to snooze the whole chain. Running `mute`, `unmute`, `snooze` or
 `wake` again refreshes the row if the screen looks out of date.
 
-`cockpit status` lists what cockpit remembers beyond mutes: parked repos, undelivered
-seed prompts, queued asks and queued close requests, each with its age. It only reads;
+`cockpit status` lists what cockpit remembers beyond mutes: parked repos, queued
+deliveries (seed prompts, nudges and asks a session has not taken yet) and queued close
+requests, each with its age. It only reads;
 an expired entry is shown, and the daemon drops it on its own.
 
 `cockpit ports` answers "why won't my database start?". List the ports a repo binds in
@@ -542,26 +543,33 @@ snooze only silence nudges.
 
 ---
 
-## The statusline
+## The footer
 
-Cockpit can drive Claude Code's statusLine, so a session shows where it stands without
-switching to the dashboard. Budget on the first line, the change on the second:
+Every Claude session shows a coloured footer below its prompt, so it shows where it stands
+without switching to the dashboard. The session's state on the first line, the PR on the second:
 
 ```text
-🤖 Opus 4.7   🧠 7%/1M   ⌛ 4%/5h 31%/7d   khivi/fix-login   ✓ clean
-TICKET-123   APPROVED   #9999   ✓   Add login flow
+🤖 claude-opus-4-7   🧠 82%/1M   ⌛ 74%/5h 31%/7d   📁 cockpit   ⎇ khivi/fix-login   ✎ plan   💰 $0.42   ⏱ 1h 23m   ⧗ 1 agent
+◫ TICKET-123   🟣 MERGED   🔗 #9999   ✓   📄 Add login flow
 ```
 
-Model, context used, rate-limit budget (5-hour and 7-day windows, whichever your plan reports), session cost, repo, branch, uncommitted state,
-permission mode, background work, ticket, review state, PR number, comments, CI, and title. Hide any of them
-with `statusline_hide`. Turn it on with `use_cship: true`, or accept the prompt in
-`cockpit setup`. The repo segment uses the repo's `sidebar_tag` as its icon, so it matches
-the sidebar.
+Line one: model, context used and rate-limit budget (5-hour and 7-day windows, whichever
+your plan reports), both shown only from 70%, repo, branch, uncommitted state, permission
+mode, cost, session time and background work. Line two: ticket, review state, PR number,
+comments, CI and title. Beside the prompt, a
+short form shows the branch, PR and CI. When your own open PR needs you (unresolved threads,
+conflicts), a `🔔 #<PR> <reason>` line also appears above the prompt until it is dealt with. Hide any field with `statusline_hide`. The band
+refreshes every 30 seconds and at the end of each turn.
 
 Background work shows as `⧗ 2 agents · 1 shell · 1 monitor`: subagents, workflows,
 background shells and monitors still running. The count updates each time Claude ends a
-turn, and a finished task wakes Claude, so it corrects itself. Upgrading? Re-run
-`cockpit setup` to add the segment to your footer.
+turn, and a finished task wakes Claude, so it corrects itself.
+
+A toast appears when the session's PR fails CI, is approved, gets changes requested, merges or closes; `mod_toasts: false` turns it off.
+
+It comes from the cockpit mod, which `cockpit setup` loads into Claude Code. Spawning a session needs the mod too: without it, `cockpit new` refuses and `cockpit watch` warns at startup. The same mod
+keeps the sidebar's idle and blocked pills, and hands each session the lines cockpit queues
+for it.
 
 ---
 
@@ -585,13 +593,13 @@ repo header and `A` mark their lines the same way.
   lists the valid ones instead of sending anywhere.
 - `--worktree` targets exactly the session in that directory — handy for trying a command
   on one session before sending it everywhere, or for one session to hand a line to another.
-  If that session is busy, the line is queued and the dashboard sends it once the session is
-  idle, the same as `a`.
+  If that session is busy, the line is queued and the session takes it once it is idle,
+  the same as `a`.
 
-`cockpit setup` installs `/cockpit-new`, `/cockpit-close`, `/cockpit-broadcast`,
-`/cockpit-nudge` and `/cockpit-diff` into Claude Code, so you can run all of these from
-inside a session. Only you can invoke them: Claude cannot call them on its own, and each
-one can run only its own `cockpit` subcommand. `/cockpit-diff apply` works through the notes left in the diff viewer;
+The cockpit mod adds `/cockpit-new`, `/cockpit-close`, `/cockpit-broadcast`,
+`/cockpit-nudge` and `/cockpit-diff` to every Claude session, so you can run all of these from
+inside a session. Each one runs only its own `cockpit` subcommand, with your words passed as
+arguments, never through a shell. `/cockpit-diff apply` works through the notes left in the diff viewer;
 cockpit usually sends it for you.
 
 ---
@@ -633,7 +641,7 @@ Cockpit takes the bookkeeping off you. It doesn't take the judgment.
   that blocks edits to test files and linter or type-checker configs closes the gap. Use
   `m` and `z` where that isn't worth it.
 - **You bring the terminal.** Cockpit drives cmux or limux; it doesn't install them.
-  Without one, the table and statusline still work, but nothing can open a terminal.
+  Without one, the table and footer still work, but nothing can open a terminal.
   On limux you can open, focus and close terminals. Sidebar pills, colors and folds, nudges,
   `a`, `A` and `cockpit broadcast` need cmux.
 - **It doesn't orchestrate agents.** It doesn't plan, split, assign, or decide work. If you

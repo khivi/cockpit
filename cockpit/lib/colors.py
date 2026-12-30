@@ -2,7 +2,7 @@
 
 NO_COLOR (https://no-color.org) opts the user out. The isatty heuristic
 isn't useful here: cockpit.py output goes through cmux's renderer and
-starship.py output is piped to cship — neither is ever a tty, but both
+the footer is read through a pipe — neither is ever a tty, but both
 DO render ANSI when forwarded to the terminal.
 
 This module exposes raw colorizers only. Higher-level helpers live elsewhere:
@@ -42,8 +42,7 @@ def _read_theme() -> str:
 
 # Only the neutral greys are themed: the near-black text values were the sole
 # contrast problem on dark backgrounds (see fix d42a1d2), so light mode darkens
-# them while every saturated hue below stays background-agnostic. Mirrors the
-# `text_primary`/`text_muted` palette roles in cockpit/defaults/starship.toml.
+# them while every saturated hue below stays background-agnostic.
 _LIGHT = _read_theme() == "light"
 
 
@@ -81,6 +80,7 @@ bold_leaf = _ansi("1;38;5;34")  # PR APPROVED
 bold_crimson = _ansi("1;38;5;160")  # PR CHANGES_REQUESTED, tier-100
 bold_violet = _ansi("1;38;5;91")  # PR MERGED
 bold_ruby = _ansi("1;38;5;88")  # PR CLOSED
+italic_shadow = _ansi("3;38;5;238" if _LIGHT else "3;38;5;240")  # PR title
 bold_shadow = _ansi("1;38;5;238" if _LIGHT else "1;38;5;240")  # PR DRAFT
 
 # cmux workspace-color names → bold 256-color colorizers, so a repo's

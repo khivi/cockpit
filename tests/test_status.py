@@ -7,15 +7,13 @@ import os
 import time
 
 from cockpit import cli, status
-from cockpit.lib import ask_queue, daemon_signal, hidden, seed_queue
-from cockpit.lib.seed_queue import SeedRequest
+from cockpit.lib import daemon_signal, deliver, hidden
 from cockpit.lib.teardown_types import TeardownRequest
 
 
 def _point(monkeypatch, tmp_path):
     monkeypatch.setattr(hidden, "HIDDEN_PATH", tmp_path / "hidden.json")
-    monkeypatch.setattr(seed_queue, "STATE_DIR", tmp_path / "seed")
-    monkeypatch.setattr(ask_queue, "STATE_DIR", tmp_path / "ask")
+    monkeypatch.setattr(deliver, "STATE_DIR", tmp_path / "deliver")
     monkeypatch.setattr(daemon_signal, "STATE_DIR", tmp_path / "close")
 
 
@@ -23,14 +21,14 @@ def test_empty_state(monkeypatch, tmp_path):
     _point(monkeypatch, tmp_path)
     out = "\n".join(status.render())
     assert "parked repos (0)" in out
-    assert "queued asks (0)" in out
+    assert "queued deliveries (0)" in out
 
 
 def test_lists_every_store_with_age_and_deletes_nothing(monkeypatch, tmp_path):
     _point(monkeypatch, tmp_path)
     (tmp_path / "hidden.json").write_text(json.dumps(["/r/parked"]))
-    seed = seed_queue.enqueue(SeedRequest(ref="workspace:1", text="x", cwd="/w/a"))
-    ask = ask_queue.enqueue("workspace:2", "hi", "/w/b")
+    seed = deliver.enqueue("UUID-1", "x", tag="seed", ttl=600, now=time.time() - 3600)
+    ask = deliver.enqueue("UUID-2", "hi", tag="ask-queued", ttl=4 * 86400)
     close = daemon_signal.enqueue(
         TeardownRequest(ref="workspace:3", name="feat", repo_name="svc")
     )
@@ -42,8 +40,8 @@ def test_lists_every_store_with_age_and_deletes_nothing(monkeypatch, tmp_path):
     out = "\n".join(status.render())
 
     assert "/r/parked" in out
-    assert "workspace:1  /w/a  2d  (stale" in out
-    assert "workspace:2  /w/b  2d  (stale" in out
+    assert "UUID-1  seed  2d  (stale" in out
+    assert "UUID-2  ask-queued  2d\n" in out + "\n"
     assert "svc/feat  close  2d  (stale" in out
     assert seed.exists() and ask.exists() and close.exists()
 

@@ -6,6 +6,9 @@
 #                               # your real PR cache, read-only
 #   ./dev.sh --empty            # no repos at all — layout/keybinding work
 #   ./dev.sh -- nudge list      # any other subcommand, same sandbox
+#   ./dev.sh --claude [args]    # a claude session loading THIS worktree's mod,
+#                               # against the sandbox a running ./dev.sh seeded
+#                               # Restarting ./dev.sh wipes that sandbox and ends a running --claude session.
 #
 # Five things have to be isolated, and missing any one of them reaches your
 # real state:
@@ -18,7 +21,7 @@
 #                 `claim_pidfile` either exits 1 on the installed daemon's live
 #                 PID or steals the pidfile, after which every `cockpit close`
 #                 in every worktree routes into the dev build.
-#   TMPDIR        the statusline/starship flat cells live in
+#   TMPDIR        the footer's flat cells live in
 #                 `$TMPDIR/cockpit-cache-<uid>` (cache.py::FLAT_CACHE_DIR), NOT under
 #                 COCKPIT_HOME. Leave it shared and a dev build repaints your
 #                 live footer.
@@ -47,14 +50,64 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --snapshot) mode=snapshot; shift ;;
     --empty) mode=empty; shift ;;
+    --claude) mode=claude; shift; break ;;
     --) shift; break ;;
     -h | --help)
-      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) break ;;
   esac
 done
+
+if [ "$mode" = claude ]; then
+  # Reuse the sandbox the other pane's dev.sh owns; never re-seed.
+  if [ ! -f "$sandbox/.sandbox" ]; then
+    echo "dev.sh: no sandbox yet; start \`./dev.sh\` in another pane first." >&2
+    exit 2
+  fi
+  export COCKPIT_HOME="$PWD/$sandbox"
+  export TMPDIR="$PWD/$sandbox/tmp"
+  export COCKPIT_RUNTIME_DIR="$PWD/$sandbox/runtime"
+  mkdir -p "$TMPDIR" "$COCKPIT_RUNTIME_DIR"
+  # --settings is session-only; statusLine "true" mutes a pre-mod footer.
+  # -I implies -E, which drops PYTHONPATH, so the worktree goes on sys.path in the snippet.
+  venv_python="$PWD/.venv/bin/python"
+  if [ ! -x "$venv_python" ]; then
+    echo "dev.sh: no $venv_python; run \`uv sync\` in this worktree first." >&2
+    exit 2
+  fi
+  settings=$("$venv_python" -I -c '
+import json, os, sys
+wt = sys.argv[1]
+sys.path.insert(0, wt)
+from cockpit.lib import config
+cur = os.environ.get(config.MOD_DIRS_ENV)
+if not cur:
+    try:
+        _, data = config._load_settings(config._settings_path())
+    except OSError:
+        data = None
+    env = (data or {}).get("env")
+    cur = env.get(config.MOD_DIRS_ENV) if isinstance(env, dict) else None
+    if not isinstance(cur, str):
+        cur = ""
+parts = [p for p in cur.split(":") if p and not config._is_cockpit_mod_part(p)]
+print(json.dumps({
+    "env": {
+        config.MOD_DIRS_ENV: ":".join(parts + [wt + config._MOD_SUFFIX]),
+        config.MOD_ARGV_ENV: json.dumps([wt + "/.venv/bin/python", "-P", "-m", "cockpit.cli"]),
+    },
+    "statusLine": {"type": "command", "command": "true"},
+}))' "$PWD")
+  if ! command -v claude >/dev/null 2>&1; then
+    echo "dev.sh: \`claude\` is not on PATH; install Claude Code first." >&2
+    exit 2
+  fi
+  echo "dev.sh: claude with mod $PWD/cockpit/mod, COCKPIT_HOME=$COCKPIT_HOME" >&2
+  echo "dev.sh: /cockpit-new and /cockpit-close run real git against the snapshot's repos." >&2
+  exec claude --settings "$settings" "$@"
+fi
 
 # Default to the TUI. `--dry` is a real cockpit flag, not a dev.sh one.
 if [ $# -eq 0 ]; then
@@ -77,16 +130,16 @@ fi
 # worth seeing.
 echo "dev.sh: cockpit $*"
 
-# `cockpit setup` writes ~/.claude/settings.json and ~/.config/starship.toml
+# `cockpit setup` writes ~/.claude/settings.json (the mod dir and COCKPIT_ARGV)
 # with `sys.executable` baked in. From this worktree that is .venv/bin/python,
-# which dies with the worktree and takes the statusline down with it — the
+# which dies with the worktree and takes the footer down with it — the
 # "footer disappeared" bug in AGENTS.md's `{python}` pin invariant. The sandbox
 # COCKPIT_HOME does not protect you: setup writes outside it.
 for arg in "$@"; do
   if [ "$arg" = "setup" ] || [ "$arg" = "--setup" ]; then
     echo "dev.sh: refusing to run \`cockpit setup\` from a worktree." >&2
     echo "It bakes this worktree's .venv/bin/python into ~/.claude/settings.json" >&2
-    echo "and ~/.config/starship.toml, which breaks your statusline when the" >&2
+    echo "with this worktree's mod dir, which breaks your footer when the" >&2
     echo "worktree is removed. Run the brew-installed \`cockpit setup\` instead." >&2
     exit 2
   fi

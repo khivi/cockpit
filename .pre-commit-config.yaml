@@ -13,6 +13,7 @@ repos:
         args: ['--allow-multiple-documents']
       - id: check-json
       - id: check-added-large-files
+        exclude: ^tests/mod-types/claude-code\.d\.ts$
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-symlinks
@@ -69,6 +70,7 @@ repos:
     hooks:
       - id: codespell
         args: ['--config', '.codespellrc']
+        exclude: ^tests/mod-types/claude-code\.d\.ts$
 
   - repo: https://github.com/abravalheri/validate-pyproject
     rev: v0.25
@@ -84,6 +86,21 @@ repos:
         entry: uv run python scripts/check_doc_cli_drift.py
         language: system
         files: ^((README|FEATURES|AGENTS)\.md|(docs|specs|\.claude/rules)/.*\.md|cockpit/(cli|cockpit|spawn|close|diff|broadcast|config_cmd|lib/nudge_cli)\.py|scripts/check_doc_cli_drift\.py)$
+        pass_filenames: false
+
+      - id: check-mod
+        name: cockpit mod validates and its tests pass
+        entry: scripts/check_mod.sh
+        language: system
+        files: ^cockpit/mod/
+        pass_filenames: false
+
+      - id: check-mod-types
+        name: cockpit mod type-checks against the pinned Claude Code API
+        entry: scripts/check_mod_types.sh
+        language: node
+        additional_dependencies: [typescript@5.9.3]
+        files: ^(cockpit/mod/|tests/mod-types/|scripts/check_mod_types\.sh$|\.github/claude-code/package\.json$)
         pass_filenames: false
 
       # Contracts live in pyproject.toml [tool.importlinter].

@@ -49,14 +49,14 @@
   The Tauri rewrite (`khivi/cockpit-app`) grew a per-session token badge for this;
   don't copy its approach. It sums transcript JSONL because it has no statusLine
   hook into the session — we already cache the pre-computed numbers.
-  `lib/claude.py`'s `stash_from_stdin` writes `context-<sid>` (`"<pct> <limit>"`)
-  on every render.
+  `mod_cmd.py`'s `stash` writes `context-<sid>` (`"<pct> <limit>"`) on every
+  usage event the mod reports.
   - Use `context`, not tokens. Cumulative tokens are near-redundant with the
     `rate-limit-5h` gauge.
   - The work is **keying, not reading**: caches are keyed by Claude Code `session_id`,
     a table row is a worktree path. `cache.cwd_cache(stem, cwd)` is the existing
-    primitive, and the statusLine blob carries the cwd. One extra `atomic_write` in
-    `stash_from_stdin`, one column in `worktree_table.column_labels`, one cache read
+    primitive, and the mod knows the session's cwd. One extra `atomic_write` in
+    `stash`, one column in `worktree_table.column_labels`, one cache read
     per row per cycle — no subprocess, so none of the per-row cost that killed the
     blocked-state token.
   - **The `$` cost column already walked this path** — same session→worktree keying
@@ -66,7 +66,7 @@
     and render blank rather than zero, because *absent* and *none* aren't the same
     claim. Copy that shape.
   - **One thing still to settle.** Staleness: the cache only updates when that
-    session's statusline renders, so an idle or exited agent leaves a frozen value.
+    session's mod reports usage, so an idle or exited agent leaves a frozen value.
     Needs an mtime TTL, or the column lies — which is worse than no column. Cost
     dodged this (a stale total is still the total spent); a stale *headroom* reading
     is wrong.
@@ -165,7 +165,7 @@
   - **No equivalent**: pills, colours, workspace groups (stack, review and snoozed
     folds), `cmux events`, `cmux diff`, notifications, native `claude_code=` state.
   - **The real design work is the idle gate.** With no native state and no pills, the
-    `idle=` / `blocked=` flags that `cmux-idle-pill.sh` writes need a file-backed home,
+    `idle=` / `blocked=` flags that the cockpit mod writes need a file-backed home,
     and `nudge_if_idle` must stay fail-closed on it.
   - A sidebar would need a WASM plugin. Out of scope.
   - Plan first, per AGENTS.md: list the spec bullets added or bumped before code.

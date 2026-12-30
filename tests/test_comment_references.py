@@ -178,9 +178,9 @@ def defined_symbols(tracked: list[str]) -> set[str]:
 def literals(tracked: list[str]) -> str:
     """Concatenated non-Python sources plus Python text, for string-literal hits.
 
-    A config field (`use_worktree`), a starship module (`branch_identity`) and a
-    cache-cell stem are never Python *definitions* — they live as string literals
-    or TOML keys, so a definition-only check would reject all three.
+    A config field (`use_worktree`) and a cache-cell stem are never Python
+    *definitions* — they live as string literals, so a definition-only check
+    would reject both.
     """
     return "\n".join(
         (REPO_ROOT / rel).read_text(errors="ignore")
@@ -198,7 +198,7 @@ def test_backticked_symbols_in_comments_still_exist(
     """A snake_case name in a comment must resolve somewhere in the tree.
 
     Caught three comments explaining code by a name it had stopped having:
-    branch_pill (the starship module is now `branch_identity`),
+    branch_pill (the starship module, later branch_identity),
     _resolve_linear_block (now `_prefetch_linear_blocks`) and
     github_done_on_merge (folded into `tickets.close_on_merge`).
 

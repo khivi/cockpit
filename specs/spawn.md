@@ -59,36 +59,35 @@
 - [spawn.review-default~1] Given no configured review command, a coworker-PR
   seed leads with cockpit's packaged review prose. The seed never names a
   command cockpit does not ship.
-- [spawn.seed-enter~1] Given a body the composer never echoes, delivery
-  reports the failure. Delivery never submits the body. No Enter is ever
-  pressed on an unconfirmed composer.
-- [spawn.seed-budget~1] The same failed delivery re-types the body exactly
-  once before giving up. The waiting lives in the echo polls. Polling answers a
-  slow boot, never a third send.
-- [spawn.seed-garbled~1] Given a submitted body that the session received
-  altered, delivery reports it. The composer echo confirms only the body's
-  first characters. Delivery reads loss past them from Claude Code's own
-  transcript, never from the screen. Nothing is re-queued. An absent record is
-  never read as corruption. A caller that passes no worktree forgoes the check.
-- [spawn.seed-token~1] Given the installed `/cockpit-seed` template, delivery
-  writes the body to a file and types only `/cockpit-seed <id>`. The body keeps
-  its newlines. Without the template, or with an unwritable store, delivery
-  types the body as before. A failed token delivery queues the token. The
-  garble check compares the transcript with the body, never with the token.
-- [spawn.seed-id~1] Given an id that `seed_bodies.write` did not mint,
-  `cockpit seed` reads no file. A miss prints a reason, never an empty turn. A
-  read never deletes the body.
-- [spawn.session-color~1] Given a repo with a `sidebar_color` that has a
-  Claude Code hue, a new session is sent `/color <hue>` before its task body.
-  The command is typed, never wrapped in a `/cockpit-seed` token. A colour
-  with no hue (Charcoal, or unset) sends nothing.
+- [spawn.session-color~2] Given a `sidebar_color` with a Claude Code hue, a
+  new session gets `/color <hue>` queued as a `command` entry before its task
+  body. A colour with no hue (Charcoal, or unset)
+  queues nothing.
+- [spawn.cmux-seed-order~2] Given a new cmux or limux session, `claude`
+  launches with no prompt. The session's `/color`, then the `prompt_prefix`,
+  then the task body are queued whole in that order. A long prefix turn
+  expires none of them, and nothing is typed. A limux spawn queues under a
+  fresh `COCKPIT_DELIVER_ID` its launch command exports.
+- [spawn.requires-mod~2] Given cmux or limux with no cockpit mod installed,
+  `cockpit new` exits 2 and says to run `cockpit setup`, before it creates a
+  worktree or workspace. The daemon launches no spawn, background or
+  in-process, and prints nothing per cycle. `tool: none` is unaffected.
+- [spawn.requires-mod-watch~1] Given cmux or limux with no cockpit mod
+  installed, `cockpit watch` prints one startup warning that spawns are
+  refused until `cockpit setup`.
+- [spawn.seed-undelivered~1] Given a new cmux session whose queued task body
+  cannot be queued, `cockpit new` retries the workspace id lookup for about two
+  seconds. If the body is still refused, it exits non-zero. The message names the
+  workspace and says the task was not delivered. A background PR spawn records
+  a failed spawn. It never types the body.
 - [spawn.ticket-prompt~1] Given a repo that declares a Linear team key and no
   global `tickets` block at all, its bare ticket id still routes to it. The
   routing gate asks the matched candidates about their provider. It never asks
   the global block.
-- [spawn.resume~1] Given a worktree that already holds a Claude Code
+- [spawn.resume~3] Given a worktree that already holds a Claude Code
   conversation and no workspace, the daemon and `f` start the session with
-  `claude --continue`. They seed no first-turn prompt and queue no seed marker.
+  `claude --continue`. They seed no first-turn prompt and queue no delivery.
+  A configured session prefix is not queued either.
   A worktree with no conversation spawns as before.
 - [spawn.auto-prompt-off~3] Given `auto_prompt: false`, on a repo or at the
   top level, no session gets a prompt cockpit composed. This covers daemon

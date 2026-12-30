@@ -64,7 +64,7 @@ renderer that stopped importing `gh` and started shelling `git` satisfies
 So the bullet leads with the promise and names the grep second, as the means:
 
 > A field printer reads cells and nothing else — no source state, no cache
-> write. Asserted structurally: `lib/starship.py` references no `subprocess` …
+> write. Asserted structurally: `lib/footer.py` references no `subprocess` …
 
 Not the inverse. A bullet that opens with the symbol is specifying the
 implementation, and the reader has no way to tell which behaviour would break

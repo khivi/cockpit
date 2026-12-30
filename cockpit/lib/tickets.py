@@ -190,7 +190,7 @@ class TicketProvider:
     fetch_states: Callable[..., dict[str, str | None]]
     # (ids, repo_nwo, repo_dir, cfg, repo_entry) → {id: human-title or None}.
     # Same signature as `fetch_states`; the enrichment cockpit writes into the PR
-    # cache so a statusline consumer (cship) shows the ticket name beside its id
+    # cache so the mod footer shows the ticket name beside its id
     # without its own API round-trip. None per id on any failure/unset creds.
     # Trello returns the card *number* (`#122`) rather than a name — its id is an
     # opaque short link, so this is the only human handle it has (`ticket_display`).

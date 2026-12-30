@@ -1,9 +1,8 @@
 ---
 paths:
-  - "cockpit/lib/{cmux,events,capabilities,diff_comments,action_log,nudges,nudge_cli,seed_bodies,seed_queue,ask_queue,transcript}.py"
-  - "cockpit/{cockpit,diff,broadcast}.py"
-  - "cockpit/hooks/**"
-  - "cockpit/claude_commands/**"
+  - "cockpit/lib/{cmux,events,capabilities,diff_comments,action_log,nudges,nudge_cli,deliver,transcript}.py"
+  - "cockpit/{cockpit,diff,broadcast,mod_cmd}.py"
+  - "cockpit/mod/**"
 ---
 
 # cmux, nudge and send rules
@@ -23,15 +22,27 @@ paths:
 
 `nudge_if_idle` (`lib/cmux.py`) must tell "parked at prompt (safe to `send`)" from "awaiting a y/n permission (unsafe)". Native `claude_code=` has `Running`, `Idle` and the ambiguous `Needs input`, which fires for both.
 
-- Block on native `Running`, then on the `blocked=` pill. The `PermissionRequest` hook sets it before the dialog shows, and `Stop`, `StopFailure`, `UserPromptSubmit` and the next finished tool call clear it. **Do not** source it from the Notification hook's permission_prompt matcher, which fires about six seconds late. Send only if the `idle=` pill is present or native is `Idle`. Re-assert a dropped pill under native `Idle`, with a verify+retry loop. **Never** simplify the gate to trust `Needs input`.
+- Block on native `Running`, then on the `blocked=` pill. The mod's `classic.PermissionRequest` listener sets it (`cockpit mod state waiting`) before the dialog shows. The next busy `session.state` and `classic.Stop` clear it. **Do not** source it from a Notification hook's permission_prompt matcher, which fires about six seconds late. Send only if the `idle=` pill is present or native is `Idle`. Re-assert a dropped pill under native `Idle`, with a verify+retry loop. **Never** simplify the gate to trust `Needs input`.
 - `reassert_idle_pills` also runs on the fast tick, because native state vanishes on a cmux restart while the pill persists. It only writes pills, is `dry`-gated, and trusts `Running`/`Needs input` no more than the gate. **Do not** widen it into a second at-rest authority.
 - A ref with no native state is covered by `_screen_signals_idle`. Turn running: ask the transcript (`lib/transcript.py::turn_in_flight`, only a definite `False` passes, union over every session at the cwd, cwd threaded in by the caller). **Do not** use the screen for that, because `-- INSERT --` tracks composer focus, not turn state. Choice pending: ask the screen (a marker (`Enter to select`, `Esc to cancel`, `to navigate`) refuses, `-- INSERT --` must be present, the prompt line must be empty). It feeds only the self-heal, is cmux-only, and fails closed. **Do not** let the transcript reach the send gate: a running turn and a pending permission both look like one unanswered `tool_use`.
-- The hook's liveness guard matches `cmux workspace list --json` (UUIDs), not `cmux list-workspaces` (refs only), which would exit 0 for every session. **Do not** stub that listing with a `workspace:N` id.
+- Every `cockpit mod` pill verb needs `CMUX_WORKSPACE_ID` and writes nothing without it. A `fast_skills` child runs with it stripped, or its mod would write the daemon workspace's pills. A `slow_skills` session keeps it.
 - `_idle_skip_reason(status_lines)` is the one verdict, in the order `nudge_if_idle` applies. `rest_skip_reason(ref)` wraps it for display callers. **Do not** re-derive it at a call site.
-- `cmux.one_line` runs inside `nudge_if_idle`, before the `dry` print, because `cmux send` turns newlines into Enter and submits a truncated prompt. **Do not** re-implement it per call site. Hence the `a` modal is an `Input`, never a `TextArea`.
-- `cmux.deliver_followup` types a spawn's seeded body and confirms it on screen before Enter, because `claude_code=` registers before Claude Code takes input. Retry until `_screen_shows` finds the body's leading characters. A body that never appears is reported and gets no Enter. Verification fails open when the screen is unreadable or the needle was already present: `_screen_shows` returns `None`, not `False`, when it cannot see. `_FOLLOWUP_SEND_ATTEMPTS` is 2, because a re-send whose predecessor landed stacks a second copy. **Do not** raise it for a slow spawn.
-- The echo covers only the first `_FOLLOWUP_ECHO_PREFIX_CHARS`, so `_warn_if_body_garbled` re-checks via `transcript.submitted_body`. It warns and does not `_queue_retry`, because a garbled body still reached the session. No matching record is never corruption. **Do not** widen the needle to the whole body. What drops bytes is unidentified.
-- With the `/cockpit-seed` template installed, `deliver_followup` writes the body under `$COCKPIT_RUNTIME_DIR/seed-bodies/` (`lib/seed_bodies.py`) and types only `/cockpit-seed <id>`. **Do not** add a second token path at a call site. Absent template (a stat of the file) or unwritable store falls back to typing the body. A read never deletes. The template carries no lead line. `write` prunes on `RETAIN_SECONDS`, past `seed_queue.STALE_SECONDS`. Validate the id before it names a file.
+- `cmux.one_line` runs inside `nudge_if_idle` on the typed (limux) path and in the `dry` print, because `cmux send` turns newlines into Enter and submits a truncated prompt. A queued cmux entry keeps the text whole. **Do not** re-implement it per call site. The `a` modal stays an `Input`, never a `TextArea`.
+
+## Delivery to a cmux session goes through the mod's queue — never `cmux send`
+
+`cmux send` races Claude Code's input readiness: `claude_code=` registers before the composer takes input, so typed text can land half-typed or not at all. On cmux, every send is a file the cockpit mod submits from inside the session.
+
+- `lib/deliver.py::enqueue` writes `$COCKPIT_RUNTIME_DIR/deliver/<workspace-uuid>/<ns>-<pid>.json`. Key by the workspace UUID (`cmux.workspace_uuid`), never the ref, because cmux reuses refs. A ref with no UUID queues nothing.
+- The mod polls only its own workspace's directory, one entry per tick. It removes an entry *before* submitting it, so a crash drops a line rather than doubling it. **Do not** reorder that.
+- The mod runs a `/`-text entry through `$.command.run` and, like any `wait_idle` entry, waits for idle first, since a busy `command.run` is unprobed. Prompts go through `$.prompt.submit`, which queues behind a running turn.
+- The daemon learns of a delivery only by the file going: `deliver.confirm` (fast tick) runs the entry's `on_delivered`, unless the mod settled it `<entry>.failed` because its send threw. One state file per entry: the mod renames `<entry>` to `.sending` (the claim, one poll wins the rename; confirm waits while it stands, since a submit can wait out a turn), then to `.done` or `.failed`, and confirm deletes the terminal file. A stale `.sending`, `.done` or `.failed` is pruned by mtime and its callback dropped. `on_delivered` lives in daemon memory, so a restart before pickup can repeat a nudge. Record a send there, never on enqueue. `deliver.prune_expired` drops an entry past `expires_at` (`NUDGE_TTL`, `ASK_TTL`), and the mod skips one too.
+- A cmux spawn (`launch_deliver_id`) queues its seeds under `<workspace-uuid>/<surface-uuid>/` while the new workspace has one surface (`surface.list`), else the bare workspace dir. The mod polls its own `<CMUX_WORKSPACE_ID>/<CMUX_SURFACE_ID>` dir plus the bare one. **Every other send** (nudges, asks, broadcast, `--worktree` hand-offs) lands in the workspace-shared queue, which any interactive session in that workspace may claim: the daemon cannot tell which of two split surfaces a worktree-targeted send means, because cmux status is per workspace and both report the same cwd. **Do not** key those on a guessed surface. `deliver._valid_uuid` allows at most `<workspace>/<surface>`.
+- `nudge_if_idle` refuses a ref that still holds an entry or a `.sending` marker (`deliver.pending`, "delivery pending"), so a 30s tick never stacks a second nudge behind an unsent one.
+- `deliver_followup` (spawn seeds, slow skills) and `set_session_color` queue with no idle check. Off cmux they type with `one_line`, unless the caller passes a `deliver_id`.
+- A new cmux or limux session launches with no prompt (`cmux.split_for_launch`) and queues `/color`, `prompt_prefix`, body in that order. **Do not** put the prefix back on the launch: `/color` would wait out its turn, and a turn past `ASK_TTL` expires the body. `tool: none` keeps the launch argument. A cmux or limux machine with no mod entry (`config.mod_installed`) refuses every spawn (`cmux.mod_missing_for_spawn`: `cockpit new` exits 2 before it creates anything, the daemon skips silently after `watch`'s one startup warning; the TUI `w` key warns), because a typed seed into a cold composer is dropped silently. **Do not** add a typed spawn fallback. Nudges, asks and broadcast keep the typed path.
+- limux may set no `CMUX_WORKSPACE_ID`, so a limux spawn keys its queue on a fresh uuid4 that its launch command exports as `COCKPIT_DELIVER_ID` (`cmux.DELIVER_ID_ENV`). The mod polls that queue when set, plus `LIMUX_WORKSPACE_ID`, and pills still key on `CMUX_WORKSPACE_ID` alone. A limux `workspace:<uuid>` ref carries that same uuid, so `deliver_followup` queues under it when the mod is installed. **Never** store a ref-to-id mapping: nudges, `a`/`A` and broadcast to a limux session stay typed. A `fast_skills` child strips it with `CMUX_WORKSPACE_ID`.
+- Isolate `deliver.STATE_DIR` in `tests/conftest.py::_isolate_runtime_dir`, since it binds `COCKPIT_RUNTIME_DIR` at import.
 
 ## `cockpit diff` is the ONLY diff entry point — a CLI, because the daemon cannot be one
 
@@ -48,13 +59,12 @@ paths:
 - `--comments` prints `lib/diff_comments.py`'s pending notes and marks nothing. `--ack` calls `mark_delivered` and closes the tab. **Do not** merge them: acking on print loses a note when a turn dies. Offer both the worktree and `main_worktree_path` as roots. Nothing pending closes nothing.
 - It writes nothing durable.
 
-## The daemon makes exactly THREE automatic sends, and only one of them is a new message
+## The daemon makes exactly TWO automatic sends
 
-The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenced by `m`/`z` via `pref_key`), the diff-comment hand-over, and the seed retry (`cockpit.py::_drain_seed_queue`). Everything else is typed by the user or a session (`a`, `A`, `cockpit broadcast`) and passes no `pref_key`. A fourth must derive from an actionable defect the session can fix, and originate with cockpit or finish something the user started. The queued ask is a retry of a typed line, not a fourth send.
+The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenced by `m`/`z` via `pref_key`) and the diff-comment hand-over. A spawn's seeded body finishes the spawn the user or a ticket started and is not a send. Everything else is typed by the user or a session (`a`, `A`, `cockpit broadcast`) and passes no `pref_key`. A third must derive from an actionable defect the session can fix, and originate with cockpit or finish something the user started. The queued ask defers a typed line and is not a third send.
 
-- Queued ask (`lib/ask_queue.py`, `cockpit.py::_drain_ask_queue`): when `a`/`A` meets a session refused only as busy (`cmux.rest_pending`, never `parked`), queue the line and re-offer it through `nudge_if_idle` on the fast tick. Use its own directory, since both queues key on ref. Drain after the seed drain. The marker pins the cwd at enqueue and is dropped if the ref moved. A queued ref leaves the retry set (`_ask_misses`). The toast keeps the gate's reason. `STALE_SECONDS` is 600 and is correctness. A failed enqueue keeps the draft.
-- Diff-comment hand-over (`cockpit.py::_nudge_diff_comments`): sends `DIFF_COMMENTS_NUDGE` through `nudge_if_idle`. **Do not** give it a second send path or generalise it into a fan-out. Pass no `pref_key`, since a note the user wrote is not noise. Dedup on the comment-id set, not the worktree. Record only on an accepted send. Run after `reassert_idle_pills`. Gate `dry` through the gate's own `dry=`.
-- Seed retry (`lib/seed_queue.py`): one durable JSON marker per workspace under `$COCKPIT_RUNTIME_DIR/seed-requests/`. Queue only where the body did not reach the composer, never on a failed Enter, which would type a second copy. `cmux.py::_queue_retry` is the one writer and always returns False. Key by ref, so a respawn supersedes. `STALE_SECONDS` is 300 and is correctness. **Do not** lengthen it. Drop a marker whose ref is not live. Retire only on an accepted send. Isolate `seed_queue.STATE_DIR` in `tests/conftest.py::_isolate_runtime_dir`, since it binds `COCKPIT_RUNTIME_DIR` at import.
+- Queued ask (`cmux.queue_delivery`): when `a`/`A` meets a session refused only as busy (`cmux.rest_pending`, never `parked`), queue the line past the gate with `ASK_TTL`. A queued ref leaves the retry set (`_ask_misses`). The toast keeps the gate's reason. A failed enqueue keeps the draft.
+- Diff-comment hand-over (`cockpit.py::_nudge_diff_comments`): sends `DIFF_COMMENTS_NUDGE` through `nudge_if_idle`. **Do not** give it a second send path or generalise it into a fan-out. Pass no `pref_key`, since a note the user wrote is not noise. Dedup on the comment-id set, not the worktree. Record only in `on_delivered`, once the mod took the entry. Run after `reassert_idle_pills`. Gate `dry` through the gate's own `dry=`.
 - The 📝 column, ✋ (`session-wait`, the fast tick's copy of `blocked=`) and ●/○ (`session-answer`, the newest `Completed` entry of `cmux list-notifications`) are cues, never inputs: nothing reads the cell back. cmux owns read state. **Do not** mark a notification read from cockpit.
 
 ## `actions.jsonl` — an append-only log nothing reads back
@@ -65,7 +75,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 - Dry runs log nothing.
 - Runtime dir, **not** `$COCKPIT_HOME`: a `ref` is machine-local and the home may be synced.
 - Three choke points call it: `cmux.nudge_if_idle` (actor from `tag`), `teardown.teardown` and the spawn path (`cycle._bg_spawn_pr`, `spawn.py`). **Do not** add a call site per caller.
-- A `skip` logs only when its reason changes for that `(actor, ref)` (`_last_skip`), because the fast-tick drains re-offer a busy session every 30s. **Do not** drop the dedup: unchanged refusals rotate real sends out.
+- A `skip` logs only when its reason changes for that `(actor, ref)` (`_last_skip`), because the fast tick re-offers a busy session every 30s. **Do not** drop the dedup: unchanged refusals rotate real sends out.
 - It never raises: `OSError` is swallowed. One `O_APPEND` write per line, one `.1` rotation past `MAX_BYTES`.
 - **Do not** look up `session` in the logger. Fill it only when the caller holds it.
 
@@ -74,7 +84,7 @@ The set is closed: the PR nudge (`cycle.py`, slow tick, `PR.nudge_issue`, silenc
 `cockpit/broadcast.py` is a one-shot gesture. **Do not** give it its own send path, idle check, cell or `pill_state`. Extend `nudge_if_idle` for gating. The fan-out marker is the exception: the fan-out callers (`broadcast.py`, the TUI's `_fan_out_ask`) apply `cmux.fan_out_text`. **Never** move it into `nudge_if_idle`, which would mark the daemon's sends and single-row `a`.
 
 - `--repo` and `--worktree` filter the one loop. **Never** make either a second scope.
-- Only `--worktree` queues a ref refused as busy (`cmux.rest_pending`) in `ask_queue` (how one agent hands a line to a sibling's session): the queue holds one marker per ref, so a wider fan-out would overwrite a pending `a` line.
+- Only `--worktree` queues a ref refused as busy (`cmux.rest_pending`) through `cmux.queue_delivery` (how one agent hands a line to a sibling's session). A wider fan-out queues nothing, so one broadcast cannot pile a line behind every busy session.
 - `--repo` matches workspace cwds against the repo's own `worktrees()` via `_repo_paths`. Name the repo by `_repo_label`, casefolded. An unknown name exits 2 and lists the repos. **Do not** accept the path basename, which is `.bare` for every bare clone.
 - `--worktree` is an exact cwd match, not a prefix and not a single ref, since a `use_worktree: false` repo hosts several sessions at one cwd. A non-directory exits 2, and it excludes `--repo`. Neither scope, nor the unscoped path, reads config, because broadcast reaches unmanaged workspaces.
 

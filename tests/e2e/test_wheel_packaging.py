@@ -50,17 +50,11 @@ def test_wheel_bundles_cockpit_package(built_wheel):
     names = set(zipfile.ZipFile(built_wheel).namelist())
     assert "cockpit/cli.py" in names
     assert any(n.endswith(".dist-info/METADATA") for n in names)
-    # The Claude Code idle-pill hook shell script must ride along in the wheel —
-    # `cockpit idle-pill <phase>` execs it, and a brew install has no plugin dir.
-    assert "cockpit/hooks/cmux-idle-pill.sh" in names
-    # Same for the bundled user-command templates — `cockpit setup` reads them
-    # via importlib.resources at install time, so they must ship in the wheel
-    # too.
-    assert "cockpit/claude_commands/cockpit-new.md" in names
-    assert "cockpit/claude_commands/cockpit-close.md" in names
-    assert "cockpit/claude_commands/cockpit-broadcast.md" in names
-    assert "cockpit/claude_commands/cockpit-nudge.md" in names
-    assert "cockpit/claude_commands/cockpit-seed.md" in names
+    # `cockpit setup` points CLAUDE_CODE_PLUGIN_DIRS at the installed package's
+    # `mod/`, so the mod's non-Python files must ride along.
+    assert "cockpit/mod/.claude-plugin/plugin.json" in names
+    assert "cockpit/mod/hooks/hooks.json" in names
+    assert "cockpit/mod/hooks/register.tsx" in names
 
 
 def test_installed_wheel_console_script_runs(built_wheel, tmp_path):

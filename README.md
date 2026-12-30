@@ -21,11 +21,10 @@ In short — the full tour is [`FEATURES.md`](FEATURES.md):
 
 ## Requirements
 
-- `git ≥ 2.30`, [`gh`](https://cli.github.com/) (authenticated), Claude Code
-- A workspace backend on `PATH` — this is what opens and focuses a terminal per worktree. Without one the table and statusline still work; nothing can be spawned:
+- `git ≥ 2.30`, [`gh`](https://cli.github.com/) (authenticated), Claude Code 2.1.352 or newer
+- A workspace backend on `PATH` — this is what opens and focuses a terminal per worktree. Without one the table and footer still work; nothing can be spawned:
   - [`cmux`](https://github.com/manaflow-ai/cmux) — macOS: `brew install --cask cmux`
   - [`limux`](https://github.com/am-will/limux) — Linux port ([releases](https://github.com/am-will/limux/releases) / AUR `limux-bin`); 0.1.23 or newer to focus; no status pills, sidebar colors, nudges or asks there
-- Optional statusline: [`cship`](https://github.com/stephenleo/cship) + [`starship`](https://starship.rs/) — `curl -fsSL https://cship.dev/install.sh | bash`, then `use_cship: true`
 
 ## Install
 
@@ -43,9 +42,9 @@ pipx install cmux-cockpit   # or: uv tool install cmux-cockpit
 cockpit setup
 ```
 
-`cockpit setup` wires the idle hooks, the `/cockpit-new` / `/cockpit-close` / `/cockpit-broadcast` / `/cockpit-nudge` / `/cockpit-diff` commands into `~/.claude/`, and on a TTY offers the optional statusline. It's idempotent — re-run it any time, or start the daemon with `cockpit watch --setup` to run it first. Update with `brew upgrade cockpit`.
+`cockpit setup` loads the cockpit mod into Claude Code: one entry in `~/.claude/settings.json` that gives every session the footer, the idle pills and the `/cockpit-new` / `/cockpit-close` / `/cockpit-broadcast` / `/cockpit-nudge` / `/cockpit-diff` commands. It asks nothing and is idempotent — re-run it any time, or start the daemon with `cockpit watch --setup` to run it first. Spawning a session needs the mod: without it `cockpit new` exits with an error and the daemon skips the spawn. Update with `brew upgrade cockpit`.
 
-Coming from the old Claude Code plugin? See [`MIGRATION.md`](MIGRATION.md), and remove the plugin *before* installing — otherwise both sets of hooks fire.
+Upgrading from a version with the cship statusline or settings.json hooks? `cockpit setup` (or the next `cockpit watch`) removes them. See [`MIGRATION.md`](MIGRATION.md).
 
 ## Use
 
@@ -84,23 +83,23 @@ Everything else has a sane default. Four worth turning on:
 - **Skills** — `skills.{session,review,plan,actions}` seed your own slash command as a spawn's first turn, e.g. `"skills": {"review": "/pr-review"}`. Unset fields fall back to cockpit's built-in prose.
 - **[Deny tools](docs/config.md#per-repo-fields-repos)** — `deny_tools` denies permission rules in every session cockpit launches, per repo or per org. E.g. `["mcp__linear-<workspace>"]` keeps one client's Linear MCP out of another client's sessions.
 
-Full field reference: [`docs/config.md`](docs/config.md) (and [`cockpit/config.example.json`](cockpit/config.example.json)). Only the statusline is prompted for at `cockpit setup` (it installs binaries); every other setting is a plain `config.json` edit, validated at startup.
+Full field reference: [`docs/config.md`](docs/config.md) (and [`cockpit/config.example.json`](cockpit/config.example.json)). Every setting is a plain `config.json` edit, validated at startup.
 
-## Statusline (optional)
+## Footer
 
-Cockpit can also drive Claude Code's own statusLine, so a session shows where it stands without switching to the dashboard — budget on the first line, PR on the second:
+The mod draws a band above each session's prompt, so a session shows where it stands without switching to the dashboard: the worktree and PR on the first line, the session's budget on the second.
 
 ```text
-🤖 Opus 4.7   🧠 7%/1M   ⌛ 4%/5h   khivi/fix-login   ✓ clean
-TICKET-123   APPROVED   #9999   ✓   Add login flow
+khivi/fix-login   ✓ clean   TICKET-123   #9999   APPROVED   ✓   Add login flow
+🤖 claude-opus-4-7   🧠 7%/1M   ⌛ 4%/5h
 ```
 
-Set `use_cship: true` (or accept the prompt at `cockpit setup`); drop fields you don't want with `statusline_hide`.
+Drop fields you don't want with `statusline_hide`.
 
 ## Uninstall
 
 ```bash
-cockpit teardown          # remove the ~/.claude statusLine/hooks/commands (do this before uninstall)
+cockpit teardown          # remove the mod entry from ~/.claude/settings.json (do this before uninstall)
 rm -rf ~/.config/cockpit  # state only; your worktrees remain
 brew uninstall cockpit
 ```

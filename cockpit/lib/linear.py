@@ -124,7 +124,7 @@ _TICKET_STATES_BATCH_QUERY = (
 )
 
 # Same team-batched shape, but pulling each ticket's human `title` — the
-# cache-enrichment field a statusline consumer (cship) reads to show the ticket
+# cache-enrichment field the mod footer reads to show the ticket
 # name next to its id, so it never needs its own Linear round-trip.
 _TICKET_TITLES_BATCH_QUERY = (
     "query($team:String!,$numbers:[Float!]!){"

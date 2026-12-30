@@ -31,7 +31,7 @@ _MARKER_RE = re.compile(r"^([a-z0-9.-]+)~(\d+)$")
 # Bump deliberately, in the same change that adds or drops a waiver. The pin is
 # what keeps "no test can assert this" from becoming the path of least
 # resistance for a bullet that merely lacks a test.
-WAIVED_COUNT = 31
+WAIVED_COUNT = 32
 
 
 def _spec_bullets() -> tuple[dict[str, int], set[str]]:

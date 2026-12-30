@@ -96,8 +96,8 @@ forbidden_modules = [
     "cockpit.config_cmd",
     "cockpit.ports_cmd",
     "cockpit.status",
-    "cockpit.statusline",
-    "cockpit.starship",
+    "cockpit.mod_cmd",
+    "cockpit.footer_fields",
 ]
 
 [[tool.importlinter.contracts]]
@@ -119,8 +119,8 @@ source_modules = [
     "cockpit.config_cmd",
     "cockpit.ports_cmd",
     "cockpit.status",
-    "cockpit.statusline",
-    "cockpit.starship",
+    "cockpit.mod_cmd",
+    "cockpit.footer_fields",
 ]
 forbidden_modules = ["cockpit.cli", "cockpit.cockpit", "cockpit.tui"]
 
@@ -137,8 +137,8 @@ forbidden_modules = [
     "cockpit.config_cmd",
     "cockpit.ports_cmd",
     "cockpit.status",
-    "cockpit.statusline",
-    "cockpit.starship",
+    "cockpit.mod_cmd",
+    "cockpit.footer_fields",
 ]
 
 [tool.mypy]

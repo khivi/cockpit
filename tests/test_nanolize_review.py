@@ -27,10 +27,10 @@ def test_every_carried_path_is_a_tracked_regular_file() -> None:
     assert bad == []
 
 
-def test_every_slash_command_template_is_carried() -> None:
+def test_every_mod_file_is_carried() -> None:
     carried = set(REVIEW["start_execution_review"]["carry"])
-    templates = {p for p in _tracked() if p.startswith("cockpit/claude_commands/")}
-    assert templates - carried == set()
+    mod_files = {p for p in _tracked() if p.startswith("cockpit/mod/")}
+    assert mod_files and mod_files - carried == set()
 
 
 def test_post_delivery_checks_pass_on_the_original() -> None:

@@ -285,13 +285,13 @@ def test_banned_substring_absent(target: Path, needle: str, why: str) -> None:
 
 
 @pytest.mark.covers("cache.renderer-readonly~2")
-def test_starship_is_a_strict_cache_reader() -> None:
-    """starship's field printers are read-only: the daemon owns every cell,
+def test_footer_is_a_strict_cache_reader() -> None:
+    """The footer field printers are read-only: the daemon owns every cell,
     so a renderer that shells out itself would race the writer and could
     show a value the daemon never derived. `GitStatusCounts` is the one
     `.git` import — a plain data type, not a git-shelling call — so it is
     named explicitly rather than banning the whole module."""
-    tree = _parse(COCKPIT_ROOT / "lib" / "starship.py")
+    tree = _parse(COCKPIT_ROOT / "lib" / "footer.py")
     referenced = _referenced_names(tree)
     assert "subprocess" not in referenced
     assert "atomic_write" not in referenced
@@ -304,7 +304,7 @@ def test_starship_is_a_strict_cache_reader() -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
     } - {"GitStatusCounts"}
     leaked = referenced & git_symbols
-    assert not leaked, f"starship.py reaches into git.py's I/O surface: {leaked}"
+    assert not leaked, f"lib/footer.py reaches into git.py's I/O surface: {leaked}"
 
 
 # ── slack.no-preflight ────────────────────────────────────────────────
@@ -373,7 +373,7 @@ def test_events_py_never_imports_cache_module() -> None:
 def test_atomic_write_text_is_the_only_temp_then_replace_writer() -> None:
     """`config.py::_atomic_write_text` is the one place that performs a
     literal `os.replace(tmp, path)` — every other atomic write (including
-    `lib.cache.atomic_write` and `lib.seed_queue.enqueue`, both PID-suffixed
+    `lib.cache.atomic_write` and `lib.deliver.enqueue`, both PID-suffixed
     temp files too) uses `Path.replace`, a different call node, so this
     checks the exact dotted call rather than the general write shape."""
     config_path = COCKPIT_ROOT / "lib" / "config.py"
@@ -424,8 +424,8 @@ def test_close_workspace_is_only_called_by_the_self_close_funnel() -> None:
 
 # ── cache.session-cells ──────────────────────────────
 
-# Every stem `claude.py::stash_from_stdin` writes, plus `bg-tasks` from
-# `claude.py::stash_bg_tasks` (the idle-pill Stop hook). The daemon may still READ
+# Every stem `mod_cmd.py::stash` writes, plus `bg-tasks` from
+# `claude.py::stash_bg_tasks` (via `cockpit mod stop`). The daemon may still READ
 # "cost" (it derives wt-cost from it) — this set is checked only against
 # atomic_write(session_cache(...)) call pairs, never against read_text(...)
 # ones, so that exception falls out of the call shape rather than needing an
@@ -465,10 +465,10 @@ def _session_cell_writes(tree: ast.AST) -> set[str]:
     return stems
 
 
-@pytest.mark.covers("cache.session-cells~1")
+@pytest.mark.covers("cache.session-cells~2")
 def test_daemon_never_writes_a_session_scoped_cell() -> None:
-    """Session cells are written exactly once, from `claude.py::
-    stash_from_stdin` off the statusLine hook — the daemon has no visibility
+    """Session cells are written exactly once, from `mod_cmd.py::stash` off
+    the mod's usage events — the daemon has no visibility
     into a session's own context/rate-limit/cost, so a daemon-side write
     would fabricate a value with no source of truth behind it."""
     daemon_files = [

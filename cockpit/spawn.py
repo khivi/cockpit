@@ -112,11 +112,15 @@ from pathlib import Path
 
 from cockpit.lib import action_log, spawn_results
 from cockpit.lib.cmux import (
+    MOD_REQUIRED_MSG,
     CmuxUnavailable,
     deliver_followup,
+    launch_deliver_id,
+    mod_missing_for_spawn,
     require_workspace_binary,
     set_session_color,
     spawn_workspace,
+    split_for_launch,
     workspace_cwds,
     workspace_names,
 )
@@ -167,7 +171,7 @@ from cockpit.lib.github_issues import (
     add_label,
 )
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
-from cockpit.lib.prompts import claude_command, review_lead, split_prompt_prefix
+from cockpit.lib.prompts import claude_command, review_lead
 from cockpit.lib.registry import register_cwd
 from cockpit.lib.slack import slack_seed
 from cockpit.lib.spawn_results import SPAWN_RESULT_ENV
@@ -974,6 +978,9 @@ def _record_result(args: argparse.Namespace, rc: int, error: str) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
+    # Before any worktree, repo registration or workspace exists to leave behind.
+    if mod_missing_for_spawn():
+        return _die(MOD_REQUIRED_MSG, code=2)
     if args.repo is not None and find_repo_by_name(args.repo) is None:
         return _die(_unknown_repo_msg(args.repo))
     report_to = _caller_workspace_cwd() if args.report_back else None
@@ -1316,7 +1323,7 @@ def _run(args: argparse.Namespace) -> int:
             # task. A blank worktree (`cockpit new <name> --repo <repo>` with
             # none of those) is ready to work on, so it gets no seeded guidance —
             # any configured `prompt_prefix` (e.g. a session-setup skill) still
-            # rides via `claude_command()`, and the user states the task live.
+            # runs, and the user states the task live.
             prompt = _plan_only_prompt(
                 branch,
                 pr_info,
@@ -1372,16 +1379,13 @@ def _run(args: argparse.Namespace) -> int:
                 ws_name = ws_refs.get(existing_ref, ws_name)
     attached_ws = existing_ref is not None
     if existing_ref is None:
-        # A configured `prompt_prefix` (e.g. a session-setup slash command)
-        # rides in as the initial turn; the task body, if any, is delivered as
-        # a SEPARATE second submission so the two don't collapse onto one
-        # slash-command line.
-        initial, followup = split_prompt_prefix(prompt)
+        launch = split_for_launch(prompt)
         new_ref = spawn_workspace(
             ws_name,
             wt,
             claude_command(
-                initial,
+                launch.initial,
+                set_env=launch.env,
                 strip_env=credential_env_names(),
                 deny=deny_tools(repo_entry=_repo_entry_or_none(args.repo)),
                 review=bool(args.review) or untrusted,
@@ -1397,25 +1401,32 @@ def _run(args: argparse.Namespace) -> int:
             )
         if new_ref is not None:
             repo_entry = _repo_entry_or_none(args.repo) or {}
-            set_session_color(new_ref, repo_entry.get("sidebar_color"))
-        if new_ref is not None and followup:
-            deliver_followup(new_ref, followup, cwd=wt)
+            deliver_id = launch_deliver_id(new_ref, launch)
+            set_session_color(
+                new_ref, repo_entry.get("sidebar_color"), deliver_id=deliver_id
+            )
+            # Not short-circuited: every text gets its try.
+            sent = [
+                deliver_followup(new_ref, text, tag="seed", deliver_id=deliver_id)
+                for text in launch.queued
+            ]
+            if not all(sent):
+                # The body rode off the launch command into the queue, so the
+                # session is empty. Typing it would race the cold start.
+                print(
+                    f"error: task not delivered to workspace {ws_name}: the "
+                    "delivery queue refused it. The session is empty; paste "
+                    "the task into it or re-run `cockpit new`.",
+                    file=sys.stderr,
+                )
+                return 1
     elif prompt:
         # The worktree's Claude is already running, so the prompt can't ride in
-        # on `--command`. Deliver it into the live session: type the text into
-        # the workspace's terminal surface, then submit with Enter. Without
-        # this, re-spawning onto an existing workspace silently drops the
-        # PR-action / plan / `-- <text>` / context prompt.
-        # Through `deliver_followup`, not a raw send pair: it is the one place
-        # a non-gated delivery collapses the text to a single line, and without
-        # that a multi-line prompt submits its first fragment as a truncated
-        # instruction of its own. It also brings the readiness wait and the
-        # logged-not-raised send failure this call site had neither of.
-        # A failed delivery still exits 0: the attach succeeded, and two of
-        # `deliver_followup`'s three failures queue the body for the daemon.
-        if deliver_followup(existing_ref, prompt, cwd=wt):
+        # on `--command`; queue it for that session instead. A failed queue
+        # still exits 0: the attach succeeded.
+        if deliver_followup(existing_ref, prompt, tag="seed"):
             print(
-                f"note: delivered prompt to existing workspace {ws_name}",
+                f"note: queued prompt to existing workspace {ws_name}",
                 file=sys.stderr,
             )
         else:

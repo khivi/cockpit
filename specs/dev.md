@@ -34,6 +34,11 @@
 
 - [dev-script.git-refusal~1] Given `dev.sh -- new` or `-- close`, it exits 2
   and refuses to run. It creates no sandbox.
+- [dev-script.claude-sandbox~1] Given `dev.sh --claude` with no seeded sandbox,
+  it exits 2. Given a seeded sandbox, it execs `claude` with `COCKPIT_HOME`,
+  `TMPDIR` and `COCKPIT_RUNTIME_DIR` inside the sandbox. Its
+  `CLAUDE_CODE_PLUGIN_DIRS` keeps the other mods and swaps in only this
+  worktree's cockpit mod.
 - [dry.surfaces~1] Given a dry fast tick, no live cmux call is made. The
   rename and recolour passes stay home. The local disk republish still runs.
 - [dry.threading~1] `_build_state(dry)` reaches `cycle_all`'s `dry` kwarg for

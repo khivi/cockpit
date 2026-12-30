@@ -207,9 +207,9 @@ def test_no_launch_path_spells_the_agent_binary_inline():
     exactly what `_run_repo_skills`' `fast_skills` run was.
     """
     root = Path(__file__).resolve().parents[2] / "cockpit"
-    # `lib/mcp.py` names the binary to *query* it (`claude mcp list`), which is
-    # not a launch path — nothing there starts an agent session.
-    exempt = {"prompts.py", "mcp.py"}
+    # `lib/mcp.py` (`claude mcp list`) and `lib/preflight.py` (`claude --version`)
+    # name the binary to *query* it, which is not a launch path.
+    exempt = {"prompts.py", "mcp.py", "preflight.py"}
     # A string literal that IS the binary, or leads a flag / slash command /
     # interpolation — never prose that merely opens with the word, of which
     # `config.py`'s "claude hooks unchanged" prints are the honest kind.

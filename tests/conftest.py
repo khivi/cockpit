@@ -172,12 +172,10 @@ def _isolate_runtime_dir(tmp_path):
     Same shape as `_hermetic_git_env` above, including not requesting
     `monkeypatch` — see `_isolate_hidden_repos` for why that ordering matters.
     """
-    import cockpit.lib.ask_queue as ask_mod
     import cockpit.lib.brief as brief_mod
     import cockpit.lib.config as config_mod
     import cockpit.lib.daemon_signal as signal_mod
-    import cockpit.lib.seed_bodies as bodies_mod
-    import cockpit.lib.seed_queue as seed_mod
+    import cockpit.lib.deliver as deliver_mod
     import cockpit.lib.spawn_results as results_mod
 
     runtime = tmp_path / "runtime"
@@ -189,10 +187,7 @@ def _isolate_runtime_dir(tmp_path):
         signal_mod.STATE_DIR,
         signal_mod.RESULT_DIR,
         signal_mod.PID_FILE,
-        seed_mod.STATE_DIR,
-        bodies_mod.STATE_DIR,
-        bodies_mod.COMMAND_PATH,
-        ask_mod.STATE_DIR,
+        deliver_mod.STATE_DIR,
         results_mod.STATE_DIR,
         brief_mod.STATE_PATH,
     )
@@ -204,24 +199,16 @@ def _isolate_runtime_dir(tmp_path):
     # import — so patching config's alone leaves `kick_running` reading (and
     # `os.kill`-ing, and unlinking) the developer's real pidfile.
     signal_mod.PID_FILE = runtime / "cockpit.pid"
-    # Same by-value binding, and a sharper edge: `deliver_followup` queues a
-    # retry on every failed delivery, and the suite's cmux stub fails them all —
-    # so without this line an unrelated test drops a marker in the developer's
-    # real queue and the next live fast tick types that body into whatever
-    # workspace now holds the ref.
-    seed_mod.STATE_DIR = runtime / "seed-requests"
-    # Same by-value binding: a TUI test whose `a` is refused queues a line the
-    # live fast tick would type into whatever workspace holds that ref.
-    ask_mod.STATE_DIR = runtime / "ask-requests"
+    # Same by-value binding, and a sharper edge: every nudge the suite's cmux
+    # stub lets through queues an entry, and the developer's live mod would
+    # submit it into whatever session holds that workspace id.
+    deliver_mod.STATE_DIR = runtime / "deliver"
+    deliver_mod._watch.clear()
     # Same by-value binding: a `--pr` spawn test that fails would otherwise drop
     # a marker the real daemon then surfaces as a failed spawn.
     results_mod.STATE_DIR = runtime / "spawn-results"
-    bodies_mod.STATE_DIR = runtime / "seed-bodies"
     # Same by-value binding: a cycle test would roll the real brief baseline.
     brief_mod.STATE_PATH = runtime / "brief.json"
-    # Absent by default, so a developer who ran `cockpit setup` doesn't flip
-    # every `deliver_followup` test onto the token path.
-    bodies_mod.COMMAND_PATH = tmp_path / "claude-commands" / "cockpit-seed.md"
     yield
     (
         config_mod.COCKPIT_RUNTIME_DIR,
@@ -229,10 +216,7 @@ def _isolate_runtime_dir(tmp_path):
         signal_mod.STATE_DIR,
         signal_mod.RESULT_DIR,
         signal_mod.PID_FILE,
-        seed_mod.STATE_DIR,
-        bodies_mod.STATE_DIR,
-        bodies_mod.COMMAND_PATH,
-        ask_mod.STATE_DIR,
+        deliver_mod.STATE_DIR,
         results_mod.STATE_DIR,
         brief_mod.STATE_PATH,
     ) = prev
@@ -240,6 +224,18 @@ def _isolate_runtime_dir(tmp_path):
         os.environ.pop("COCKPIT_RUNTIME_DIR", None)
     else:
         os.environ["COCKPIT_RUNTIME_DIR"] = prev_env
+
+
+@pytest.fixture(autouse=True)
+def _mod_installed():
+    """Sends read the developer's real ~/.claude/settings.json to pick queued vs
+    typed; pin "mod installed" so a cmux stub queues on every machine."""
+    import cockpit.lib.cmux as cmux_mod
+
+    prev = cmux_mod._mod_queue
+    cmux_mod._mod_queue = lambda: True
+    yield
+    cmux_mod._mod_queue = prev
 
 
 def _git(cwd: Path, *args: str) -> str:

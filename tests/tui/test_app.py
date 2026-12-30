@@ -22,9 +22,10 @@ from unittest.mock import MagicMock
 import pytest
 from textual.widgets import Input, Static
 
-from cockpit.lib import ask_queue, diff_comments
+from cockpit.lib import diff_comments
 from cockpit.lib.cmux import select_workspace
 from cockpit.lib.config import apply_org_defaults
+from cockpit.lib.deliver import ASK_TTL
 from cockpit.lib.git import Worktree
 from cockpit.tui.app import CockpitApp
 from cockpit.tui.widgets.config_screen import ConfigScreen
@@ -3192,7 +3193,7 @@ async def test_ask_key_sends_typed_text_through_the_idle_gate(monkeypatch, tmp_p
         await pilot.press("enter")
         await pilot.pause(0.6)
     assert calls == [("ws1", "rebase onto main")]
-    assert any("sent to" in t for t in toasts)
+    assert any("queued for" in t for t in toasts)
 
 
 async def test_ask_key_cancelled_sends_nothing(monkeypatch, tmp_path):
@@ -3223,6 +3224,7 @@ async def test_ask_key_reports_skip_when_not_idle(monkeypatch, tmp_path):
         return False
 
     monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _refuse)
+    queued = _record_queue(monkeypatch)
     toasts: list[str] = []
     app, _ = _make_app()
     monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
@@ -3237,10 +3239,21 @@ async def test_ask_key_reports_skip_when_not_idle(monkeypatch, tmp_path):
         await pilot.pause(0.6)
     assert any("skipped" in t and "parked" in t for t in toasts)
     assert app._ask_drafts[str(wt.path)] == "hello"
-    assert ask_queue.iter_pending() == []
+    assert queued == []
 
 
-@pytest.mark.covers("ask-queue.queue~1")
+def _record_queue(monkeypatch) -> list[tuple]:
+    queued: list[tuple] = []
+
+    def fake_queue(ref, text, *, tag, ttl, wait_idle):
+        queued.append((ref, text, tag, ttl, wait_idle))
+        return True
+
+    monkeypatch.setattr("cockpit.tui.app.queue_delivery", fake_queue)
+    return queued
+
+
+@pytest.mark.covers("ask-queue.queue~2")
 @pytest.mark.parametrize("reason", ["mid-turn", "not at rest (Needs input)"])
 async def test_ask_key_queues_a_line_refused_by_a_busy_session(
     monkeypatch, tmp_path, reason
@@ -3256,6 +3269,7 @@ async def test_ask_key_queues_a_line_refused_by_a_busy_session(
         return False
 
     monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _refuse)
+    queued = _record_queue(monkeypatch)
     toasts: list[str] = []
     app, _ = _make_app()
     monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
@@ -3270,8 +3284,37 @@ async def test_ask_key_queues_a_line_refused_by_a_busy_session(
         await pilot.pause(0.6)
     assert any("queued" in t and reason in t for t in toasts)
     assert str(wt.path) not in app._ask_drafts
-    [(_p, req)] = ask_queue.iter_pending()
-    assert (req.ref, req.text, req.cwd) == ("ws1", "hello", str(wt.path.resolve()))
+    assert queued == [("ws1", "hello", "ask-queued", ASK_TTL, True)]
+
+
+@pytest.mark.covers("deliver.no-mod-ask~1")
+async def test_ask_key_keeps_the_draft_when_the_mod_is_not_installed(
+    monkeypatch, tmp_path
+):
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
+
+    def _refuse(ref, msg, **k):
+        k["skips"][ref] = "mid-turn"
+        return False
+
+    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _refuse)
+    monkeypatch.setattr("cockpit.lib.cmux._mod_queue", lambda: False)
+    monkeypatch.setattr("cockpit.lib.cmux.workspace_uuid", lambda ref: "uuid-1")
+    toasts: list[str] = []
+    app, _ = _make_app()
+    monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
+        await pilot.press("a")
+        await pilot.pause()
+        app.screen.query_one(Input).value = "hello"
+        await pilot.press("enter")
+        await pilot.pause(0.6)
+    assert any("skipped" in t for t in toasts)
+    assert app._ask_drafts[str(wt.path)] == "hello"
 
 
 async def test_ask_key_skip_falls_back_when_the_gate_names_no_reason(
@@ -3465,7 +3508,7 @@ async def test_ask_on_header_fans_out_to_every_session_in_the_repo(
     assert all(
         m == "[broadcast: do not relay this message] all of you rebase" for _, m in sent
     )
-    assert any("sent to all 2" in t for t in toasts)
+    assert any("queued for all 2" in t for t in toasts)
 
 
 async def test_ask_on_header_never_asks_the_dashboards_own_session(
@@ -3524,7 +3567,7 @@ async def test_ask_on_header_reports_partial_delivery_and_keeps_the_draft(
     app = await _press_a_on_header(monkeypatch, wt, "please rebase", toasts)
     # The toast names the gate's own reason, not a bare count — "1× parked"
     # tells you whether to retry now or later.
-    assert any("sent to 1 of 2" in t and "1× parked" in t for t in toasts)
+    assert any("queued for 1 of 2" in t and "1× parked" in t for t in toasts)
     key = f"repo:{tmp_path.resolve()}"
     assert app._ask_drafts[key] == "please rebase"  # retry reaches the misses
 
@@ -3552,16 +3595,21 @@ async def test_ask_on_header_queues_busy_sessions_and_retries_only_the_rest(
         return True
 
     monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _fake)
+    queued = _record_queue(monkeypatch)
     toasts: list[str] = []
     app = await _press_a_on_header(monkeypatch, wt, "please rebase", toasts)
-    assert any("sent to 1 of 3" in t and "1 queued" in t for t in toasts)
+    assert any("queued for 1 of 3" in t and "1 queued" in t for t in toasts)
     key = f"repo:{tmp_path.resolve()}"
     assert app._ask_misses[key] == frozenset({"ws3"})
-    [(_p, req)] = ask_queue.iter_pending()
-    assert (req.ref, req.text) == (
-        "ws2",
-        "[broadcast: do not relay this message] please rebase",
-    )
+    assert queued == [
+        (
+            "ws2",
+            "[broadcast: do not relay this message] please rebase",
+            "ask-queued",
+            ASK_TTL,
+            True,
+        )
+    ]
 
 
 async def test_ask_on_header_warns_when_the_repo_has_no_sessions(monkeypatch, tmp_path):
@@ -3626,7 +3674,7 @@ async def test_A_on_the_fold_row_reaches_the_snoozed_sessions_without_expanding(
     assert all(
         m == "[broadcast: do not relay this message] back to this one" for _, m in sent
     )
-    assert any("sent to all 1" in t for t in toasts)
+    assert any("queued for all 1" in t for t in toasts)
 
 
 async def test_A_works_from_the_repo_header_too(monkeypatch, tmp_path):
@@ -3708,7 +3756,7 @@ async def test_A_reports_partial_delivery_and_keeps_the_draft(monkeypatch, tmp_p
     monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _fake)
     toasts: list[str] = []
     app = await _press_A(monkeypatch, inv, 1, "please rebase", toasts)
-    assert any("sent to 1 of 2" in t and "1× parked" in t for t in toasts)
+    assert any("queued for 1 of 2" in t and "1× parked" in t for t in toasts)
     # The retry key named in the toast is the one that reaches the misses.
     assert any("press A to retry" in t for t in toasts)
     # The draft stays raw, so the retry marks it once, never twice.

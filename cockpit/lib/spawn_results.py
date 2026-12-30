@@ -7,7 +7,7 @@ verdict here -- one JSON marker per (repo, PR) under `$COCKPIT_RUNTIME_DIR` --
 and the daemon folds the markers into a cache payload the TUI shows
 (`orchestrators/spawn_failures.py`).
 
-Machine-local runtime state, like `seed_queue`: a synced `$COCKPIT_HOME` would
+Machine-local runtime state, like `lib/deliver.py`: a synced `$COCKPIT_HOME` would
 show one machine's failures on another. Keyed by the repo's nwo name plus the PR
 number, matching `NudgePref`: a bare number is not an identity.
 
@@ -82,7 +82,7 @@ def record_failure(
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        # pid-scoped temp: see `seed_queue.enqueue`.
+        # pid-scoped temp: see `deliver.enqueue`.
         tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
         tmp.write_text(json.dumps(payload, indent=2))
         tmp.replace(path)

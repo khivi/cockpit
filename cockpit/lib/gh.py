@@ -720,6 +720,12 @@ def repo_nwo(repo_dir: Path) -> tuple[str, str]:
 # never nudged. Lives here, next to `PR.nudge_issue`, so the model is the single
 # authority; `cycle` imports it rather than declaring its own copy.
 ACTIONABLE_ISSUES = frozenset({"ci", "comments", "conflicts"})
+# Keys MUST cover `ACTIONABLE_ISSUES`, the values the `pr-nudge` cell can hold.
+ACTION_TEXT = {
+    "ci": "CI failing",
+    "comments": "unresolved comments",
+    "conflicts": "merge conflict",
+}
 
 
 @dataclass

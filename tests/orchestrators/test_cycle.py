@@ -109,6 +109,35 @@ def test_run_repo_skills_fast_runs_subprocess(tmp_path, monkeypatch):
     assert calls[0][1]["cwd"] == repo_path
 
 
+@pytest.mark.covers("mod.fast-skill-env~2")
+def test_only_the_fast_skill_child_drops_the_workspace_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("cleanup-worktrees", "nudge-reviewers"):
+        d = tmp_path / ".claude" / "skills" / name
+        d.mkdir(parents=True)
+        (d / "skill.md").write_text(f"# {name}")
+    repo_path = tmp_path / "repo"
+    repo_path.mkdir()
+    repo_entry = {
+        "path": str(repo_path),
+        "fast_skills": ["cleanup-worktrees"],
+        "slow_skills": ["nudge-reviewers"],
+    }
+    runs: list[str] = []
+    with (
+        patch.object(
+            cycle.subprocess, "run", side_effect=lambda c, **kw: runs.append(c)
+        ),
+        patch.object(cycle, "workspace_names", return_value={}),
+        patch.object(cycle, "spawn_workspace", return_value=None) as spawn,
+    ):
+        cycle._run_repo_skills(repo_entry, dry=False, strip_env=(), deny=())
+
+    assert "-u 'CMUX_WORKSPACE_ID'" in runs[0]
+    assert "-u 'COCKPIT_DELIVER_ID'" in runs[0]
+    assert "CMUX_WORKSPACE_ID" not in spawn.call_args.args[2]
+
+
 def test_run_repo_skills_fast_dry_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     skill_dir = tmp_path / ".claude" / "skills" / "cleanup-worktrees"
@@ -164,6 +193,22 @@ def test_run_repo_skills_slow_spawns_workspace(tmp_path, monkeypatch):
     name, cwd, _command = spawn_calls[0]
     assert name == "skill-nudge-reviewers"
     assert cwd == repo_path
+
+
+@pytest.mark.covers("spawn.requires-mod~2")
+def test_run_repo_skills_slow_skips_without_the_mod(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    skill_dir = tmp_path / ".claude" / "skills" / "x"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "skill.md").write_text("# x")
+    repo_entry = {"path": str(tmp_path), "slow_skills": ["x"]}
+    with (
+        patch.object(cycle, "mod_missing_for_spawn", return_value=True),
+        patch.object(cycle, "workspace_names", return_value={}),
+        patch.object(cycle, "spawn_workspace") as spawn,
+    ):
+        cycle._run_repo_skills(repo_entry, dry=False, strip_env=(), deny=())
+    spawn.assert_not_called()
 
 
 def test_run_repo_skills_slow_idempotent(tmp_path, monkeypatch):
@@ -224,7 +269,7 @@ def test_run_repo_skills_slow_dry_run_spawns_nothing(tmp_path, monkeypatch, caps
 
     with (
         patch.object(cycle, "workspace_names", return_value={}),
-        patch.object(cycle, "split_prompt_prefix", return_value=("/x", "body")),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/x", "body")),
         patch.object(cycle, "spawn_workspace") as mock_spawn,
         patch.object(cycle, "deliver_followup") as mock_follow,
     ):
@@ -242,14 +287,54 @@ def test_run_repo_skills_slow_delivers_followup(tmp_path, monkeypatch):
 
     with (
         patch.object(cycle, "workspace_names", return_value={}),
-        patch.object(cycle, "split_prompt_prefix", return_value=("/x", "body")),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/x", "body")),
         patch.object(cycle, "spawn_workspace", return_value="workspace:7") as spawn,
         patch.object(cycle, "deliver_followup") as follow,
     ):
         cycle._run_repo_skills(repo_entry, dry=False, strip_env=(), deny=())
 
     spawn.assert_called_once_with("skill-nudge-reviewers", repo_path, ANY)
-    follow.assert_called_once_with("workspace:7", "body", cwd=repo_path)
+    follow.assert_called_once_with("workspace:7", "body", tag="skill", deliver_id=None)
+
+
+def test_run_repo_skills_slow_on_cmux_queues_the_prefix_too(tmp_path, monkeypatch):
+    _repo_path, repo_entry = _slow_skill_repo(tmp_path, monkeypatch)
+
+    with (
+        patch.object(cycle, "workspace_names", return_value={}),
+        patch("cockpit.lib.cmux.tool.is_cmux", return_value=True),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/x", "body")),
+        patch.object(cycle, "spawn_workspace", return_value="workspace:7") as spawn,
+        patch.object(cycle, "set_session_color"),
+        patch.object(cycle, "deliver_followup") as follow,
+    ):
+        cycle._run_repo_skills(repo_entry, dry=False, strip_env=(), deny=())
+
+    assert spawn.call_args.args[2] == "claude"
+    assert [c.args[1] for c in follow.call_args_list] == ["/x", "body"]
+
+
+@pytest.mark.covers("spawn.cmux-seed-order~2")
+def test_run_repo_skills_slow_on_limux_queues_under_the_spawn_id(tmp_path, monkeypatch):
+    _repo_path, repo_entry = _slow_skill_repo(tmp_path, monkeypatch)
+    repo_entry["sidebar_color"] = "Teal"
+
+    with (
+        patch.object(cycle, "workspace_names", return_value={}),
+        patch("cockpit.lib.cmux.tool.resolve_tool", return_value="limux"),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/x", "body")),
+        patch.object(cycle, "spawn_workspace", return_value="workspace:7") as spawn,
+        patch.object(cycle, "set_session_color") as color,
+        patch.object(cycle, "deliver_followup") as follow,
+    ):
+        cycle._run_repo_skills(repo_entry, dry=False, strip_env=(), deny=())
+
+    deliver_id = color.call_args.kwargs["deliver_id"]
+    assert spawn.call_args.args[2] == f"env COCKPIT_DELIVER_ID='{deliver_id}' claude"
+    assert [(c.args[1], c.kwargs["deliver_id"]) for c in follow.call_args_list] == [
+        ("/x", deliver_id),
+        ("body", deliver_id),
+    ]
 
 
 def test_run_repo_skills_slow_no_followup_when_spawn_fails(tmp_path, monkeypatch):
@@ -257,7 +342,7 @@ def test_run_repo_skills_slow_no_followup_when_spawn_fails(tmp_path, monkeypatch
 
     with (
         patch.object(cycle, "workspace_names", return_value={}),
-        patch.object(cycle, "split_prompt_prefix", return_value=("/x", "body")),
+        patch("cockpit.lib.cmux.split_prompt_prefix", return_value=("/x", "body")),
         patch.object(cycle, "spawn_workspace", return_value=None),
         patch.object(cycle, "deliver_followup") as follow,
     ):
@@ -2753,6 +2838,24 @@ def test_spawn_missing_bg_spawns_my_pr_without_worktree(tmp_path):
         cycle._spawn_missing_workspaces(ctx, {"name": "n"})
     bg.assert_called_once_with(ctx, "n", 7, "khivi/feat", review=False)
     sp.assert_not_called()
+
+
+@pytest.mark.covers("spawn.requires-mod~2")
+def test_spawn_missing_without_the_mod_launches_nothing(tmp_path, capsys):
+    """No `--pr` child, no in-process spawn: the child would only exit 2,
+    retry on backoff and fill the spawn-failures screen."""
+    ctx = _spawn_ctx(tmp_path, prs=[_pr_n(7, "khivi/feat")], wts=[])
+    with (
+        patch.object(cycle, "mod_missing_for_spawn", return_value=True),
+        patch.object(cycle, "_bg_spawn_pr") as bg,
+        patch.object(cycle, "spawn_pr_workspace") as sp,
+        patch.object(cycle, "spawn_orphan_workspace") as so,
+    ):
+        cycle._spawn_missing_workspaces(ctx, {"name": "n"})
+    bg.assert_not_called()
+    sp.assert_not_called()
+    so.assert_not_called()
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.covers("spawn.opt-out~2")

@@ -49,6 +49,21 @@ def _clean_cockpit_home(tmp_path):
     mod.COCKPIT_HOME = prev
 
 
+_REAL_CLAUDE_FLOOR = preflight_mod._warn_claude_floor
+
+
+@pytest.fixture(autouse=True)
+def _claude_is_current(monkeypatch):
+    """The floor check runs the real `claude --version`; tests of it call
+    `_REAL_CLAUDE_FLOOR` with `subprocess.run` stubbed."""
+    monkeypatch.setattr(preflight_mod, "_warn_claude_floor", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_user_footer_configs(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-xdg"))
+
+
 def _all_required(tmp_path, monkeypatch) -> None:
     # `cockpit` too — preflight soft-warns when its own console script is absent,
     # so a healthy (silent) preflight needs it on PATH alongside gh/git/cmux.
@@ -77,40 +92,6 @@ def test_preflight_exits_when_git_missing(tmp_path, monkeypatch, capsys):
         preflight({})
     assert exc.value.code == 2
     assert "`git` not found on PATH" in capsys.readouterr().err
-
-
-def test_preflight_exits_when_use_cship_and_cship_missing(
-    tmp_path, monkeypatch, capsys
-):
-    bin_dir = make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "cmux", "starship")
-    monkeypatch.setenv("PATH", str(bin_dir))
-    with pytest.raises(SystemExit) as exc:
-        preflight({"use_cship": True})
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "use_cship=true" in err
-    assert "`cship`" in err
-
-
-def test_preflight_exits_when_use_cship_and_starship_missing(
-    tmp_path, monkeypatch, capsys
-):
-    bin_dir = make_bin_on_path(tmp_path, monkeypatch, "gh", "git", "cmux", "cship")
-    monkeypatch.setenv("PATH", str(bin_dir))
-    with pytest.raises(SystemExit) as exc:
-        preflight({"use_cship": True})
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "use_cship=true" in err
-    assert "`starship`" in err
-
-
-def test_preflight_skips_cship_check_when_use_cship_false(
-    tmp_path, monkeypatch, capsys
-):
-    _all_required(tmp_path, monkeypatch)
-    preflight({"use_cship": False})
-    assert capsys.readouterr().err == ""
 
 
 def test_preflight_warns_when_only_limux_present(tmp_path, monkeypatch, capsys):
@@ -1163,25 +1144,6 @@ def test_config_example_would_catch_a_dead_key():
         validate_config(cfg)
 
 
-def test_preflight_for_setup_skips_cship_hardfail(monkeypatch):
-    """`cockpit setup` may be about to install cship/starship, so preflight with
-    `for_setup=True` must not hard-fail on their absence — but the default
-    (watch/other) path still does."""
-    import pytest
-
-    import cockpit.lib.preflight as pf
-
-    def _which(binary):
-        return f"/x/{binary}" if binary in ("gh", "git") else None
-
-    monkeypatch.setattr(pf.shutil, "which", _which)
-    cfg = {"use_cship": True, "repos": []}
-    pf.preflight(cfg, for_setup=True)  # must not raise
-    with pytest.raises(SystemExit) as exc:
-        pf.preflight(cfg)  # default: hard-fails on missing cship
-    assert exc.value.code == 2
-
-
 # ── orgs: the wiring only preflight can catch ────────────────────────────────
 
 
@@ -1639,4 +1601,101 @@ def test_validate_config_accepts_deny_tools_lists(capsys):
             "repos": [{"name": "r", "path": "/r", "deny_tools": ["WebFetch"]}],
         }
     )
+    assert capsys.readouterr().err == ""
+
+
+# ── the Claude Code floor the mod needs ─────────────────────────────────────
+
+
+def _claude_version(monkeypatch, *, stdout="", returncode=0, raises=None):
+    def fake_run(argv, **kw):
+        assert argv == ["claude", "--version"]
+        assert kw["timeout"] == 5
+        if raises is not None:
+            raise raises
+        return subprocess.CompletedProcess(argv, returncode, stdout, "")
+
+    monkeypatch.setattr(preflight_mod.subprocess, "run", fake_run)
+
+
+@pytest.mark.covers("preflight.claude-floor~1")
+@pytest.mark.parametrize(
+    "stdout", ["2.1.352 (Claude Code)", "2.2.0 (Claude Code)", "3.0.1"]
+)
+def test_a_current_claude_is_silent(monkeypatch, capsys, stdout):
+    _claude_version(monkeypatch, stdout=stdout)
+    _REAL_CLAUDE_FLOOR()
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.covers("preflight.claude-floor~1")
+@pytest.mark.parametrize(
+    ("kw", "found"),
+    [
+        ({"stdout": "2.1.351 (Claude Code)"}, "found 2.1.351"),
+        ({"stdout": "1.9.999"}, "found 1.9.999"),
+        ({"stdout": "garbage"}, "could not read"),
+        ({"stdout": "2.1.400", "returncode": 1}, "could not read"),
+        ({"raises": FileNotFoundError("claude")}, "could not read"),
+        ({"raises": subprocess.TimeoutExpired(["claude"], 5)}, "could not read"),
+    ],
+)
+def test_an_old_or_unreadable_claude_warns_once_and_never_exits(
+    monkeypatch, capsys, kw, found
+):
+    _claude_version(monkeypatch, **kw)
+    _REAL_CLAUDE_FLOOR()
+    err = capsys.readouterr().err
+    assert err.count("needs Claude Code 2.1.352 or newer") == 1
+    assert found in err
+
+
+def test_preflight_warns_that_use_cship_is_retired(tmp_path, monkeypatch, capsys):
+    _all_required(tmp_path, monkeypatch)
+    preflight({"tool": "cmux", "use_cship": True})
+    err = capsys.readouterr().err
+    assert "`use_cship` is retired and ignored" in err
+
+
+def test_preflight_does_not_warn_about_retired_keys_when_absent(
+    tmp_path, monkeypatch, capsys
+):
+    _all_required(tmp_path, monkeypatch)
+    preflight({"tool": "cmux"})
+    err = capsys.readouterr().err
+    assert "is retired and ignored" not in err
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "hint"),
+    [
+        ("cship.toml", 'command = "cockpit statusline"\n', "no longer feeds cship"),
+        ("starship.toml", 'command = "cockpit starship model"\n', "now prints nothing"),
+    ],
+)
+def test_preflight_points_at_a_pre_mod_footer_config(
+    tmp_path, monkeypatch, capsys, name, body, hint
+):
+    _all_required(tmp_path, monkeypatch)
+    xdg = tmp_path / "xdg"
+    xdg.mkdir()
+    (xdg / name).write_text(body)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    preflight({"tool": "cmux"})
+    err = capsys.readouterr().err
+    assert f"{xdg / name} still calls" in err
+    assert hint in err
+    assert (xdg / name).read_text() == body
+
+
+def test_preflight_ignores_a_footer_config_that_never_named_cockpit(
+    tmp_path, monkeypatch, capsys
+):
+    _all_required(tmp_path, monkeypatch)
+    xdg = tmp_path / "xdg"
+    xdg.mkdir()
+    (xdg / "starship.toml").write_text('format = "$all"\n')
+    (xdg / "cship.toml").write_text("[cship]\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    preflight({"tool": "cmux"})
     assert capsys.readouterr().err == ""

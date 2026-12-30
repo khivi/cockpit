@@ -6,7 +6,7 @@ record of a new day the previous `last` becomes `baseline`, so the brief diffs
 against the state at your final tick of the previous day, overnight included.
 
 A diff baseline and nothing else: no decision, cell, pill or send reads it.
-Machine-local in `$COCKPIT_RUNTIME_DIR`, like `seed_queue`, so two machines on
+Machine-local in `$COCKPIT_RUNTIME_DIR`, like `lib/deliver.py`, so two machines on
 a synced home don't roll each other's baseline.
 """
 

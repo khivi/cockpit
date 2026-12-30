@@ -53,21 +53,13 @@ jobs:
           cache-dependency-glob: "pyproject.toml"
           ignore-nothing-to-cache: true
 
-      # Mirrors ci.yml's install for the same reason: tests/e2e/test_cship_starship.py
-      # module-skips without both binaries. Skipping them here would not just lose
-      # 10 tests, it would silently understate `lib/starship.py` and `lib/cship.py`
-      # and make the nightly number incomparable to a local run.
-      - name: Install cship + starship (e2e statusline tests)
+      # tests/test_mod.py fails under CI without `claude`.
+      # Locked at `preflight.CLAUDE_FLOOR`, so a mod API the floor lacks fails here.
+      - name: Install Claude Code (mod tests)
         run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL --retry 3 \
-            https://github.com/stephenleo/cship/releases/latest/download/cship-x86_64-unknown-linux-musl \
-            -o "$HOME/.local/bin/cship"
-          chmod +x "$HOME/.local/bin/cship"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          curl -sS https://starship.rs/install.sh | sh -s -- --yes
-          "$HOME/.local/bin/cship" --version
-          starship --version
+          npm ci --prefix .github/claude-code
+          echo "$PWD/.github/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+          .github/claude-code/node_modules/.bin/claude --version
 
       - name: Run suite with coverage
         run: |

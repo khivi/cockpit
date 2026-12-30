@@ -37,26 +37,6 @@ def test_run_exits_on_missing_git_with_install_hint(capsys, monkeypatch):
     assert "https://git-scm.com" in err
 
 
-def test_run_exits_on_missing_cship_with_install_hint(capsys, monkeypatch):
-    monkeypatch.setattr(lib_pkg.subprocess, "run", _raise_fnf)
-    with pytest.raises(SystemExit) as excinfo:
-        lib_pkg.run(["cship"])
-    assert excinfo.value.code == 2
-    err = capsys.readouterr().err
-    assert "'cship' not found on PATH" in err
-    assert "https://cship.dev" in err
-
-
-def test_run_exits_on_missing_starship_with_install_hint(capsys, monkeypatch):
-    monkeypatch.setattr(lib_pkg.subprocess, "run", _raise_fnf)
-    with pytest.raises(SystemExit) as excinfo:
-        lib_pkg.run(["starship"])
-    assert excinfo.value.code == 2
-    err = capsys.readouterr().err
-    assert "'starship' not found on PATH" in err
-    assert "https://starship.rs" in err
-
-
 def test_run_exits_on_missing_unknown_binary_without_hint(capsys, monkeypatch):
     monkeypatch.setattr(lib_pkg.subprocess, "run", _raise_fnf)
     with pytest.raises(SystemExit) as excinfo:

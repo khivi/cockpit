@@ -32,7 +32,7 @@ Every field it prints comes off the `TicketProvider` (`inbox_scopes`,
 to hold the per-provider knowledge, and the scoping field is `keys` for two
 providers, `board` for a third and absent for the fourth.
 
-Read-only, like `lib/starship.py`'s field printers: no `gh`, no network, no
+Read-only, like `lib/footer.py`'s field printers: no `gh`, no network, no
 cache or config write. `load_config()` itself never mutates `config.json` — the
 org merge and `{repo}` expansion happen in memory only. The one subprocess is
 `tickets`' cwd resolution, a `git worktree list --porcelain` via
