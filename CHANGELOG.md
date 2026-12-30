@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.1.0](https://github.com/khivi/cockpit/compare/v7.0.0...v7.1.0) (2026-12-30)
+
+
+### Features
+
+* **colors:** theme-safe /color hues, and tint the footer's repo name ([#774](https://github.com/khivi/cockpit/issues/774)) ([a6ead74](https://github.com/khivi/cockpit/commit/a6ead74cd191d4ca6b51c17e05300beba2e35793))
+
 ## [7.0.0](https://github.com/khivi/cockpit/compare/v6.3.1...v7.0.0) (2026-12-30)
 
 
