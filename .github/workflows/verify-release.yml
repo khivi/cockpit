@@ -1,0 +1,64 @@
+name: verify-release
+
+# On a pushed `v<version>` tag: poll until both release channels show this
+# version, or fail. release.yml (Homebrew tap) and publish.yml (PyPI) run
+# independently on the same tag, so a green run on one says nothing about the
+# other. This checks the end state instead of either run.
+#
+# A tag-push poller rather than `workflow_run`: that fires once per upstream
+# workflow, so it would need a wait-for-both run lookup, a token and a zizmor
+# `dangerous-triggers` exemption — and it only runs from the default branch.
+# The cost here is a loud false red if an upstream run takes over ~15 minutes;
+# re-run it, or dispatch it with the tag.
+#
+# The tap check reads the formula on the tap's `main`, which only ever holds the
+# latest tag — a dispatch for an older tag fails that half once a newer release
+# ships. `sha256` is deliberately unchecked: the bump writes it in the same
+# commit as `url`. See docs/releasing.md.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to verify, e.g. v7.1.0"
+        required: true
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait for PyPI and the tap to show this version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag $TAG is not v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          pypi="https://pypi.org/pypi/cmux-cockpit/$version/json"
+          formula="https://raw.githubusercontent.com/khivi/homebrew-cockpit/main/Formula/cockpit.rb"
+          want="url \"https://github.com/khivi/cockpit/archive/refs/tags/v$version.tar.gz\""
+
+          for try in $(seq 1 30); do
+            pypi_ok=false; tap_ok=false
+            curl -fsS -o /dev/null "$pypi" && pypi_ok=true
+            # Not `curl | grep -q`: under pipefail, grep's early exit can SIGPIPE curl into a false miss.
+            body="$(curl -fsS "$formula")" && grep -qF "$want" <<<"$body" && tap_ok=true
+            echo "try $try: pypi=$pypi_ok tap=$tap_ok"
+            if $pypi_ok && $tap_ok; then
+              echo "v$version is on PyPI and the tap"
+              exit 0
+            fi
+            sleep 30
+          done
+
+          $pypi_ok || echo "::error::PyPI has no cmux-cockpit $version ($pypi) — check the publish run"
+          $tap_ok || echo "::error::tap formula url does not name v$version — check the release run's bump-tap job"
+          exit 1

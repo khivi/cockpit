@@ -30,6 +30,8 @@ Both workflows also fail unless the tagged commit is an ancestor of `origin/main
 
 ## PyPI is the second tag consumer — trusted publishing
 
-The same tag fires `publish.yml`, uploading as **`cmux-cockpit`** (bare `cockpit` collides with Red Hat's Cockpit; the import package and console script are unchanged). It runs *independently* of `release.yml`, so a green tap PR is not evidence PyPI succeeded — check both.
+The same tag fires `publish.yml`, uploading as **`cmux-cockpit`** (bare `cockpit` collides with Red Hat's Cockpit; the import package and console script are unchanged). It runs *independently* of `release.yml`, so a green tap bump is not evidence PyPI succeeded.
+
+`verify-release.yml` fires on the same tag. It polls PyPI for `cmux-cockpit <version>` and the tap's formula for the tag's `url`, for up to 15 minutes. A red run names the channel that did not ship. It also goes red when an upstream run is slow, so check that channel's run before re-cutting anything. To re-check a tag, re-run the job or dispatch the workflow with that tag. Only the latest tag can pass, because the tap's `main` holds only the newest formula.
 
 Auth is Trusted Publishing (OIDC): there is **no** PyPI token in this repo, in GitHub secrets, or in fnox. PyPI matches four claims — Owner `khivi`, Repository `cockpit`, Workflow `publish.yml`, Environment `pypi`. Earlier `invalid-publisher` failures were fixed browser-side, not by editing `publish.yml`; that fails *before* upload, so no version is consumed and `gh run rerun` recovers it. **Do not** touch `publish.yml` — check the pending-publisher claims first. See `docs/pypi-publishing.md`.
