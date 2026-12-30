@@ -161,16 +161,15 @@ def test_cmux_color_ansi_respects_no_color(tmp_path, monkeypatch):
     assert c.CMUX_COLOR_ANSI["Teal"]("repo") == "repo"
 
 
-def test_every_sidebar_color_maps_to_a_claude_color_or_none():
-    claude_colors = {
-        "red",
+@pytest.mark.covers("spawn.session-color~3")
+def test_every_sidebar_color_maps_to_a_theme_safe_claude_color_or_none():
+    safe = {"red", "orange", "green", "blue", "purple"}
+    m = colors_mod.CMUX_TO_CLAUDE_COLOR
+    assert set(m) == set(colors_mod.CMUX_COLOR_ANSI)
+    assert set(m.values()) - {None} <= safe
+    assert [m[c] for c in ("Teal", "Aqua", "Olive", "Rose")] == [
+        "blue",
         "blue",
         "green",
-        "yellow",
         "purple",
-        "orange",
-        "pink",
-        "cyan",
-    }
-    assert set(colors_mod.CMUX_TO_CLAUDE_COLOR) == set(colors_mod.CMUX_COLOR_ANSI)
-    assert set(colors_mod.CMUX_TO_CLAUDE_COLOR.values()) - {None} <= claude_colors
+    ]

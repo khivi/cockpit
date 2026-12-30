@@ -110,24 +110,24 @@ CMUX_COLOR_ANSI: dict[str, Colorizer] = {
     "Charcoal": _ansi("1;38;5;240"),
 }
 
-# cmux `sidebar_color` → nearest Claude Code `/color` name, so a seeded
-# session's prompt bar matches its sidebar tint. `/color` offers eight hues
-# (red blue green yellow purple orange pink cyan); Charcoal has no match.
+# cmux `sidebar_color` → Claude `/color`, matching the prompt bar to the sidebar.
+# Only hues readable under every Claude theme: yellow/cyan wash out on light and
+# ANSI backgrounds, pink renders as purple under ANSI. `/color` has no grey.
 CMUX_TO_CLAUDE_COLOR: dict[str, str | None] = {
     "Red": "red",
     "Crimson": "red",
     "Orange": "orange",
     "Amber": "orange",
-    "Olive": "yellow",
+    "Olive": "green",
     "Green": "green",
-    "Teal": "cyan",
-    "Aqua": "cyan",
+    "Teal": "blue",
+    "Aqua": "blue",
     "Blue": "blue",
     "Navy": "blue",
     "Indigo": "blue",
     "Purple": "purple",
     "Magenta": "purple",
-    "Rose": "pink",
+    "Rose": "purple",
     "Brown": "red",
     "Charcoal": None,
 }

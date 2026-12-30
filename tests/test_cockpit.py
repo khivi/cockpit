@@ -194,10 +194,10 @@ def test_fast_tick_reconciles_workspace_names(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
@@ -237,10 +237,10 @@ def test_fast_tick_degrades_when_cmux_unavailable(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
@@ -282,10 +282,10 @@ def test_fast_tick_tints_spawned_workspace(tmp_path, monkeypatch):
         lambda: {"repos": [{"path": str(repo), "sidebar_color": "Teal"}]},
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
@@ -326,10 +326,10 @@ def test_fast_tick_skips_color_without_sidebar_color(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
@@ -547,10 +547,10 @@ def test_fast_tick_writes_a_cost_cell_per_worktree(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": wts
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": wts
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", costed.append)
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
@@ -582,10 +582,14 @@ def test_fast_tick_writes_cells_for_every_repos_worktrees(tmp_path, monkeypatch)
         cockpit, "load_config", lambda: {"repos": [{"path": str(r)} for r in repos]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda p, _prefix="", _name="", _tag="": by_repo[p]
+        cockpit,
+        "worktrees",
+        lambda p, _prefix="", _name="", _tag="", _color="": by_repo[p],
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda p, _name="", _tag="": written.append(p)
+        cockpit,
+        "write_git_state_cache",
+        lambda p, _name="", _tag="", _color="": written.append(p),
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
@@ -615,10 +619,10 @@ def test_fast_tick_writes_a_diff_comments_cell_per_worktree(tmp_path, monkeypatc
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": wts
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": wts
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
@@ -667,10 +671,10 @@ def test_fast_tick_folds_a_root_shared_with_the_repo_checkout_into_every_worktre
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": wts
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": wts
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
@@ -707,7 +711,7 @@ def test_fast_tick_cell_writes_stay_bounded(monkeypatch):
     live = 0
     peak = 0
 
-    def _slow_write(_p, _name="", _tag=""):
+    def _slow_write(_p, _name="", _tag="", _color=""):
         nonlocal live, peak
         with lock:
             live += 1
@@ -786,7 +790,7 @@ def test_fast_tick_restores_a_lost_trailing_fold(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": []
     )
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
     monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
@@ -813,7 +817,7 @@ def test_fast_tick_does_not_restore_folds_under_dry(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": []
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": []
     )
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
     monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
@@ -840,10 +844,10 @@ def _fast_tick_env(tmp_path, monkeypatch):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
@@ -899,10 +903,10 @@ def _nudge_fixture(tmp_path, monkeypatch, *, pending, workspace=True):
         cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
     )
     monkeypatch.setattr(
-        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="": [wt]
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": [wt]
     )
     monkeypatch.setattr(
-        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="": None
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
     )
     monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
     monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _c: None)

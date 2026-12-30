@@ -59,10 +59,10 @@
 - [spawn.review-default~1] Given no configured review command, a coworker-PR
   seed leads with cockpit's packaged review prose. The seed never names a
   command cockpit does not ship.
-- [spawn.session-color~2] Given a `sidebar_color` with a Claude Code hue, a
+- [spawn.session-color~3] Given a `sidebar_color` with a Claude Code hue, a
   new session gets `/color <hue>` queued as a `command` entry before its task
-  body. A colour with no hue (Charcoal, or unset)
-  queues nothing.
+  body. The hue is one of red, orange, green, blue or purple, never yellow,
+  cyan or pink. A colour with no hue (Charcoal, or unset) queues nothing.
 - [spawn.cmux-seed-order~2] Given a new cmux or limux session, `claude`
   launches with no prompt. The session's `/color`, then the `prompt_prefix`,
   then the task body are queued whole in that order. A long prefix turn

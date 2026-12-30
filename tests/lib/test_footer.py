@@ -528,7 +528,7 @@ def test_print_repo_reads_git_repo_cell(cache_dir, tmp_path, monkeypatch):
 
     slug = cache_mod._cwd_key(tmp_path)
     (cache_dir / f"git-repo-{slug}").write_text("cockpit")
-    assert slate("📁 cockpit") in footer.print_repo(tmp_path)
+    assert footer.print_repo(tmp_path) == f"{slate('📁')} {slate('cockpit')}"
 
 
 def test_print_repo_uses_sidebar_tag_as_icon(cache_dir, tmp_path, monkeypatch):
@@ -538,7 +538,24 @@ def test_print_repo_uses_sidebar_tag_as_icon(cache_dir, tmp_path, monkeypatch):
     slug = cache_mod._cwd_key(tmp_path)
     (cache_dir / f"git-repo-{slug}").write_text("Envesya Infra")
     (cache_dir / f"git-repo-tag-{slug}").write_text("♻️")
-    assert slate("♻️ Envesya Infra") in footer.print_repo(tmp_path)
+    assert footer.print_repo(tmp_path) == f"{slate('♻️')} {slate('Envesya Infra')}"
+
+
+@pytest.mark.covers("footer.repo-tint~1")
+def test_print_repo_tints_name_with_sidebar_color(cache_dir, tmp_path, monkeypatch):
+    """A `git-repo-color` sidebar colour tints the repo name (not the icon) as
+    the TUI does; an unknown name falls back to slate."""
+    import cockpit.lib.cache as cache_mod
+    from cockpit.lib.colors import CMUX_COLOR_ANSI
+
+    slug = cache_mod._cwd_key(tmp_path)
+    (cache_dir / f"git-repo-{slug}").write_text("Cockpit")
+    (cache_dir / f"git-repo-color-{slug}").write_text("Magenta")
+    out = footer.print_repo(tmp_path)
+    assert out == f"{slate('📁')} {CMUX_COLOR_ANSI['Magenta']('Cockpit')}"
+    assert "38;5;165m" in out
+    (cache_dir / f"git-repo-color-{slug}").write_text("Charcoalish")
+    assert footer.print_repo(tmp_path) == f"{slate('📁')} {slate('Cockpit')}"
 
 
 def test_print_repo_blank_when_unset(cache_dir, tmp_path, monkeypatch):

@@ -102,7 +102,9 @@ no PR.
 
 **The prompt bar matches the sidebar.** A session cockpit opens gets `/color` set to
 the nearest Claude Code hue of its repo's `sidebar_color`, so the terminal shows the repo
-too. Charcoal has no matching hue and leaves the default.
+too. It only picks hues that stay readable under every Claude theme, so a
+teal repo shows blue, not a faint cyan. Charcoal has no matching hue and leaves the default. The repo
+name in the footer takes the repo's sidebar tint, as in the TUI.
 
 **Tag repos when colours run out.** Workspaces are named after their branch, and the card's
 tint tells you the repo. Past a handful of repos, the tints stop being distinguishable. Set

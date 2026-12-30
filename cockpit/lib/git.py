@@ -123,6 +123,7 @@ class Worktree:
     branch_prefix: str = ""
     repo_name: str = ""
     sidebar_tag: str = ""
+    sidebar_color: str = ""
 
     @property
     def short(self) -> str:
@@ -340,6 +341,7 @@ def worktrees_basic(
     branch_prefix: str = "",
     repo_name: str = "",
     sidebar_tag: str = "",
+    sidebar_color: str = "",
 ) -> list[Worktree]:
     """List worktrees by structure only — path/branch/rebasing/merging/is_primary.
 
@@ -353,7 +355,7 @@ def worktrees_basic(
     (`write_git_state_cache`) and can be left "" by callers that don't cache it.
     `sidebar_tag` likewise feeds `workspace_name`, so only the callers on a
     naming path (the fast tick's rename pass, the TUI's name-keyed lookups,
-    the cycle) need to pass it.
+    the cycle) need to pass it. `sidebar_color` feeds the `git-repo-color` cell.
     """
     out = run(["git", "-C", str(repo_dir), "worktree", "list", "--porcelain"])
     blocks = [b for b in out.split("\n\n") if b.strip()]
@@ -400,6 +402,7 @@ def worktrees_basic(
                     branch_prefix=branch_prefix,
                     repo_name=repo_name,
                     sidebar_tag=sidebar_tag,
+                    sidebar_color=sidebar_color,
                 )
             )
     return wts
@@ -410,6 +413,7 @@ def worktrees(
     branch_prefix: str = "",
     repo_name: str = "",
     sidebar_tag: str = "",
+    sidebar_color: str = "",
 ) -> list[Worktree]:
     """Full worktree listing with dirty/unlanded counts filled in.
 
@@ -419,7 +423,9 @@ def worktrees(
     `repo_name` and `sidebar_tag` are passed through to `worktrees_basic`
     (label strip + `workspace_name`).
     """
-    wts = worktrees_basic(repo_dir, branch_prefix, repo_name, sidebar_tag)
+    wts = worktrees_basic(
+        repo_dir, branch_prefix, repo_name, sidebar_tag, sidebar_color
+    )
 
     def _stats(w: Worktree) -> tuple[int, int]:
         return count_dirty(w.path), count_unlanded(w.path, w.branch)

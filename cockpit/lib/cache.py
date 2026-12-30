@@ -942,7 +942,10 @@ def _publish_pr_cells(cwd: os.PathLike[str] | str, payload: dict) -> None:
 
 
 def write_git_state_cache(
-    cwd: os.PathLike[str] | str, repo_name: str = "", sidebar_tag: str = ""
+    cwd: os.PathLike[str] | str,
+    repo_name: str = "",
+    sidebar_tag: str = "",
+    sidebar_color: str = "",
 ) -> None:
     """Snapshot `cwd`'s local git state (branch + status counts + ahead/behind
     of origin, plus the owning repo name) into flat cells. Reader-side
@@ -954,6 +957,8 @@ def write_git_state_cache(
     footer's `print_repo`. It rides this writer because the daemon already knows
     it per worktree; readers can't derive it (no git). `sidebar_tag` goes
     in `git-repo-tag`, so the footer shows the same glyph as the sidebar.
+    `sidebar_color` goes in `git-repo-color`, so the footer tints the repo name
+    as the TUI does.
 
     Daemon-only writer. Called from:
       - slow tick: `_write_pr_caches` in `orchestrators.cycle` (once per
@@ -984,6 +989,7 @@ def write_git_state_cache(
     repo_path = cwd_cache("git-repo", cwd)
     atomic_write(repo_path, repo_name or "")
     atomic_write(cwd_cache("git-repo-tag", cwd), sidebar_tag)
+    atomic_write(cwd_cache("git-repo-color", cwd), sidebar_color)
 
     branch = current_branch(cwd)
     if not branch:
