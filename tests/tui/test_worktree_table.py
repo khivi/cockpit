@@ -16,8 +16,10 @@ column). The Dirty column (icon header) reads the per-cwd `git-status` cell
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 from rich.cells import cell_len
@@ -89,8 +91,8 @@ def _wt(path="feat", branch="khivi/feat-x", **kw):
     return Worktree(path=_WT_ROOT / path, branch=branch, **kw)
 
 
-def _plain(wt, repo="repo", color=None, provider="none", show_tickets=False):
-    cells = worktree_cells(wt, repo, color, provider, show_tickets=show_tickets)
+def _plain(wt, color=None, provider="none", show_tickets=False):
+    cells = worktree_cells(wt, color, provider, payload=None, show_tickets=show_tickets)
     return [c.plain for c in cells]
 
 
@@ -156,8 +158,8 @@ def test_workspace_label_strips_prefix(cache_dir):
 
 def test_workspace_tinted_by_repo_color(cache_dir):
     wt = _wt(branch="khivi/c", branch_prefix="khivi/")
-    colored = worktree_cells(wt, "r", "Blue", "none", show_tickets=False)[0]
-    plain = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    colored = worktree_cells(wt, "Blue", "none", payload=None, show_tickets=False)[0]
+    plain = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert colored.plain == _ws("c") == plain.plain
     assert colored.spans  # Text.from_ansi(colorizer(...)) → colour spans
     # Untinted path carries no colour — only the bold span over the label
@@ -167,7 +169,9 @@ def test_workspace_tinted_by_repo_color(cache_dir):
 
 
 def test_unknown_color_falls_back_to_plain(cache_dir):
-    cell = worktree_cells(_wt(), "r", "NotAColor", "none", show_tickets=False)[0]
+    cell = worktree_cells(_wt(), "NotAColor", "none", payload=None, show_tickets=False)[
+        0
+    ]
     assert [str(sp.style) for sp in cell.spans] == ["bold"]
 
 
@@ -200,7 +204,7 @@ def test_approval_state_icons(cache_dir, raw):
 def test_changes_requested_colored_red(cache_dir):
     wt = _wt(branch="khivi/cr")
     cache_mod.cwd_cache("pr-state", wt.path).write_text("CHANGES_REQUESTED")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
         _col(_APPROVAL_ICON)
     ]
     assert cell.plain == _PR_STATE_ICON["CHANGES_REQUESTED"]
@@ -212,7 +216,9 @@ def test_author_column_shows_coworker_login(cache_dir):
     # renders it `@login`.
     wt = _wt(branch="coworker/feat")
     cache_mod.cwd_cache("pr-author", wt.path).write_text("octocat")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[_col("Author")]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+        _col("Author")
+    ]
     assert cell.plain == "@octocat"
     assert "cyan" in str(cell.style)
 
@@ -286,13 +292,8 @@ def test_long_title_truncated(cache_dir):
 
 def test_ticket_and_status_columns_when_enabled(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/lin")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {"tickets": [{"id": "PE-1", "state": "Dev Done"}]}
-        },
-    )
-    cells = worktree_cells(wt, "r", None, "linear", show_tickets=True)
+    payload = {"ticket": {"tickets": [{"id": "PE-1", "state": "Dev Done"}]}}
+    cells = worktree_cells(wt, None, "linear", payload=payload, show_tickets=True)
     ticket = cells[_col("Ticket", show_tickets=True)]
     status = cells[_col(_STATUS_ICON, show_tickets=True)]
     assert ticket.plain == "PE-1"
@@ -304,15 +305,10 @@ def test_ticket_cell_trello_shows_card_number(cache_dir, monkeypatch):
     # Trello ids are opaque short links (e.g. VfqsfqUd) — the Ticket cell shows
     # the cached card number instead. Other providers keep their meaningful id.
     wt = _wt(branch="khivi/tr")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {
-                "tickets": [{"id": "VfqsfqUd", "state": "Done", "title": "#122"}]
-            }
-        },
-    )
-    ticket = worktree_cells(wt, "r", None, "trello", show_tickets=True)[
+    payload = {
+        "ticket": {"tickets": [{"id": "VfqsfqUd", "state": "Done", "title": "#122"}]}
+    }
+    ticket = worktree_cells(wt, None, "trello", payload=payload, show_tickets=True)[
         _col("Ticket", show_tickets=True)
     ]
     assert ticket.plain == "#122"
@@ -320,13 +316,8 @@ def test_ticket_cell_trello_shows_card_number(cache_dir, monkeypatch):
 
 def test_ticket_cell_trello_falls_back_to_id_without_title(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/tr2")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {"tickets": [{"id": "VfqsfqUd", "state": "Done"}]}
-        },
-    )
-    ticket = worktree_cells(wt, "r", None, "trello", show_tickets=True)[
+    payload = {"ticket": {"tickets": [{"id": "VfqsfqUd", "state": "Done"}]}}
+    ticket = worktree_cells(wt, None, "trello", payload=payload, show_tickets=True)[
         _col("Ticket", show_tickets=True)
     ]
     assert ticket.plain == "VfqsfqUd"
@@ -336,15 +327,10 @@ def test_ticket_cell_non_trello_keeps_id_despite_title(cache_dir, monkeypatch):
     # A Linear ticket carries a title in the cache too, but its id is meaningful,
     # so the Ticket cell must still render the id — not the title.
     wt = _wt(branch="khivi/lin2")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {
-                "tickets": [{"id": "PE-1", "state": "Done", "title": "Fix login"}]
-            }
-        },
-    )
-    ticket = worktree_cells(wt, "r", None, "linear", show_tickets=True)[
+    payload = {
+        "ticket": {"tickets": [{"id": "PE-1", "state": "Done", "title": "Fix login"}]}
+    }
+    ticket = worktree_cells(wt, None, "linear", payload=payload, show_tickets=True)[
         _col("Ticket", show_tickets=True)
     ]
     assert ticket.plain == "PE-1"
@@ -370,20 +356,16 @@ def _links(cell):
     }
 
 
+_LINKED_PAYLOAD = {
+    "url": _PR_URL,
+    "ticket": {"tickets": [{"id": "PE-1", "state": "Dev Done", "url": _TICKET_URL}]},
+}
+
+
 def _linked_row(monkeypatch, cache_dir, *, payload=None, **cells):
     """A fully-populated row's cells, keyed by column label."""
     wt = _wt(branch="khivi/linked")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: payload
-        if payload is not None
-        else {
-            "url": _PR_URL,
-            "ticket": {
-                "tickets": [{"id": "PE-1", "state": "Dev Done", "url": _TICKET_URL}]
-            },
-        },
-    )
+    row_payload = _LINKED_PAYLOAD if payload is None else payload
     seed = {
         "pr-num": "435",
         "pr-state": "OPEN",
@@ -396,7 +378,7 @@ def _linked_row(monkeypatch, cache_dir, *, payload=None, **cells):
     for stem, value in seed.items():
         cache_mod.cwd_cache(stem, wt.path).write_text(value)
     labels = column_labels(show_tickets=True)
-    built = worktree_cells(wt, "r", None, "linear", show_tickets=True)
+    built = worktree_cells(wt, None, "linear", payload=row_payload, show_tickets=True)
     return wt, dict(zip(labels, built, strict=False))
 
 
@@ -482,7 +464,7 @@ def test_tooltip_names_the_link_destination(cache_dir, monkeypatch):
     tips = dict(
         zip(
             column_labels(show_tickets=True),
-            row_tooltips(wt, "r", "linear", show_tickets=True),
+            row_tooltips(wt, "linear", payload=_LINKED_PAYLOAD, show_tickets=True),
             strict=False,
         )
     )
@@ -545,18 +527,15 @@ def test_linear_status_icon_unknown_falls_back(cache_dir):
 
 def test_status_cell_one_icon_per_ticket(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/multi")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {
-                "tickets": [
-                    {"id": "PE-1", "state": "In Review"},
-                    {"id": "PE-2", "state": "Done"},
-                ]
-            }
-        },
-    )
-    cells = worktree_cells(wt, "r", None, "linear", show_tickets=True)
+    payload = {
+        "ticket": {
+            "tickets": [
+                {"id": "PE-1", "state": "In Review"},
+                {"id": "PE-2", "state": "Done"},
+            ]
+        }
+    }
+    cells = worktree_cells(wt, None, "linear", payload=payload, show_tickets=True)
     ticket = cells[_col("Ticket", show_tickets=True)]
     status = cells[_col(_STATUS_ICON, show_tickets=True)]
     assert ticket.plain == "PE-1, PE-2"  # ids still comma-joined
@@ -568,11 +547,8 @@ def test_status_cell_unresolved_state_flags_red(cache_dir, monkeypatch):
     # state (state=None, how every provider degrades an unreachable/creds-missing
     # fetch) → red "!", distinct from the neutral ◎ an unmapped real state gets.
     wt = _wt(branch="khivi/down")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {"ticket": {"tickets": [{"id": "PE-1", "state": None}]}},
-    )
-    status = worktree_cells(wt, "r", None, "linear", show_tickets=True)[
+    payload = {"ticket": {"tickets": [{"id": "PE-1", "state": None}]}}
+    status = worktree_cells(wt, None, "linear", payload=payload, show_tickets=True)[
         _col(_STATUS_ICON, show_tickets=True)
     ]
     assert status.plain == "!"
@@ -581,12 +557,9 @@ def test_status_cell_unresolved_state_flags_red(cache_dir, monkeypatch):
 
 def test_ticket_status_blank_for_non_linear_repo(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/nl")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {"ticket": {"tickets": [{"id": "PE-9", "state": "x"}]}},
-    )
+    payload = {"ticket": {"tickets": [{"id": "PE-9", "state": "x"}]}}
     # columns exist (some other repo is Linear) but this row's repo isn't
-    cells = worktree_cells(wt, "r", None, "none", show_tickets=True)
+    cells = worktree_cells(wt, None, "none", payload=payload, show_tickets=True)
     assert (
         cells[_col("Ticket", show_tickets=True)].plain == ""
         and cells[_col(_STATUS_ICON, show_tickets=True)].plain == ""
@@ -605,65 +578,52 @@ def test_row_capabilities_pr_muted_ticket(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/caps")
     cache_mod.cwd_cache("pr-num", wt.path).write_text("7")
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {"ticket": {"tickets": [{"id": "#42", "state": "open"}]}},
+    payload = {"ticket": {"tickets": [{"id": "#42", "state": "open"}]}}
+    assert row_capabilities(wt, "linear", payload=payload) == frozenset(
+        {"pr", "muted", "ticket"}
     )
-    assert row_capabilities(wt, "r", "linear") == frozenset({"pr", "muted", "ticket"})
     # tickets disabled for this repo → no ticket token even with a cached block
-    assert row_capabilities(wt, "r", "none") == frozenset({"pr", "muted"})
+    assert row_capabilities(wt, "none", payload=payload) == frozenset({"pr", "muted"})
 
 
 def test_row_capabilities_empty_without_pr(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/bare")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: None,
-    )
-    assert row_capabilities(wt, "r", "linear") == frozenset()
+    assert row_capabilities(wt, "linear", payload=None) == frozenset()
 
 
 def test_row_capabilities_workspace_and_primary(cache_dir, monkeypatch):
     # `workspace` reflects live state passed in by the app; `primary` marks the
     # repo's primary checkout (a `use_worktree: false` `master`), read off the Worktree.
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: None,
-    )
     wt = _wt(branch="khivi/live")
-    assert row_capabilities(wt, "r", "none") == frozenset()
-    assert row_capabilities(wt, "r", "none", has_workspace=True) == frozenset(
+    assert row_capabilities(wt, "none", payload=None) == frozenset()
+    assert row_capabilities(wt, "none", payload=None, has_workspace=True) == frozenset(
         {"workspace"}
     )
     primary = _wt(branch="master", is_primary=True)
-    assert row_capabilities(primary, "r", "none") == frozenset({"primary"})
-    assert row_capabilities(primary, "r", "none", has_workspace=True) == frozenset(
-        {"primary", "workspace"}
-    )
+    assert row_capabilities(primary, "none", payload=None) == frozenset({"primary"})
+    assert row_capabilities(
+        primary, "none", payload=None, has_workspace=True
+    ) == frozenset({"primary", "workspace"})
 
 
 def test_row_capabilities_primary_on_feature_branch_not_primary(cache_dir, monkeypatch):
     # A `use_worktree: false` primary checkout parked on a *feature* branch is a
     # branch teardown, not a workspace-only close, so it does NOT get the
     # "primary" cap — that keeps `c`/`C` advertised even with no workspace.
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: None,
-    )
     feature_primary = _wt(branch="khivi/feat-x", is_primary=True)
-    assert row_capabilities(feature_primary, "r", "none") == frozenset()
+    assert row_capabilities(feature_primary, "none", payload=None) == frozenset()
 
 
 def test_muted_pr_prefixes_workspace_glyph(cache_dir):
     wt = _wt(branch="khivi/silence", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("silence", glyph=ICON_PR_MUTED)
 
 
 def test_unmuted_pr_has_no_glyph(cache_dir):
     wt = _wt(branch="khivi/loud", branch_prefix="khivi/")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("loud")
 
 
@@ -672,7 +632,7 @@ def test_nudge_pr_prefixes_bell_glyph(cache_dir):
     prefixes the workspace name with 🔔."""
     wt = _wt(branch="khivi/ringing", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("ci")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("ringing", glyph=ICON_PR_NUDGE)
 
 
@@ -682,7 +642,7 @@ def test_mute_wins_over_nudge_glyph(cache_dir):
     wt = _wt(branch="khivi/quiet", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("comments")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("quiet", glyph=ICON_PR_MUTED)
 
 
@@ -690,14 +650,16 @@ def test_empty_nudge_cell_has_no_glyph(cache_dir):
     """A blank `pr-nudge` cell (no actionable issue) shows no bell."""
     wt = _wt(branch="khivi/calm", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("calm")
 
 
 def test_dirty_column_renders_counts(cache_dir):
     wt = _wt(path="dirtywt", branch="khivi/dirty")
     cache_mod.cwd_cache("git-status", wt.path).write_text("1 2 3")
-    dirty = worktree_cells(wt, "r", None, "none", show_tickets=False)[_col(_DIRTY_ICON)]
+    dirty = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+        _col(_DIRTY_ICON)
+    ]
     # ●1 ✎2 ✚3 with the footer's glyphs
     assert dirty.plain == "●1 ✎2 ✚3"
     assert "green" in str(dirty.spans[0].style)  # staged
@@ -707,34 +669,28 @@ def test_dirty_column_renders_counts(cache_dir):
 def test_dirty_column_omits_zero_segments(cache_dir):
     wt = _wt(path="partialdirty", branch="khivi/partial")
     cache_mod.cwd_cache("git-status", wt.path).write_text("0 0 4")
-    dirty = worktree_cells(wt, "r", None, "none", show_tickets=False)[_col(_DIRTY_ICON)]
+    dirty = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+        _col(_DIRTY_ICON)
+    ]
     assert dirty.plain == "✚4"  # only untracked shown
 
 
 def test_dirty_column_blank_when_clean(cache_dir):
     wt = _wt(path="cleanwt", branch="khivi/clean")
     cache_mod.cwd_cache("git-status", wt.path).write_text("0 0 0")
-    dirty = worktree_cells(wt, "r", None, "none", show_tickets=False)[_col(_DIRTY_ICON)]
+    dirty = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+        _col(_DIRTY_ICON)
+    ]
     assert dirty.plain == ""
 
 
 def test_dirty_column_blank_when_cell_missing(cache_dir):
     # Cold start: daemon hasn't written the git-status cell yet.
     wt = _wt(path="coldwt", branch="khivi/cold")
-    dirty = worktree_cells(wt, "r", None, "none", show_tickets=False)[_col(_DIRTY_ICON)]
+    dirty = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+        _col(_DIRTY_ICON)
+    ]
     assert dirty.plain == ""
-
-
-def test_label_stays_bare_across_repos(cache_dir):
-    # Same-named worktrees in different repos render bare — the group-header row
-    # disambiguates them, not a `repo/` prefix.
-    wt = _wt(branch="master")
-    assert worktree_cells(wt, "Cockpit", None, "none", show_tickets=False)[
-        0
-    ].plain == _ws("master")
-    assert worktree_cells(wt, "dotfiles", None, "none", show_tickets=False)[
-        0
-    ].plain == _ws("master")
 
 
 # ── column caps (one long value must not starve the trailing Title column) ──
@@ -760,7 +716,7 @@ def test_label_one_over_the_cap_passes_through_whole(cache_dir):
 
 def test_truncated_label_stays_readable_on_the_tooltip(cache_dir):
     wt = _wt(branch="khivi/" + "y" * 40, branch_prefix="khivi/")
-    tips = row_tooltips(wt, "r", "none", show_tickets=False)
+    tips = row_tooltips(wt, "none", payload=None, show_tickets=False)
     assert tips[_col("Workspace")] == wt.label
 
 
@@ -769,7 +725,7 @@ def test_truncated_label_tooltip_keeps_the_glyph_decode(cache_dir):
     # to carry both rather than one silently replacing the other.
     wt = _wt(branch="khivi/" + "z" * 40, branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
-    tip = row_tooltips(wt, "r", "none", show_tickets=False)[_col("Workspace")]
+    tip = row_tooltips(wt, "none", payload=None, show_tickets=False)[_col("Workspace")]
     assert tip == f"{wt.label} — Nudges muted"
 
 
@@ -777,23 +733,23 @@ def test_short_label_leaves_the_tooltip_to_the_column_meaning(cache_dir):
     # Untruncated and unglyphed → None, so hovering falls back to the column
     # meaning instead of echoing the text already on screen.
     wt = _wt(branch="khivi/short", branch_prefix="khivi/")
-    assert row_tooltips(wt, "r", "none", show_tickets=False)[_col("Workspace")] is None
+    assert (
+        row_tooltips(wt, "none", payload=None, show_tickets=False)[_col("Workspace")]
+        is None
+    )
 
 
 def test_long_ticket_is_ellipsized_with_the_full_text_on_hover(cache_dir, monkeypatch):
     # A Trello card whose number didn't resolve falls back to its *name*, which
     # runs long.
     title = "Fix the analytics errors on the checkout page"
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {"tickets": [{"id": "abc123", "title": title, "state": "Doing"}]}
-        },
-    )
+    payload = {
+        "ticket": {"tickets": [{"id": "abc123", "title": title, "state": "Doing"}]}
+    }
     wt = _wt(branch="khivi/card")
-    cells = worktree_cells(wt, "r", None, "trello", show_tickets=True)
+    cells = worktree_cells(wt, None, "trello", payload=payload, show_tickets=True)
     assert cells[_col("Ticket", show_tickets=True)].plain == (title[:_TICKET_MAX] + "…")
-    tips = row_tooltips(wt, "r", "trello", show_tickets=True)
+    tips = row_tooltips(wt, "trello", payload=payload, show_tickets=True)
     assert tips[_col("Ticket", show_tickets=True)] == title
 
 
@@ -806,9 +762,13 @@ def test_a_typical_widest_row_fits_the_header_rule(cache_dir):
     assert cell_len(_header_cells("R", None, 8)[0].plain) == _RULE_WIDTH
     belled = _wt(branch="khivi/" + "w" * 40, branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-nudge", belled.path).write_text("ci")
-    belled_cell = worktree_cells(belled, "r", None, "none", show_tickets=False)[0]
+    belled_cell = worktree_cells(
+        belled, None, "none", payload=None, show_tickets=False
+    )[0]
     quiet = _wt(path="q", branch="khivi/" + "q" * 40, branch_prefix="khivi/")
-    quiet_cell = worktree_cells(quiet, "r", None, "none", show_tickets=False)[0]
+    quiet_cell = worktree_cells(quiet, None, "none", payload=None, show_tickets=False)[
+        0
+    ]
     assert cell_len(belled_cell.plain) == cell_len(quiet_cell.plain) == _RULE_WIDTH
 
 
@@ -819,7 +779,7 @@ def test_a_stacked_row_overhangs_the_rule_by_design(cache_dir):
     is competing with Title for the terminal's width."""
     wt = _wt(branch="khivi/" + "w" * 40, branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("ci")
-    row = worktree_cells(wt, "r", None, "none", show_tickets=False, depth=1)[0]
+    row = worktree_cells(wt, None, "none", payload=None, show_tickets=False, depth=1)[0]
     assert cell_len(row.plain) == _RULE_WIDTH + 4
 
 
@@ -870,13 +830,8 @@ def test_row_tooltips_aligned_and_decode(cache_dir, monkeypatch):
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
     cache_mod.cwd_cache("git-status", wt.path).write_text("1 2 0")
     cache_mod.cwd_cache("diff-comments", wt.path).write_text("2")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {"tickets": [{"id": "PE-1", "state": "In Review"}]}
-        },
-    )
-    tips = row_tooltips(wt, "r", "linear", show_tickets=True)
+    payload = {"ticket": {"tickets": [{"id": "PE-1", "state": "In Review"}]}}
+    tips = row_tooltips(wt, "linear", payload=payload, show_tickets=True)
 
     def tip(label):
         return tips[_col(label, show_tickets=True)]
@@ -902,25 +857,17 @@ def test_row_tooltips_trello_status_uses_number_not_short_link(cache_dir, monkey
     # The 📍 hover must match the Ticket cell: Trello's opaque short link is
     # garbage to a human, so show the card number (id fallback), not the id.
     wt = _wt(path="trtip", branch="khivi/trtip")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {
-                "tickets": [
-                    {"id": "EVskYnXV", "state": "Code Complete", "title": "#122"}
-                ]
-            }
-        },
-    )
-    tips = row_tooltips(wt, "r", "trello", show_tickets=True)
+    payload = {
+        "ticket": {
+            "tickets": [{"id": "EVskYnXV", "state": "Code Complete", "title": "#122"}]
+        }
+    }
+    tips = row_tooltips(wt, "trello", payload=payload, show_tickets=True)
     assert tips[_col(_STATUS_ICON, show_tickets=True)] == "#122: Code Complete"
 
 
 def test_row_tooltips_blank_when_no_data(cache_dir, monkeypatch):
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload", lambda branch, repo: None
-    )
-    tips = row_tooltips(_wt(), "r", "none", show_tickets=False)
+    tips = row_tooltips(_wt(), "none", payload=None, show_tickets=False)
     assert len(tips) == 10 and all(t is None for t in tips)
 
 
@@ -929,7 +876,7 @@ async def test_hover_sets_header_and_value_tooltips(cache_dir, monkeypatch):
     wt = _wt(path="hovertips", branch="khivi/hover")
     cache_mod.cwd_cache("pr-state", wt.path).write_text("APPROVED")
     monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload", lambda branch, repo: {}
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch", lambda repo: {}
     )
     from textual.coordinate import Coordinate
 
@@ -998,19 +945,13 @@ async def test_update_inventory_keys_cache_by_nwo_not_label(cache_dir, monkeypat
     # — the daemon's cache key — NOT the config display label. When they differ
     # (label "Envesya" vs repo "beta") keying by the label missed every cache
     # file and blanked the column. The inventory's 2nd field is the nwo; feed a
-    # `find_pr_payload` that only answers to "beta" and assert the ticket renders.
-    seen: list[str | None] = []
-
-    def fake_find(branch, repo=None):
-        seen.append(repo)
-        return (
-            {"ticket": {"tickets": [{"id": "PE-7", "state": "Done"}]}}
-            if repo == "beta"
-            else {}
-        )
-
-    monkeypatch.setattr("cockpit.tui.widgets.worktree_table.find_pr_payload", fake_find)
+    # loader that only answers to "beta" and assert the ticket renders.
     wt = _wt(path="envesya-wt", branch="khivi/feat-y")
+    ticketed = {wt.branch: {"ticket": {"tickets": [{"id": "PE-7", "state": "Done"}]}}}
+    load = Mock(side_effect=lambda repo: ticketed if repo == "beta" else {})
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch", load
+    )
 
     class _TicketHost(App[None]):
         def compose(self) -> ComposeResult:
@@ -1024,7 +965,119 @@ async def test_update_inventory_keys_cache_by_nwo_not_label(cache_dir, monkeypat
         row = table.get_row_at(1)  # 0 = group header, 1 = the worktree row
         ticket = row[_col("Ticket", show_tickets=True)]
         assert ticket.plain == "PE-7"  # Ticket cell (ticket cluster), keyed by nwo
-    assert "beta" in seen and "Envesya" not in seen
+    assert load.call_args_list == [call("beta")]
+
+
+def test_no_payload_means_no_ticket_cap_and_blank_ticket_tips(cache_dir):
+    # A branch with no cached PR reaches the row builders as `payload=None`.
+    wt = _wt(branch="khivi/no-pr")
+    assert "ticket" not in row_capabilities(wt, "linear", payload=None)
+    tips = row_tooltips(wt, "linear", payload=None, show_tickets=True)
+    assert tips[_col("Ticket", show_tickets=True)] is None
+
+
+@pytest.mark.asyncio
+async def test_update_inventory_reads_pr_payloads_once_per_repo(cache_dir, monkeypatch):
+    # Every row of a repo, live or in an opened snoozed fold, renders from one
+    # loader call; the per-branch lookup must never run on this path.
+    def boom(*_a, **_kw):
+        raise AssertionError("per-row find_pr_payload on the UI thread")
+
+    monkeypatch.setattr(cache_mod, "find_pr_payload", boom)
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.find_pr_payload", boom, raising=False
+    )
+    a1, a2 = _wt(path="a1", branch="khivi/a1"), _wt(path="a2", branch="khivi/a2")
+    dozing = _wt(path="a3", branch="khivi/a3")
+    _snooze(dozing)
+    b1 = _wt(path="b1", branch="khivi/b1")
+
+    def ticket(tid):
+        return {"ticket": {"tickets": [{"id": tid, "state": "Done"}]}}
+
+    by_repo = {
+        "nwo-a": {a1.branch: ticket("A-1"), dozing.branch: ticket("A-3")},
+        "nwo-b": {b1.branch: ticket("B-1")},
+    }
+    load = Mock(side_effect=lambda repo: by_repo[repo])
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch", load
+    )
+
+    class _TicketHost(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WorktreeTable(show_tickets=True, id="table")
+
+    app = _TicketHost()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory(
+            [
+                ("A", "nwo-a", None, "linear", [a1, a2, dozing]),
+                ("B", "nwo-b", None, "linear", [b1]),
+            ],
+            expanded_snoozed={"A"},
+        )
+        await pilot.pause()
+        col = _col("Ticket", show_tickets=True)
+
+        def ticket_cell(wt):
+            return table.get_row(str(wt.path))[col].plain
+
+        assert load.call_args_list == [call("nwo-a"), call("nwo-b")]
+        assert ticket_cell(a1) == "A-1" and ticket_cell(b1) == "B-1"
+        assert ticket_cell(dozing) == "A-3"  # the snoozed fold's row
+        assert ticket_cell(a2) == ""  # no PR for this branch
+        assert table._cell_tooltips[str(b1.path)][col] == "B-1"
+        assert "ticket" in table._row_caps[str(dozing.path)]
+        assert "ticket" not in table._row_caps[str(a2.path)]
+
+
+@pytest.mark.asyncio
+async def test_update_inventory_skips_the_load_for_an_empty_cache_key(
+    cache_dir, monkeypatch
+):
+    load = Mock(return_value={})
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch", load
+    )
+    wt = _wt(path="keyless", branch="khivi/keyless")
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory([("R", "", None, "none", [wt])])
+        await pilot.pause()
+        assert table.get_row(str(wt.path))[0].plain == _ws("khivi-keyless")
+    load.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_blank_branch_row_ignores_a_blank_branch_payload(
+    cache_dir, tmp_path, monkeypatch
+):
+    # `load_pr_payloads_by_branch` drops payloads with a falsy `branch`, so a
+    # worktree on "" never borrows one, though `find_pr_payload("")` would have.
+    pr_dir = tmp_path / "pr-cache"
+    pr_dir.mkdir()
+    monkeypatch.setattr(cache_mod, "CACHE_DIR", pr_dir)
+    (pr_dir / "o_r__pr-1.json").write_text(
+        json.dumps({"branch": "", "ticket": {"tickets": [{"id": "PE-1"}]}})
+    )
+    assert cache_mod.find_pr_payload("", "o/r") is not None  # the old path matched
+    wt = _wt(path="blank", branch="")
+
+    class _TicketHost(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WorktreeTable(show_tickets=True, id="table")
+
+    app = _TicketHost()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory([("R", "o/r", None, "linear", [wt])])
+        await pilot.pause()
+        col = _col("Ticket", show_tickets=True)
+        assert table.get_row(str(wt.path))[col].plain == ""
+        assert "ticket" not in table._row_caps[str(wt.path)]
 
 
 @pytest.mark.asyncio
@@ -1046,8 +1099,8 @@ async def test_links_survive_all_the_way_into_terminal_output(cache_dir, monkeyp
 
     wt = _wt(path="osc8", branch="khivi/osc8")
     monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {"url": _PR_URL},
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch",
+        lambda repo: {wt.branch: {"url": _PR_URL}},
     )
     cache_mod.cwd_cache("pr-num", wt.path).write_text("435")
 
@@ -1086,8 +1139,8 @@ async def test_a_hostile_pr_title_cannot_paint_its_own_hyperlink(
 
     wt = _wt(path="hostile", branch="khivi/hostile")
     monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {"url": _PR_URL},
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch",
+        lambda repo: {wt.branch: {"url": _PR_URL}},
     )
     cache_mod.cwd_cache("pr-num", wt.path).write_text("435")
     cache_mod.cwd_cache("pr-title", wt.path).write_text(
@@ -1120,9 +1173,9 @@ def test_stacked_row_is_indented_under_the_chain_tip(cache_dir):
     cache_mod.cwd_cache("pr-base", child.path).write_text(root.branch)
     rows = _stack_rows([root, child])
     assert [(wt.path, depth) for wt, depth in rows] == [(child.path, 0), (root.path, 1)]
-    assert worktree_cells(root, "r", None, "none", show_tickets=False, depth=1)[
-        0
-    ].plain == _ws("khivi-a", depth=1)
+    assert worktree_cells(
+        root, None, "none", payload=None, show_tickets=False, depth=1
+    )[0].plain == _ws("khivi-a", depth=1)
 
 
 def test_a_deep_stack_indents_every_member_the_same_single_step(cache_dir):
@@ -1474,7 +1527,9 @@ def test_indent_precedes_the_nudge_glyph(cache_dir):
     # whichever rows happen to carry a bell.
     wt = _wt(path="bell", branch="khivi/b")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("ci")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False, depth=1)[0].plain
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False, depth=1)[
+        0
+    ].plain
     assert cell == _ws("khivi-b", glyph=ICON_PR_NUDGE, depth=1)
 
 
@@ -1500,7 +1555,7 @@ def test_a_snoozed_row_carries_no_glyph(cache_dir):
     per-row glyph — that's what makes the slot free for the 🔇 below."""
     wt = _wt(branch="khivi/dozing", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-snoozed", wt.path).write_text("snoozed")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("dozing")
 
 
@@ -1512,10 +1567,10 @@ def test_a_snoozed_row_shows_no_bell(cache_dir):
     wt = _wt(branch="khivi/resting", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-snoozed", wt.path).write_text("snoozed")
     cache_mod.cwd_cache("pr-nudge", wt.path).write_text("ci")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("resting")
     # ...and the hover text agrees with the (absent) glyph.
-    tips = row_tooltips(wt, "r", "none", show_tickets=False)
+    tips = row_tooltips(wt, "none", payload=None, show_tickets=False)
     assert tips[0] == "Snoozed until a new comment or review"
 
 
@@ -1547,7 +1602,7 @@ def test_a_snoozed_row_still_shows_its_mute(cache_dir):
     wt = _wt(branch="khivi/both", branch_prefix="khivi/")
     cache_mod.cwd_cache("pr-snoozed", wt.path).write_text("snoozed")
     cache_mod.cwd_cache("pr-muted", wt.path).write_text("muted")
-    cell = worktree_cells(wt, "r", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain == _ws("both", glyph=ICON_PR_MUTED)
 
 
@@ -1557,11 +1612,13 @@ def test_coworker_pr_shows_review_glyph_below_mute_even_when_snoozed(cache_dir):
         wt = _wt(path=name, branch=f"khivi/{name}", branch_prefix="khivi/")
         for stem, value in cells.items():
             cache_mod.cwd_cache(stem.replace("_", "-"), wt.path).write_text(value)
-        return wt, worktree_cells(wt, "r", None, "none", show_tickets=False)[0].plain
+        return wt, worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+            0
+        ].plain
 
     wt, plain = row("theirs", pr_author="alice")
     assert plain == _ws("theirs", glyph=ICON_PR_REVIEW)
-    tip = row_tooltips(wt, "r", "none", show_tickets=False)[0]
+    tip = row_tooltips(wt, "none", payload=None, show_tickets=False)[0]
     assert tip is not None and tip.startswith("Reviewing @alice's PR")
     assert row("mine")[1] == _ws("mine")
     assert row("hushed", pr_author="alice", pr_muted="muted")[1] == _ws(
@@ -1589,7 +1646,9 @@ def test_every_glyph_takes_the_same_slot_so_labels_align(cache_dir):
         wt = _wt(path=f"{cell_name or 'quiet'}", branch=f"khivi/{cell_name}")
         if cell_name:
             cache_mod.cwd_cache(cell_name, wt.path).write_text(value)
-        plain = worktree_cells(wt, "r", None, "none", show_tickets=False)[0].plain
+        plain = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[
+            0
+        ].plain
         starts.add(cell_len(plain[: plain.index("khivi")]))
     assert starts == {len(ROW_INDENT) + _STATUS_SLOT}
 
@@ -1598,11 +1657,7 @@ def test_row_capabilities_snoozed(cache_dir, monkeypatch):
     wt = _wt(branch="khivi/napping")
     cache_mod.cwd_cache("pr-num", wt.path).write_text("9")
     cache_mod.cwd_cache("pr-snoozed", wt.path).write_text("snoozed")
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: None,
-    )
-    assert row_capabilities(wt, "r", "none") == frozenset({"pr", "snoozed"})
+    assert row_capabilities(wt, "none", payload=None) == frozenset({"pr", "snoozed"})
 
 
 # ── The `$` cost column ─────────────────────────────────────────────────────
@@ -1624,7 +1679,7 @@ def costed(cache_dir, tmp_path, monkeypatch):
 def _cost(wt, *, show_tickets=False):
     """The row's `$` cell, located by label so a column reorder can't break it."""
     cells = worktree_cells(
-        wt, "repo", None, "none", show_tickets=show_tickets, show_cost=True
+        wt, None, "none", payload=None, show_tickets=show_tickets, show_cost=True
     )
     return cells[column_labels(show_tickets=show_tickets, show_cost=True).index("$")]
 
@@ -1668,7 +1723,7 @@ def test_cost_cell_count_matches_columns(costed):
     wt = costed(5.0)
     for show_tickets in (False, True):
         cells = worktree_cells(
-            wt, "repo", None, "none", show_tickets=show_tickets, show_cost=True
+            wt, None, "none", payload=None, show_tickets=show_tickets, show_cost=True
         )
         cols = column_labels(show_tickets=show_tickets, show_cost=True)
         assert len(cells) == len(cols)
@@ -1681,19 +1736,21 @@ def test_cost_column_has_a_header_tooltip(cache_dir):
 def test_cost_tooltip_carries_the_exact_figure(costed):
     """The cell rounds; the hover has to give the rounded cents back."""
     wt = costed(31.5146)
-    tips = row_tooltips(wt, "repo", "none", show_tickets=False, show_cost=True)
+    tips = row_tooltips(wt, "none", payload=None, show_tickets=False, show_cost=True)
     assert len(tips) == len(column_labels(show_tickets=False, show_cost=True))
     assert tips[-1] == "$31.51 across all sessions here"
 
 
 def test_cost_tooltip_is_none_on_a_blank_cell(costed):
     """A blank cell falls back to the column meaning rather than asserting $0."""
-    tips = row_tooltips(costed(0), "repo", "none", show_tickets=False, show_cost=True)
+    tips = row_tooltips(
+        costed(0), "none", payload=None, show_tickets=False, show_cost=True
+    )
     assert tips[-1] is None
 
 
 def test_cost_tooltips_align_when_the_column_is_off(cache_dir):
-    tips = row_tooltips(_wt(), "repo", "none", show_tickets=False)
+    tips = row_tooltips(_wt(), "none", payload=None, show_tickets=False)
     assert len(tips) == len(column_labels(show_tickets=False))
 
 
@@ -1711,7 +1768,10 @@ def test_wait_column_shows_what_the_dialog_waits_on(cache_dir, raw, glyph, tip):
     wt = _wt()
     cache_mod.write_session_wait_cache(wt.path, raw)
     assert _plain(wt)[_col(_WAIT_ICON)] == glyph
-    assert row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)] == tip
+    assert (
+        row_tooltips(wt, "none", payload=None, show_tickets=False)[_col(_WAIT_ICON)]
+        == tip
+    )
 
 
 @pytest.mark.parametrize(
@@ -1731,7 +1791,7 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     cache_mod.write_session_wait_cache(wt.path, wait)
     cache_mod.write_session_answer_cache(wt.path, "Merged #31." if state else "", state)
     assert _plain(wt)[_col(_WAIT_ICON)] == glyph
-    got = row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)]
+    got = row_tooltips(wt, "none", payload=None, show_tickets=False)[_col(_WAIT_ICON)]
     if tip is None:
         assert got is None
     else:
@@ -1744,7 +1804,7 @@ def test_wait_column_marks_a_worktree_held_by_another_session(cache_dir):
     wt = _wt()
     cache_mod.write_held_by_cache(wt.path, "/x/host")
     assert _plain(wt)[_col(_WAIT_ICON)] == "⇢"
-    tip = row_tooltips(wt, "r", "none", show_tickets=False)[_col(_WAIT_ICON)]
+    tip = row_tooltips(wt, "none", payload=None, show_tickets=False)[_col(_WAIT_ICON)]
     assert tip == "Worked on by the session in /x/host — f focuses it"
     cache_mod.write_held_by_cache(wt.path, "")
     assert _plain(wt)[_col(_WAIT_ICON)] == ""
@@ -1754,11 +1814,11 @@ def test_wait_column_marks_a_worktree_held_by_another_session(cache_dir):
 def test_ports_suffix_links_first_port_and_tooltip_lists_all(cache_dir):
     wt = _wt()
     cache_mod.write_ports_cache(wt.path, [3000, 3001])
-    cell = worktree_cells(wt, "repo", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert cell.plain.endswith(" :3000 +1")
     links = {str(s.style) for s in cell.spans if "link" in str(s.style)}
     assert links == {"cyan link http://localhost:3000"}
-    tip = row_tooltips(wt, "repo", "none", show_tickets=False)[0]
+    tip = row_tooltips(wt, "none", payload=None, show_tickets=False)[0]
     assert tip == "Listening on :3000, :3001 — http://localhost:3000"
 
 
@@ -1766,10 +1826,10 @@ def test_ports_suffix_links_first_port_and_tooltip_lists_all(cache_dir):
 def test_blank_ports_cell_has_no_suffix_or_link(cache_dir):
     wt = _wt()
     cache_mod.write_ports_cache(wt.path, [])
-    cell = worktree_cells(wt, "repo", None, "none", show_tickets=False)[0]
+    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
     assert ":" not in cell.plain
     assert not [s for s in cell.spans if "link" in str(s.style)]
-    assert row_tooltips(wt, "repo", "none", show_tickets=False)[0] is None
+    assert row_tooltips(wt, "none", payload=None, show_tickets=False)[0] is None
 
 
 @pytest.mark.asyncio

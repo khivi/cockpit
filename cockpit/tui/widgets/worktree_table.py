@@ -101,7 +101,7 @@ from textual.widgets.data_table import CellDoesNotExist, RowDoesNotExist
 
 from cockpit.lib.cache import (
     cwd_cache,
-    find_pr_payload,
+    load_pr_payloads_by_branch,
     read_text,
     read_worktree_cost,
     strip_control,
@@ -196,9 +196,9 @@ def _linear_status_icon(state: str) -> tuple[str, str]:
 # (repo display name, cache key/nwo, sidebar_color, tickets provider, worktrees).
 # The provider is `repo_tickets(...)` verbatim ("none" when disabled) — Trello
 # renders card numbers, every other provider its id. Display name → header +
-# `_row_repo`; cache key → `find_pr_payload` (the daemon writes PR cache under the
-# git nwo, which differs from the config label when that label is set). See
-# `app._cache_repo_name`.
+# `_row_repo`; cache key → `load_pr_payloads_by_branch` (the daemon writes PR
+# cache under the git nwo, which differs from the config label when that label
+# is set). See `app._cache_repo_name`.
 Inventory = list[tuple[str, str, str | None, str, list[Worktree]]]
 
 # Row-key prefix marking a repo *group header* row (repo name, no workspace).
@@ -842,9 +842,9 @@ def _linear_cells(payload: dict | None, provider: str) -> tuple[Text, Text]:
 
 def row_capabilities(
     wt: Worktree,
-    repo_name: str,
     tickets_provider: str,
     *,
+    payload: dict | None,
     has_workspace: bool = False,
 ) -> frozenset[str]:
     """The highlighted-row capability tokens the footer gates its row keys on.
@@ -879,9 +879,9 @@ def row_capabilities(
         caps.add("muted")
     if read_text(cwd_cache("pr-snoozed", wt.path)):
         caps.add("snoozed")
-    if tickets_provider != "none" and (
-        (find_pr_payload(wt.branch, repo_name) or {}).get("ticket") or {}
-    ).get("tickets"):
+    if tickets_provider != "none" and ((payload or {}).get("ticket") or {}).get(
+        "tickets"
+    ):
         caps.add("ticket")
     if has_workspace:
         caps.add("workspace")
@@ -976,10 +976,10 @@ def _cost_cell(wt: Worktree) -> Text:
 
 def worktree_cells(
     wt: Worktree,
-    repo_name: str,
     repo_color: str | None,
     tickets_provider: str,
     *,
+    payload: dict | None,
     show_tickets: bool,
     show_cost: bool = False,
     depth: int = 0,
@@ -1001,9 +1001,6 @@ def worktree_cells(
     def cell(stem: str) -> str:
         return read_text(cwd_cache(stem, wt.path))
 
-    # One snapshot read per row, handed to the ticket cells and the links rather
-    # than re-globbed by each of them.
-    payload = find_pr_payload(wt.branch, repo_name)
     num, state, ci = cell("pr-num"), cell("pr-state"), cell("pr-checks")
     comments = _comments_cell(cell("pr-comments"), cell("pr-comments-total"))
     title = cell("pr-title")
@@ -1172,9 +1169,9 @@ def _ticket_status_tooltip(payload: dict | None, provider: str) -> str | None:
 
 def row_tooltips(
     wt: Worktree,
-    repo_name: str,
     tickets_provider: str,
     *,
+    payload: dict | None,
     show_tickets: bool,
     show_cost: bool = False,
 ) -> list[str | None]:
@@ -1195,8 +1192,6 @@ def row_tooltips(
 
     def cell(stem: str) -> str:
         return read_text(cwd_cache(stem, wt.path))
-
-    payload = find_pr_payload(wt.branch, repo_name)
 
     if cell("pr-muted"):
         workspace: str | None = "Nudges muted"
@@ -1509,7 +1504,7 @@ class WorktreeTable(DataTable):
         depth: int,
         *,
         repo_name: str,
-        cache_key: str,
+        payloads: dict[str, dict],
         repo_color: str | None,
         tickets_provider: str,
         workspace_paths: set[Path],
@@ -1518,12 +1513,13 @@ class WorktreeTable(DataTable):
         tooltips). Called twice per repo — once for the live rows, once for the
         snoozed ones a `▾ N snoozed` fold has revealed."""
         key = str(wt.path)
+        payload = payloads.get(wt.branch)
         self.add_row(
             *worktree_cells(
                 wt,
-                cache_key,
                 repo_color,
                 tickets_provider,
+                payload=payload,
                 show_tickets=self._show_tickets,
                 show_cost=self._show_cost,
                 depth=depth,
@@ -1532,15 +1528,15 @@ class WorktreeTable(DataTable):
         )
         self._row_caps[key] = row_capabilities(
             wt,
-            cache_key,
             tickets_provider,
+            payload=payload,
             has_workspace=wt.path.resolve() in workspace_paths,
         )
         self._row_repo[key] = repo_name
         self._cell_tooltips[key] = row_tooltips(
             wt,
-            cache_key,
             tickets_provider,
+            payload=payload,
             show_tickets=self._show_tickets,
             show_cost=self._show_cost,
         )
@@ -1604,7 +1600,9 @@ class WorktreeTable(DataTable):
             add_worktree_row = partial(
                 self._add_worktree_row,
                 repo_name=repo_name,
-                cache_key=cache_key,
+                # One disk pass per repo per refresh, not one per row per cell.
+                # An empty key would glob `__pr-*.json`, which no repo owns.
+                payloads=load_pr_payloads_by_branch(cache_key) if cache_key else {},
                 repo_color=repo_color,
                 tickets_provider=tickets_provider,
                 workspace_paths=ws,
