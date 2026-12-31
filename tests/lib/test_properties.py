@@ -1,10 +1,15 @@
 import re
 import string
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
-from hypothesis import example, given
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+import cockpit.lib.cache as cache_mod
 from cockpit.lib.cache import strip_control
 from cockpit.lib.constants import MAIN_BRANCHES
 from cockpit.lib.gh import (
@@ -13,7 +18,7 @@ from cockpit.lib.gh import (
     _one_pr_per_branch,
     pr_worktree_branch,
 )
-from cockpit.lib.git import slugify
+from cockpit.lib.git import Worktree, slugify
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
@@ -64,7 +69,7 @@ def test_trunk_head_names_the_last_segment_of_its_base(number, head, prefix, lea
     assert pr_worktree_branch(number, head, f"{prefix}/{leaf}") == expected
 
 
-@pytest.mark.covers("cache.strip-control~1")
+@pytest.mark.covers("cache.strip-control~2")
 @given(st.text())
 def test_strip_control_removes_every_control_char_one_for_one(s):
     out = strip_control(s)
@@ -121,3 +126,100 @@ def test_one_pr_per_branch_keeps_the_top_ranked_pr_of_each_branch_in_order(prs):
         assert p.updated_at == newest
         assert p.number == max(q.number for q in pool if q.updated_at == newest)
     assert [p for p in out if not p.branch] == [p for p in prs if not p.branch]
+
+
+# ── flat cells: no worktree ever reads another's ─────────────────────────────
+
+_REPOS = ("orgA/api", "orgB/api", "orgA/web")
+# `-` beside `/` is the separator class a naive slug collapses: `a-b` vs `a/b`.
+_segments = st.lists(st.sampled_from(["a", "b", "a-b"]), min_size=1, max_size=3)
+_worktrees = st.lists(
+    st.tuples(
+        st.sampled_from(_REPOS),
+        st.sampled_from(["fix", "khivi/fix", "main"]),
+        _segments,
+    ),
+    min_size=1,
+    max_size=6,
+    unique_by=(lambda w: (w[0], w[1]), lambda w: tuple(w[2])),
+)
+
+
+@contextmanager
+def _isolated_cache():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "json").mkdir()
+        (root / "flat").mkdir(mode=0o700)
+        with (
+            patch.object(cache_mod, "CACHE_DIR", root / "json"),
+            patch.object(cache_mod, "FLAT_CACHE_DIR", root / "flat"),
+        ):
+            yield root
+
+
+def _layout(root: Path, draws) -> list[tuple[str, str, Path, int]]:
+    """(repo, branch, worktree path, PR number) per draw; numbers are unique
+    fleet-wide, so a cell read from the wrong worktree can never match."""
+    return [
+        (repo, branch, root.joinpath("wt", *segs), i + 1)
+        for i, (repo, branch, segs) in enumerate(draws)
+    ]
+
+
+def _cell(stem: str, wt: Path) -> str:
+    return cache_mod.read_text(cache_mod.cwd_cache(stem, wt))
+
+
+@pytest.mark.covers("cache.cwd-key-unique~1")
+@settings(deadline=None, max_examples=50)
+@given(_worktrees)
+@example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["a", "b"])])
+def test_republished_snapshots_reach_only_their_own_worktree(draws):
+    with _isolated_cache() as root:
+        layout = _layout(root, draws)
+        for repo, branch, wt, n in layout:
+            pr = PR(
+                number=n,
+                title=f"t{n}",
+                branch=branch,
+                url="",
+                author="",
+                is_draft=False,
+                review_decision="",
+                mergeable="",
+                ci="",
+                unaddressed=0,
+                total_from_others=0,
+                state="OPEN",
+            )
+            cache_mod.write_pr_cache(repo, pr, Worktree(path=wt, branch=branch))
+        cache_mod.republish_pr_caches_from_disk(
+            {str(wt): branch for _, branch, wt, _ in layout}
+        )
+        for _, branch, wt, n in layout:
+            assert (_cell("pr-num", wt), _cell("pr-title", wt)) == (str(n), f"t{n}")
+            served = cache_mod.find_pr_payload_for_cwd(wt, branch)
+            assert served is not None and served["number"] == n
+
+
+@pytest.mark.covers("cache.cwd-key-unique~1")
+@settings(deadline=None, max_examples=50)
+@given(_worktrees)
+@example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["a", "b"])])
+def test_direct_cell_writes_reach_only_their_own_worktree(draws):
+    with _isolated_cache() as root:
+        layout = _layout(root, draws)
+        for _, _, wt, n in layout:
+            cache_mod.write_worktree_pr_cache(
+                wt,
+                state="OPEN",
+                is_draft=False,
+                review_decision="",
+                number=n,
+                title=f"t{n}",
+            )
+            cache_mod.write_base_distance(wt, n)
+        for _, _, wt, n in layout:
+            got = tuple(_cell(s, wt) for s in ("pr-num", "pr-title", "base-distance"))
+            assert got == (str(n), f"t{n}", str(n))

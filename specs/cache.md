@@ -17,23 +17,31 @@ and the rationale behind each rule.
 - [cache.flat-cells~2] Given two worktrees in different repos on the same
   branch label, the daemon writes their PR and base-distance cells. Each
   worktree reads back its own values. A key never collapses to the branch.
+- [cache.cwd-key-unique~1] Given any set of distinct worktree paths, including
+  `a-b` beside `a/b` and same-named branches in different repos, no worktree
+  reads another's cells. Direct writes and the republish both keep them apart.
 - [cache.no-worktree-no-cells~1] Given a PR snapshot stamped with no local
   worktree, the flat republish writes no cell for it. The republish still
   writes and serves the JSON snapshot.
-- [cache.stale-stamp~1] Given a PR snapshot stamped with a worktree that now
+- [cache.stale-stamp~2] Given a PR snapshot stamped with a worktree that now
   holds another branch, the flat republish writes none of its
   cells. It clears that worktree's PR cells when no snapshot for the branch
   it now holds is stamped there. `find_pr_payload_for_cwd` does not serve it.
+  Given a stamped worktree absent from the republish's branch map, the
+  republish keeps trusting its stamp.
 - [cache.stamp-fallback~1] Given no snapshot stamped with a worktree for its
   branch, `find_pr_payload_for_cwd` serves an unstamped snapshot on that
   branch. It never serves a snapshot stamped with another worktree.
-- [cache.root-before-lookup~1] Given a CLI run from a subdirectory of a
+- [cache.root-before-lookup~2] Given a CLI run from a subdirectory of a
   worktree, the snapshot lookup resolves the worktree root first. It serves
-  the snapshot stamped with that worktree and writes that worktree's cells.
-- [cache.strip-control~1] Given a `pr-title` cell that carries its own OSC 8
+  the snapshot stamped with that worktree and passes that root to the restamp.
+- [cache.strip-control~2] Given a `pr-title` cell that carries its own OSC 8
   escape sequence, `read_text` returns it with no ESC byte. It returns one
   replacement character per control byte. The codepoint count stays the same.
-  The tampering stays visible.
+  The tampering stays visible. `read_text` strips surrounding whitespace
+  before it replaces control characters. A trailing newline never becomes
+  U+FFFD. Given a cell that is not valid UTF-8, `read_text` returns U+FFFD in
+  place of each bad byte and never raises.
 - [cache.session-cells~2] No write of the six session-cell stems (`context`,
   `rate-limit-5h`, `model`, `permission-mode`, `transcript-path`, `cost`)
   appears anywhere in the daemon. `cockpit mod stash` is the sole writer. The
@@ -48,10 +56,21 @@ and the rationale behind each rule.
   or prune each other's files, and a mute on one never silences the other. A
   pref from before the owner was in the key is still read and never deleted.
   A snapshot from before is dropped, as the next slow tick rewrites it.
-- [cache.flat-dir-private~1] The flat cache dir is per user and mode 0700. A
-  symlink in its place, or a dir owned by another user, is refused. A cell's tmp
-  file is created exclusively, so a link planted at a tmp name is never
-  followed. A loose mode on the user's own dir is tightened.
+- [cache.flat-dir-private~2] The flat cache dir is per user and mode 0700. A
+  symlink in its place, or a dir owned by another user, is refused. A loose
+  mode on the user's own dir is tightened. A cell file is mode 0600, and a link
+  planted beside it is never followed.
+- [cache.atomic-write~1] Given a write that fails before the rename, the tmp
+  file is removed and the cell keeps its old content.
+- [cache.snapshot-rank~1] Given several snapshots on one branch, the lookups
+  and the republish serve an OPEN one over a MERGED or CLOSED one. A tie goes
+  to the newer `updatedAt`, then the higher number. A junk number ranks as 0.
+- [cache.reused-branch-clear~1] Given a worktree whose best snapshot is a
+  reused-branch merge, the republish empties every PR cell for it. It keeps
+  the JSON. Given an OPEN sibling on that branch, the republish serves it.
+- [cache.restamp-pref~1] `restamp_pref` rewrites the snapshot's `muted` and
+  `snoozed` together. It publishes cells for the named worktree only, never by
+  branch lookup. Given no snapshot, it writes nothing.
 
 - [cache.session-answer~2] The fast tick writes each worktree's newest
   `Completed` notification body and its read state, matched by exact cwd.

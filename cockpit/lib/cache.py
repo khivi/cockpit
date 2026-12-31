@@ -34,6 +34,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from .config import CACHE_DIR, ensure_state_dirs
 from .pills import ci_glyph as _ci_glyph
@@ -615,7 +616,7 @@ def read_text(path: Path) -> str:
     trailing newline would come back as a visible U+FFFD.
     """
     try:
-        return strip_control(path.read_text().strip())
+        return strip_control(path.read_text(errors="replace").strip())
     except OSError:
         return ""
 
@@ -626,8 +627,9 @@ def session_cache(stem: str, sid: str | None) -> Path:
 
 
 def _cwd_key(cwd: os.PathLike[str] | str) -> str:
-    """Filesystem-safe slug for an absolute cwd: `/` → `-`, leading dash stripped."""
-    return str(Path(cwd).resolve()).replace("/", "-").lstrip("-")
+    """Filesystem-safe slug for an absolute cwd, percent-encoded so it stays
+    injective: a `/` → `-` slug gave `/x/a-b` and `/x/a/b` one cell."""
+    return quote(str(Path(cwd).resolve()).lstrip("/"), safe="")
 
 
 def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
@@ -644,7 +646,8 @@ def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
     last, and `z` on any of them snoozed a PR number belonging to a different
     repo. Every cell is keyed by the worktree path instead, which is unique by
     construction and is what each of the three renderers (TUI row, mod
-    footer, tooltip) already has in hand.
+    footer, tooltip) already has in hand. The path is unique; `_cwd_key` must
+    keep its slug unique too.
     """
     return _ensure_flat_cache_dir() / f"{stem}-{_cwd_key(cwd)}"
 
