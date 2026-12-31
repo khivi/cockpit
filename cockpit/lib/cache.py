@@ -1128,16 +1128,15 @@ def drop_legacy_cwd_cells(paths: Iterable[os.PathLike[str] | str]) -> list[Path]
 
     That key was `<resolved path with "/" -> "-", leading "-" stripped>`, and
     a cell was `<stem>-<slug>`. Match by suffix, never glob: a path can hold
-    glob metacharacters. Symlinks and non-files are left alone, and a session
-    cell (`<stem>-<session id>`) never ends in a worktree slug.
+    glob metacharacters. Symlinks and non-files are left alone. A one-segment
+    slug is skipped, or `/tasks` would take the unkeyed `bg-tasks` cell.
     """
     try:
         names = list(FLAT_CACHE_DIR.iterdir())
     except OSError:
         return []
-    suffixes = {
-        "-" + str(Path(p).resolve()).replace("/", "-").lstrip("-") for p in paths
-    }
+    slugs = {str(Path(p).resolve()).replace("/", "-").lstrip("-") for p in paths}
+    suffixes = {"-" + s for s in slugs if "-" in s}
     removed: list[Path] = []
     for f in names:
         if (

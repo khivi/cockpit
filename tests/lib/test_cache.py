@@ -1645,6 +1645,16 @@ def test_drop_legacy_cwd_cells(cache_dir, tmp_path):
 
 
 @pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells_spares_an_unkeyed_cell_a_root_worktree_matches(
+    cache_dir,
+):
+    unkeyed = cache_dir / "bg-tasks"
+    unkeyed.write_text("x")
+    assert cache_mod.drop_legacy_cwd_cells([Path("/tasks")]) == []
+    assert unkeyed.exists()
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
 def test_drop_legacy_cwd_cells_missing_dir(cache_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", tmp_path / "nope")
     assert cache_mod.drop_legacy_cwd_cells([tmp_path]) == []
