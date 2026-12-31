@@ -2766,6 +2766,7 @@ def test_cached_linear_identity_does_not_cache_falsy(tmp_path):
     assert "k" not in ctx.pill_state
 
 
+@pytest.mark.covers("tickets.identity-cache-secret~1")
 def test_cached_viewer_id_keyed_by_api_key_fingerprint(tmp_path):
     ctx = _stub_repo_cycle(tmp_path)
     with (
@@ -4002,6 +4003,7 @@ def test_prefetch_linear_blocks_fetches_when_no_prior(tmp_path):
     fetch_titles.assert_called_once_with(["PE-1234"], api_key=ANY)
 
 
+@pytest.mark.covers("devdone.carry-forward~1")
 def test_prefetch_linear_blocks_carries_forward_when_unchanged_and_fresh(tmp_path):
     ctx = _devdone_ctx(tmp_path, cfg={"slow_poll_interval_seconds": 300})
     prior = {
@@ -4048,12 +4050,14 @@ def test_prefetch_linear_blocks_rebuilds_provider_less_prior(tmp_path):
     fetch.assert_called_once_with(["PE-1234"], api_key=ANY)
 
 
+@pytest.mark.covers("devdone.carry-forward~1")
 def test_prefetch_linear_blocks_refetches_when_footer_changed(tmp_path):
     ctx = _devdone_ctx(tmp_path, cfg={"slow_poll_interval_seconds": 300})
     pr = _devdone_pr(FOOTER)
     ctx.pr_payloads = {
         pr.branch: {
             "ticket": {
+                "provider": "linear",
                 "tickets": [{"id": "PE-9", "state": "Dev Done"}],
                 "fetched_at": 990.0,
             }
@@ -4085,12 +4089,14 @@ def test_prefetch_linear_blocks_refetches_when_footer_changed(tmp_path):
     fetch.assert_called_once_with(["PE-1234"], api_key=ANY)
 
 
+@pytest.mark.covers("devdone.carry-forward~1")
 def test_prefetch_linear_blocks_refetches_when_stale(tmp_path):
     ctx = _devdone_ctx(tmp_path, cfg={"slow_poll_interval_seconds": 300})  # TTL 900s
     pr = _devdone_pr(FOOTER)
     ctx.pr_payloads = {
         pr.branch: {
             "ticket": {
+                "provider": "linear",
                 "tickets": [{"id": "PE-1234", "state": "Dev Done"}],
                 "fetched_at": 0.0,
             }
@@ -4234,6 +4240,7 @@ def test_ticket_url_stamp_never_fetches_the_pr_body(tmp_path):
     assert block["tickets"][0]["url"] == "https://linear.app/x/PE-1234"
 
 
+@pytest.mark.covers("devdone.footers-only~1")
 def test_prefetch_linear_blocks_no_footers_no_fetch(tmp_path):
     """A Linear repo whose PRs deliver no tickets builds empty blocks without any
     network call."""
@@ -4274,6 +4281,7 @@ def test_track_dev_done_none_block_clears(tmp_path):
     pill.assert_called_once_with("workspace:1", None)
 
 
+@pytest.mark.covers("devdone.footers-only~1")
 def test_track_dev_done_no_tickets_clears(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     with patch.object(cycle, "apply_devdone_pill") as pill:
@@ -4333,6 +4341,7 @@ def test_track_dev_done_single_ticket_trello_truncates_long_title(tmp_path):
     assert len(label) == cycle._DEVDONE_TITLE_MAX
 
 
+@pytest.mark.covers("devdone.all-delivered~1")
 def test_track_dev_done_all_done_multiple_shows_count(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     block = {
@@ -4346,6 +4355,7 @@ def test_track_dev_done_all_done_multiple_shows_count(tmp_path):
     pill.assert_called_once_with("workspace:1", "2/2")
 
 
+@pytest.mark.covers("devdone.all-delivered~1")
 def test_track_dev_done_partial_clears(tmp_path):
     ctx = _devdone_ctx(tmp_path)
     block = {
@@ -7001,6 +7011,7 @@ def test_resolve_prefs_reads_and_writes_the_repo_scoped_key(tmp_path):
 # ── per-org ticket credentials: cache isolation + spawn env hygiene ──────────
 
 
+@pytest.mark.covers("tickets.identity-cache-secret~1")
 def test_cached_viewer_id_isolates_two_orgs_credentials(tmp_path):
     """org B must not read org A's cached viewer id — that id can never match
     org B's assignees, so every one of its tickets would be silently skipped."""
@@ -7111,6 +7122,7 @@ def test_transition_noop_when_the_orgs_named_key_is_unset(tmp_path, monkeypatch)
     upd.assert_not_called()
 
 
+@pytest.mark.covers("tickets.spawn-env-strip~1")
 def test_bg_spawn_pr_strips_ticket_credentials_from_the_child_env(
     tmp_path, monkeypatch
 ):

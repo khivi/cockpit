@@ -233,6 +233,7 @@ def test_the_probe_is_shared_across_a_bucket_at_one_cwd(monkeypatch):
 
 
 @pytest.mark.covers("ticket-check.bucket~1")
+@pytest.mark.covers("ticket-check.config-order~1")
 def test_check_bucket_walks_the_bucket_in_config_order(_provider):
     _provider(_Provider())
     cfg = _cfg(_repo("widgets", org="acme"), _repo("gadgets", org="acme"))
@@ -249,6 +250,7 @@ def test_on_repo_fires_before_each_repo_is_checked(_provider):
     assert seen == ["widgets", "gadgets"]
 
 
+@pytest.mark.covers("ticket-check.cancel~1")
 def test_a_raising_on_repo_stops_the_run_where_it_stands(_provider):
     """The cancellation seam: a blocking fetch can only be interrupted between
     repos, so the hook that reports progress is the hook that aborts."""

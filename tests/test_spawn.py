@@ -87,7 +87,7 @@ def test_linear_id_lowercase_normalised_to_upper():
     assert value == "PE-1234"
 
 
-@pytest.mark.covers("tickets.url~1")
+@pytest.mark.covers("tickets.url~2")
 def test_linear_issue_url_returns_linear_mode_with_bare_id():
     """The clipboard shape. Without this it fell through to `branch` and git
     rejected the whole URL as a branch name.
@@ -116,6 +116,7 @@ def test_linear_non_issue_url_is_branch():
     assert mode == "branch"
 
 
+@pytest.mark.covers("tickets.url~2")
 def test_jira_browse_url_returns_linear_mode_with_key():
     """Jira shares `linear` mode — same key shape, provider picks the prompt."""
     mode, value, nwo = detect_source("https://acme.atlassian.net/browse/PROJ-123")
@@ -132,6 +133,7 @@ def test_jira_board_deep_link_returns_linear_mode():
     assert value == "PROJ-123"
 
 
+@pytest.mark.covers("tickets.shape-gate~1")
 def test_jira_url_key_beyond_bare_id_shape_still_classifies():
     """A key the bare-id guard rejects (digits in the prefix) is unambiguous in a
     URL, so the URL route classifies it where a bare `R2D2-7` would not.
@@ -1651,7 +1653,7 @@ def test_linear_seeds_smart_prompt_with_no_mcp_pre_flight(spawn_main, cockpit_re
     assert "STOP" in cmd
 
 
-@pytest.mark.covers("tickets.no-preflight~1")
+@pytest.mark.covers("tickets.no-preflight~2")
 @pytest.mark.covers("slack.no-preflight~2")
 def test_spawn_never_shells_out_to_claude_mcp_list(spawn_main, cockpit_repo):
     """The probe is gone at the source, not just unused: a Linear spawn must
@@ -2263,6 +2265,7 @@ def test_linear_key_routing_disabled_without_a_provider(
 
 
 @pytest.mark.covers("spawn.ticket-prompt~1")
+@pytest.mark.covers("ticket-routing.provider-on-candidates~1")
 def test_linear_key_routing_reads_the_candidates_not_the_global_block(
     spawn_main, cockpit_repo, monkeypatch
 ):
@@ -2410,6 +2413,7 @@ def test_trello_card_routes_to_the_lone_repo_declaring_a_board(
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.trello-opt-in~1")
 def test_trello_card_routing_makes_no_network_call_without_a_board(
     spawn_main, cockpit_repo, monkeypatch
 ):
@@ -2497,6 +2501,7 @@ def test_trello_card_routing_inconclusive_fetch_warns_and_falls_back(
 # this" and "several do" are different answers with different handling.
 
 
+@pytest.mark.covers("ticket-routing.trello-opt-in~1")
 def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
     from cockpit.lib.tickets import route_ticket_repos
 
@@ -2507,6 +2512,7 @@ def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.trello-opt-in~1")
 def test_route_ticket_repos_is_empty_when_no_repo_declares_a_board(cockpit_repo):
     """The shape that cut two worktrees off `dotfiles`: with nothing to route on,
     spawn silently used the daemon's cwd. Empty is what lets the caller refuse."""

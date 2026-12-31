@@ -239,3 +239,125 @@ def test_direct_cell_writes_reach_only_their_own_worktree(draws):
         for _, _, wt, n in layout:
             got = tuple(_cell(s, wt) for s in ("pr-num", "pr-title", "base-distance"))
             assert got == (str(n), f"t{n}", str(n))
+
+
+_ENVS = ["K_A", "K_B"]
+_PROJECTS = ["Pay", "pay", "Web", None]
+_LABELS = ["infra", "INFRA", "ui"]
+
+
+@st.composite
+def _linear_case(draw):
+    n = draw(st.integers(min_value=2, max_value=5))
+    repos = []
+    for i in range(n):
+        t: dict = {"keys": ["PE"], "token_env": draw(st.sampled_from(_ENVS))}
+        project = draw(st.sampled_from(_PROJECTS))
+        if project is not None:
+            t["project"] = project
+        repos.append({"name": f"r{i}", "tickets": t})
+    env = {e: e.lower() for e in _ENVS if draw(st.booleans())}
+    answers = {e.lower(): draw(st.sampled_from(_PROJECTS)) for e in _ENVS}
+    return repos, env, answers
+
+
+@st.composite
+def _trello_case(draw):
+    n = draw(st.integers(min_value=2, max_value=5))
+    repos = []
+    for i in range(n):
+        t: dict = {"key_env": draw(st.sampled_from(_ENVS)), "token_env": "TOK"}
+        boards = draw(st.lists(st.sampled_from(["Eng", "eng", "Ops"]), max_size=2))
+        if boards:
+            t["board"] = boards
+        labels = draw(st.lists(st.sampled_from(_LABELS), max_size=2))
+        if labels:
+            t["label"] = labels
+        repos.append({"name": f"r{i}", "tickets": t})
+    env = {e: e.lower() for e in _ENVS if draw(st.booleans())}
+    env["TOK"] = "tok"
+    boards_by_key = {
+        e.lower(): draw(st.sampled_from(["Eng", "Ops", None])) for e in _ENVS
+    }
+    labels = draw(st.one_of(st.none(), st.lists(st.sampled_from(_LABELS), max_size=2)))
+    return repos, env, boards_by_key, labels
+
+
+def _names(repos):
+    return [r["name"] for r in repos]
+
+
+def _cf(v):
+    return {x.casefold() for x in ([v] if isinstance(v, str) else v or [])}
+
+
+@pytest.mark.covers("ticket-routing.never-zero~1")
+@pytest.mark.covers("ticket-routing.credential-groups~1")
+@given(_linear_case())
+def test_linear_narrow_returns_a_nonempty_ordered_subset_asked_with_its_own_key(case):
+    from unittest.mock import patch
+
+    from cockpit.lib import tickets
+
+    repos, env, answers = case
+    cfg = {"tickets": {"provider": "linear"}, "repos": repos}
+    with (
+        patch.dict("os.environ", env, clear=True),
+        patch(
+            "cockpit.lib.tickets.fetch_ticket_project",
+            side_effect=lambda _ref, api_key: answers[api_key],
+        ),
+    ):
+        out = tickets._narrow_candidates("PE-1", repos, cfg)
+    assert out
+    assert _names(out) == [n for n in _names(repos) if n in _names(out)]
+    if out != repos:
+        for r in out:
+            key = env[r["tickets"]["token_env"]]
+            assert _cf(r["tickets"].get("project")) == _cf(answers[key])
+
+
+@pytest.mark.covers("ticket-routing.never-zero~1")
+@pytest.mark.covers("ticket-routing.trello-label~1")
+@given(_trello_case())
+def test_trello_narrow_returns_a_nonempty_ordered_subset_on_the_cards_board(case):
+    from unittest.mock import patch
+
+    from cockpit.lib import tickets
+
+    repos, env, boards_by_key, labels = case
+    cfg = {"tickets": {"provider": "trello"}, "repos": repos}
+    with (
+        patch.dict("os.environ", env, clear=True),
+        patch(
+            "cockpit.lib.tickets.fetch_card_board",
+            side_effect=lambda _s, key, token: boards_by_key[key],
+        ),
+        patch("cockpit.lib.tickets.fetch_card_labels", return_value=labels),
+    ):
+        out = tickets._narrow_candidates("https://trello.com/c/aB3dZ9", repos, cfg)
+    assert out
+    assert _names(out) == [n for n in _names(repos) if n in _names(out)]
+    if out != repos:
+        for r in out:
+            board = boards_by_key[env[r["tickets"]["key_env"]]]
+            assert board is not None
+            assert board.casefold() in _cf(r["tickets"].get("board"))
+        carried = _cf(labels)
+        claims = [bool(_cf(r["tickets"].get("label")) & carried) for r in out]
+        assert all(claims) or not any(claims)
+        group = out[0]["tickets"]["key_env"]
+        board = boards_by_key[env[group]]
+        peers = [
+            r
+            for r in repos
+            if r["tickets"]["key_env"] == group
+            and board.casefold() in _cf(r["tickets"].get("board"))
+        ]
+        if any(_cf(r["tickets"].get("label")) & carried for r in peers):
+            # A claimed label beats the unlabelled default.
+            assert all(claims)
+        if labels is not None and not any(claims):
+            # No carried label claimed: the unlabelled repos are the board's default.
+            labelled = [bool(r["tickets"].get("label")) for r in out]
+            assert all(labelled) or not any(labelled)
