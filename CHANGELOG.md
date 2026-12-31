@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.1.3](https://github.com/khivi/cockpit/compare/v7.1.2...v7.1.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cache:** key flat cells by a path hash, and spec cache.py ([#784](https://github.com/khivi/cockpit/issues/784)) ([215adb7](https://github.com/khivi/cockpit/commit/215adb791feca263cc250fd5150628f19269276e))
+
 ## [7.1.2](https://github.com/khivi/cockpit/compare/v7.1.1...v7.1.2) (2026-12-31)
 
 
