@@ -1,17 +1,3 @@
-"""Modal overlay listing background spawns that failed, with their error.
-
-A PR whose `cockpit new --pr` child failed has no worktree, hence no table row,
-so without this nothing says why. Read-only, like every renderer: it is handed
-the payload `orchestrators/spawn_failures.py` wrote and never fetches, never
-touches git, never writes a cell. Error and title text come from outside the
-process (a PR title, a child's stderr), so it passes `cache.strip_control`.
-
-Explicit column widths for the reason `tickets_screen` spells out: an auto column
-resizes on idle while the cell render cache ignores the width. The error is
-ellipsized to its column; the full text rides on the table's tooltip, which
-follows the cursor row.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -36,39 +22,36 @@ _ERROR_MAX = 40
 
 
 class SpawnFailuresScreen(ModalScreen[None]):
-    """Failed background spawns. Escape dismisses; nothing else is actionable."""
-
     DEFAULT_CSS = """
     SpawnFailuresScreen { align: center middle; }
     SpawnFailuresScreen > Vertical {
-        width: 95%;
-        max-width: 140;
-        height: 60%;
-        border: round $accent;
-        background: $surface;
-        padding: 1 2;
+        width: 95%; max-width: 140; height: 60%;
+        border: round $accent; background: $surface; padding: 1 2;
     }
     SpawnFailuresScreen .sf-title { text-style: bold; color: $accent; }
     SpawnFailuresScreen .sf-hint { color: $text-muted; }
     SpawnFailuresScreen DataTable { height: 1fr; margin-top: 1; }
     """
 
-    BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape,q", "cancel", "Close"),
-    ]
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape,q", "cancel", "Close")]
 
     def __init__(self, failures: list[dict] | None = None) -> None:
         super().__init__()
-        # Newest first: the one you just caused is the one you are looking for.
         self._failures = sorted(
             failures or [], key=lambda f: f.get("ts") or 0, reverse=True
         )
         self._errors: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
+        n = len(self._failures)
         with Vertical():
             yield Static("Failed spawns", classes="sf-title")
-            yield Static(self._subtitle(), classes="sf-hint")
+            yield Static(
+                f"{n} background spawn{'s' if n != 1 else ''} failed, with no worktree"
+                if n
+                else "No background spawn has failed.",
+                classes="sf-hint",
+            )
             yield DataTable(id="sf-table", cursor_type="row", zebra_stripes=False)
             yield Static(
                 "The daemon retries on its own; a row clears once the PR has a "
@@ -76,12 +59,6 @@ class SpawnFailuresScreen(ModalScreen[None]):
                 "text · esc to close",
                 classes="sf-hint",
             )
-
-    def _subtitle(self) -> str:
-        n = len(self._failures)
-        if not n:
-            return "No background spawn has failed."
-        return f"{n} background spawn{'s' if n != 1 else ''} failed, with no worktree"
 
     def on_mount(self) -> None:
         table = self.query_one("#sf-table", DataTable)
