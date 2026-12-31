@@ -8,7 +8,7 @@ marker), and a bullet no test claims — which is what makes adding a bullet a
 demand for a test rather than documentation.
 
 `(untested: <reason>)` after the id waives a bullet nothing runnable can
-assert. Waivers are counted against a pinned total so they cannot quietly grow.
+assert. Waivers are pinned per spec file so they cannot quietly grow.
 """
 
 from __future__ import annotations
@@ -28,18 +28,30 @@ SPECS_DIR = REPO_ROOT / "specs"
 _BULLET_RE = re.compile(r"^- \[([a-z0-9.-]+)~(\d+)\](?: \(untested: ([^)]+)\))?")
 _MARKER_RE = re.compile(r"^([a-z0-9.-]+)~(\d+)$")
 
-# Bump deliberately, in the same change that adds or drops a waiver. The pin is
+# Edit deliberately, in the same change that adds or drops a waiver. The pin is
 # what keeps "no test can assert this" from becoming the path of least
-# resistance for a bullet that merely lacks a test.
-WAIVED_COUNT = 32
+# resistance for a bullet that merely lacks a test. Per file, so a waiver
+# retired in one spec cannot pay for a new one in another. A spec file missing
+# here is pinned at zero.
+WAIVED_PER_FILE = {
+    "cache.md": 1,
+    "dev.md": 13,
+    "github.md": 1,
+    "sends.md": 2,
+    "sidebar.md": 5,
+    "spawn.md": 1,
+    "teardown.md": 1,
+    "tickets.md": 3,
+    "tui.md": 5,
+}
 
 
-def _spec_bullets() -> tuple[dict[str, int], set[str]]:
-    """id -> revision for every bullet, plus the waived subset. Fails on a
-    duplicate id — two bullets claiming one id would let the gate pass with
-    only one of them meant."""
+def _spec_bullets() -> tuple[dict[str, int], dict[str, str]]:
+    """id -> revision for every bullet, plus waived id -> spec file name.
+    Fails on a duplicate id — two bullets claiming one id would let the gate
+    pass with only one of them meant."""
     revs: dict[str, int] = {}
-    waived: set[str] = set()
+    waived: dict[str, str] = {}
     for path in sorted(SPECS_DIR.glob("*.md")):
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
             m = _BULLET_RE.match(line)
@@ -50,7 +62,7 @@ def _spec_bullets() -> tuple[dict[str, int], set[str]]:
                 pytest.fail(f"{path.name}:{lineno}: duplicate spec id {ident}")
             revs[ident] = rev
             if reason:
-                waived.add(ident)
+                waived[ident] = path.name
     return revs, waived
 
 
@@ -114,20 +126,50 @@ def test_every_unwaived_bullet_is_claimed_by_a_test():
     Add a bullet and this fails until a test claims it."""
     revs, waived = _spec_bullets()
     claimed_ids = {m.group(1) for claim in _claimed() if (m := _MARKER_RE.match(claim))}
-    gaps = sorted(set(revs) - waived - claimed_ids)
+    gaps = sorted(set(revs) - set(waived) - claimed_ids)
     assert not gaps, (
         "spec bullets no test claims — write the test, or waive the bullet "
         f"with (untested: <reason>) if nothing runnable can assert it: {gaps}"
     )
 
 
+def _waiver_drift(waived: dict[str, str], pins: dict[str, int]) -> tuple[dict, dict]:
+    """(grown, shrunk): spec file -> (actual, pinned) where they disagree."""
+    actual: dict[str, int] = defaultdict(int)
+    for name in waived.values():
+        actual[name] += 1
+    grown, shrunk = {}, {}
+    for name in sorted(set(actual) | set(pins)):
+        have, pin = actual.get(name, 0), pins.get(name, 0)
+        if have > pin:
+            grown[name] = (have, pin)
+        elif have < pin:
+            shrunk[name] = (have, pin)
+    return grown, shrunk
+
+
 def test_waivers_cannot_quietly_grow():
     _, waived = _spec_bullets()
-    assert len(waived) == WAIVED_COUNT, (
-        f"waived bullets: {len(waived)}, pinned: {WAIVED_COUNT}. Adding a "
-        "waiver is a deliberate act — bump WAIVED_COUNT in the same change, "
-        "and only for a bullet nothing runnable can assert."
+    grown, shrunk = _waiver_drift(waived, WAIVED_PER_FILE)
+    assert not grown, (
+        f"waived bullets above the pin (actual, pinned): {grown}. Adding a "
+        "waiver is a deliberate act — raise WAIVED_PER_FILE in the same "
+        "change, and only for a bullet nothing runnable can assert."
     )
+    # A pin left above the count is slack a later waiver could fill unseen.
+    assert not shrunk, (
+        f"waived bullets below the pin (actual, pinned): {shrunk}. Lower "
+        "WAIVED_PER_FILE to match."
+    )
+
+
+def test_waiver_drift_flags_growth_in_one_file_offset_by_another():
+    waived = {"a.one": "a.md", "a.two": "a.md", "b.one": "b.md"}
+    grown, shrunk = _waiver_drift(waived, {"a.md": 1, "b.md": 2})
+    assert grown == {"a.md": (2, 1)}
+    assert shrunk == {"b.md": (1, 2)}
+    grown, _ = _waiver_drift({"c.one": "new.md"}, {})
+    assert grown == {"new.md": (1, 0)}
 
 
 def _scope_module():
