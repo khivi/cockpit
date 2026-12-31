@@ -793,7 +793,7 @@ def test_preflight_warns_naming_the_orgs_own_trello_credential(
     assert "TRELLO_API_TOKEN" not in err
 
 
-@pytest.mark.covers("tickets.credential-warning~2")
+@pytest.mark.covers("tickets.credential-warning~1")
 def test_preflight_silent_for_a_github_ticket_repo_with_no_credential_env(
     tmp_path, monkeypatch, capsys
 ):

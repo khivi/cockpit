@@ -87,7 +87,7 @@ def test_linear_id_lowercase_normalised_to_upper():
     assert value == "PE-1234"
 
 
-@pytest.mark.covers("tickets.url~2")
+@pytest.mark.covers("tickets.url~1")
 def test_linear_issue_url_returns_linear_mode_with_bare_id():
     """The clipboard shape. Without this it fell through to `branch` and git
     rejected the whole URL as a branch name.
@@ -116,7 +116,7 @@ def test_linear_non_issue_url_is_branch():
     assert mode == "branch"
 
 
-@pytest.mark.covers("tickets.url~2")
+@pytest.mark.covers("tickets.url~1")
 def test_jira_browse_url_returns_linear_mode_with_key():
     """Jira shares `linear` mode — same key shape, provider picks the prompt."""
     mode, value, nwo = detect_source("https://acme.atlassian.net/browse/PROJ-123")
@@ -1653,7 +1653,7 @@ def test_linear_seeds_smart_prompt_with_no_mcp_pre_flight(spawn_main, cockpit_re
     assert "STOP" in cmd
 
 
-@pytest.mark.covers("tickets.no-preflight~2")
+@pytest.mark.covers("tickets.no-preflight~1")
 @pytest.mark.covers("slack.no-preflight~2")
 def test_spawn_never_shells_out_to_claude_mcp_list(spawn_main, cockpit_repo):
     """The probe is gone at the source, not just unused: a Linear spawn must

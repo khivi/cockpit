@@ -12,11 +12,12 @@
   provider resolves. Nothing guesses a provider from a sibling field.
 - [tickets.provider-fields~1] (untested: design rationale) Provider behavior
   hangs off `TicketProvider` fields, never provider-name ternaries.
-- [tickets.no-preflight~2] A ticket spawn makes no `claude mcp list`
-  subprocess call. The availability-probe helper does not exist.
-- [tickets.url~2] Given a Linear or Jira issue URL, `detect_source` classifies
-  it into the same mode as the bare id. Its value is the bare identifier,
-  never the URL.
+- [tickets.no-preflight~1] A ticket spawn makes no `claude mcp list`
+  subprocess call. The availability-probe helper does not exist. Each provider
+  prompt carries its own retry-then-STOP step.
+- [tickets.url~1] Given a Linear issue URL from the clipboard, `detect_source`
+  classifies it into the same mode as the bare id. It extracts the identifier.
+  The worktree branch derives from the id, never the URL.
 - [tickets.shape-gate~1] Given a bare positional whose key prefix is not 2 to 6
   letters, `detect_source` classifies it as a branch, never a ticket.
 
@@ -29,9 +30,9 @@
 - [tickets.credential-envs~1] Every variable that a provider's
   `credential_envs` declares is in the spawn stripper's `credential_env_names`
   set.
-- [tickets.credential-warning~2] Given a GitHub-provider repo with no
-  credential env, preflight prints nothing. The GitHub provider declares an
-  empty credential set.
+- [tickets.credential-warning~1] Given a GitHub-provider repo with no
+  credential env, preflight prints nothing. The provider declares its own empty
+  variable set. The warning has no provider-name ternary.
 - [tickets.config-verb~1] `cockpit config tickets` names a credential's
   variable and its set/unset state. It never prints the value.
 - [tickets.spawn-env-strip~1] Given ticket credentials named on repo, org and
@@ -55,8 +56,8 @@
 - [tickets.routing-survivors~1] Given two repos that declare the same keys and
   no project tiebreak, the route returns both names. The survivors reach the
   caller's picker and never collapse into a bare "unroutable".
-- [tickets.jira~2] Given GitHub or Jira candidates, `narrow_repos` returns
-  them unchanged and makes no tracker fetch.
+- [tickets.jira~1] `narrow_repos` is a passthrough for GitHub and Jira. Jira
+  has no paid second stage and no duplicated matcher.
 - [ticket-routing.no-waiver~1] Given an ambiguous Trello card (a short link
   with no key, two repos that declare boards), starting it never reaches the
   spawn. Routing waives no provider.

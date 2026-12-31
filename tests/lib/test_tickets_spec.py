@@ -115,7 +115,7 @@ def test_credential_envs_in_stripper_set_with_custom_names():
         assert set(declared) <= names
 
 
-@pytest.mark.covers("tickets.jira~2")
+@pytest.mark.covers("tickets.jira~1")
 @pytest.mark.parametrize("prov", ["jira", "github"])
 def test_jira_github_narrow_unchanged_no_fetch(monkeypatch, prov):
     monkeypatch.setenv("JIRA_API_TOKEN", "t")

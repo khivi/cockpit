@@ -526,7 +526,7 @@ def test_narrow_repos_skips_a_group_whose_credential_is_unset(monkeypatch):
     fetch.assert_called_once_with("PE-1", api_key="beta-key")
 
 
-@pytest.mark.covers("tickets.jira~2")
+@pytest.mark.covers("tickets.jira~1")
 def test_narrow_repos_is_a_passthrough_for_github_and_jira():
     # GitHub's ref carries `owner/repo`; Jira's "project" *is* the key prefix the
     # free match already used. Neither has a container left to discriminate on.
@@ -851,7 +851,7 @@ def test_every_provider_declares_credential_envs_the_stripper_knows_about():
             assert env in known, f"{name} credential {env} is not stripped on spawn"
 
 
-@pytest.mark.covers("tickets.credential-warning~2")
+@pytest.mark.covers("tickets.credential-warning~1")
 def test_github_declares_no_credential_env():
     # `gh` owns that auth; a warning here would name a variable nobody sets.
     assert tickets.GITHUB.credential_envs({}, None) == []
