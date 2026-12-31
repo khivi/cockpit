@@ -4,6 +4,7 @@ import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -76,15 +77,18 @@ def test_missing_repo_path_is_skipped_and_marks_folds_partial(tmp_path):
     with ExitStack() as st:
         m = {
             n: st.enter_context(patch.object(cycle, n, **k))
-            for n, k in {
-                "worktrees": {"return_value": []},
-                "list_relevant_prs": {"return_value": []},
-                "fetch_merged_branches": {"return_value": {}},
-                "repo_identity": {"return_value": ("o", "gone", HOST)},
-                "self_user_for_host": {"return_value": "me"},
-                "origin_head_branch": {"return_value": "main"},
-                "prune_worktrees": {},
-            }.items()
+            for n, k in cast(
+                "dict[str, dict[str, Any]]",
+                {
+                    "worktrees": {"return_value": []},
+                    "list_relevant_prs": {"return_value": []},
+                    "fetch_merged_branches": {"return_value": {}},
+                    "repo_identity": {"return_value": ("o", "gone", HOST)},
+                    "self_user_for_host": {"return_value": "me"},
+                    "origin_head_branch": {"return_value": "main"},
+                    "prune_worktrees": {},
+                },
+            ).items()
         }
         ctx = cycle._prepare_cycle(
             entry, "me", cfg={}, pr_cache={}, pill_state={}, dry=False
@@ -579,6 +583,7 @@ def test_prepare_hands_pr_cache_through_and_carries_merged_state(tmp_path):
         ctx = cycle._prepare_cycle(
             {"path": str(repo), "name": "o/r"}, "me", cfg={}, pr_cache=cache, pill_state={}, dry=False,
         )  # fmt: skip
+    assert ctx is not None
     assert lrp.call_args.kwargs["cache"] is cache
     assert [p.state for p in ctx.prs] == ["MERGED"]
     assert ctx.merged_branches == {"feat": "abc"}
