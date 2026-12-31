@@ -1,10 +1,3 @@
-"""Claude Code-side session cells that need parsing beyond `cockpit mod stash`.
-
-`stash_bg_tasks` writes `bg-tasks[-$sid]` ("<agents> <shells> <monitors>")
-from the `Stop` payload, called by `cockpit mod stop`. `iso_to_epoch` parses
-the timestamps the footer printers read.
-"""
-
 from __future__ import annotations
 
 import calendar
@@ -17,13 +10,6 @@ from .cache import atomic_write, session_cache
 
 
 def iso_to_epoch(ts: str) -> int | None:
-    """Parse `2026-05-22T15:00:00Z` (with optional fractional seconds) to a UTC
-    epoch int. Returns None on any parse failure.
-
-    Strips fractional seconds and trailing 'Z' so `time.strptime` accepts both
-    `...05Z` and `...05.123Z`, and `calendar.timegm` (inverse of `time.gmtime`)
-    fixes the result as UTC regardless of the host timezone.
-    """
     clean = ts.split(".", 1)[0].rstrip("Z")
     try:
         return calendar.timegm(time.strptime(clean, "%Y-%m-%dT%H:%M:%S"))

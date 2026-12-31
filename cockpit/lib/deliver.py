@@ -2,9 +2,10 @@
 
 The daemon writes one JSON entry per send under
 `$COCKPIT_RUNTIME_DIR/deliver/<workspace-uuid>/`, or `<workspace-uuid>/<surface-uuid>/`
-when the daemon knows the one surface a send is for (a spawn); the mod running
-inside that session polls its own surface directory and the workspace one, removes an entry, then submits it. Only the
-mod removes an unexpired entry, so a file gone before its expiry was attempted.
+when the daemon knows the one surface a send is for (a spawn). The mod running
+inside that session polls its own surface directory and the workspace one,
+removes an entry, then submits it. Only the mod removes an unexpired entry, so
+a file gone before its expiry was attempted.
 One state file per entry: the mod claims it by renaming it to `<entry>.sending`,
 then settles it by renaming that to `<entry>.done` or, if the send threw,
 `<entry>.failed`. `confirm` waits out `.sending`, runs `on_delivered` on `.done`,
@@ -47,6 +48,11 @@ def _valid_uuid(uuid: str) -> bool:
     """A queue key: one or two path parts (`<workspace>[/<surface>]`), none empty or dotted."""
     parts = uuid.split("/")
     return len(parts) <= 2 and all(p and not p.startswith(".") for p in parts)
+
+
+def _forget(path: Path) -> None:
+    with _watch_lock:
+        _watch.pop(path, None)
 
 
 def _glob(pattern: str) -> list[Path]:
@@ -103,9 +109,17 @@ def entries(uuid: str) -> list[Path]:
 
 
 def pending(uuid: str) -> bool:
-    """True while `uuid` holds a queued entry or one the mod is still sending."""
-    return bool(entries(uuid)) or (
-        _valid_uuid(uuid) and any((STATE_DIR / uuid).glob("*.json.sending"))
+    """True while `uuid` holds a queued entry or one the mod is still sending.
+    A bare workspace key also counts its surface dirs, where a spawn seed waits."""
+    if not _valid_uuid(uuid):
+        return False
+    root = STATE_DIR / uuid
+    dirs = [root, *root.glob("*/")] if "/" not in uuid else [root]
+    return any(
+        next(d.glob(pat), None)
+        for d in dirs
+        if d.is_dir()
+        for pat in ("*.json", "*.json.sending")
     )
 
 
@@ -136,23 +150,19 @@ def prune_expired(*, now: float | None = None) -> list[Path]:
         expires = 0 if data is None else data.get("expires_at", 0)
         if data is None or not isinstance(expires, int | float) or expires <= cutoff:
             path.unlink(missing_ok=True)
-            with _watch_lock:
-                _watch.pop(path, None)
+            _forget(path)
             pruned.append(path)
     cutoff_mtime = cutoff - FAILED_MARKER_TTL
     # A `.sending` this old outlived its session (the mod died mid-send), so it
     # is a failed send; a stale `.done` or `.failed` was never confirmed. Either
     # way the callback is dropped unrun.
-    for state in [
-        *_glob("*.json.sending"),
-        *_glob("*.json.done"),
-        *_glob("*.json.failed"),
-    ]:
+    for state in (
+        p for s in ("sending", "done", "failed") for p in _glob(f"*.json.{s}")
+    ):
         try:
             if state.stat().st_mtime <= cutoff_mtime:
                 state.unlink(missing_ok=True)
-                with _watch_lock:
-                    _watch.pop(state.with_suffix(""), None)
+                _forget(state.with_suffix(""))
         except OSError:
             pass
     return pruned
@@ -167,17 +177,14 @@ def confirm() -> int:
     ran = 0
     for path, (_, callback) in watched:
         done, failed = _state(path, ".done"), _state(path, ".failed")
-        if done.exists():
-            sent = True
-        elif failed.exists():
-            sent = False
-        else:
+        settled = done if done.exists() else failed if failed.exists() else None
+        if settled is None:
             continue
         with _watch_lock:
             if _watch.pop(path, None) is None:
                 continue
-        (done if sent else failed).unlink(missing_ok=True)
-        if not sent:
+        settled.unlink(missing_ok=True)
+        if settled is failed:
             continue
         ran += 1
         try:

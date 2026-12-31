@@ -34,7 +34,7 @@
   `<workspace-uuid>/<surface-uuid>/` while the new workspace has one surface,
   else under the workspace's UUID. Pending, confirm and prune see both
   depths, and a key with `..`, an empty part or a third part is refused.
-- [deliver.pending-gate~1] Given a ref that still holds an entry,
+- [deliver.pending-gate~2] Given a ref holding an entry, or a spawn seed under one of its surfaces,
   `nudge_if_idle` refuses with "delivery pending" and writes no second entry.
 - [deliver.confirm~2] `on_delivered` runs once the mod settles the entry
   `.done` before its expiry. It never runs for an expired entry the daemon pruned.
