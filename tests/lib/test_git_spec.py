@@ -44,7 +44,7 @@ def test_ff_skips_dirty_default_branch_worktree(cockpit_repo, tmp_path):
     clean = _behind_main(cockpit_repo)
     # A second worktree on a detached HEAD cannot share branch main; use a clone instead.
     other = tmp_path / "other"
-    _run(tmp_path, "clone", str(cockpit_repo.origin), str(other))
+    _run(tmp_path, "clone", "-q", "-b", "main", str(cockpit_repo.origin), str(other))
     _run(other, "reset", "--hard", "HEAD~1")
     dirty = gitlib.Worktree(path=other, branch="main", dirty_count=1)
     dirty_before = _run(other, "rev-parse", "HEAD")
