@@ -533,6 +533,7 @@ _repo_names = st.text(alphabet=string.ascii_letters + "-_", min_size=1, max_size
                 st.integers(),
                 _tag_text,
                 st.builds(lambda a, b: f"{a}{{repo}}{b}", _tag_text, _tag_text),
+                st.builds(lambda a: f"{{repo}}{a}{{repo}}", _tag_text),
             ),
             _repo_names,
         ),
