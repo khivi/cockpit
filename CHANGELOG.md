@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.1.2](https://github.com/khivi/cockpit/compare/v7.1.1...v7.1.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **tui:** dry-gate Enter, sanitize ticket tooltip, atomic state writes ([#777](https://github.com/khivi/cockpit/issues/777)) ([05286d9](https://github.com/khivi/cockpit/commit/05286d9229e8bd43a23794e1e67a6b2a7a090475))
+
 ## [7.1.1](https://github.com/khivi/cockpit/compare/v7.1.0...v7.1.1) (2026-12-31)
 
 
