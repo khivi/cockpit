@@ -27,7 +27,7 @@ and the rationale behind each rule.
 
 ## Worktree mutations
 
-- [git.ff.default-only~1] Given worktrees behind origin, the default-branch fast-forward moves only the clean ones on `origin/HEAD`'s branch.
+- [git.ff.default-only~2] Given worktrees each behind its own `origin/<branch>`, the default-branch fast-forward moves only the clean ones on `origin/HEAD`'s branch.
 - [git.ff.diverged-left-out~1] Given a default-branch worktree that diverged from origin, the fast-forward leaves it unmoved and unreported.
 - [git.ff.dry-moves-nothing~1] Given a dry run, the fast-forward reports the worktrees it would move and moves none.
 - [git.prune.live-kept~1] Given one worktree directory deleted on disk and one live, a prune drops only the deleted one from the listing.

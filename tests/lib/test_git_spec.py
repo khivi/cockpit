@@ -8,7 +8,7 @@ import cockpit.lib.git as gitlib
 from tests.fixtures import _behind_main, _commit, _run
 
 
-@pytest.mark.covers("git.ff.default-only~1")
+@pytest.mark.covers("git.ff.default-only~2")
 def test_ff_moves_clean_default_branch_worktree(cockpit_repo):
     wt = _behind_main(cockpit_repo)
     before = _run(cockpit_repo.repo, "rev-parse", "HEAD")
@@ -18,7 +18,7 @@ def test_ff_moves_clean_default_branch_worktree(cockpit_repo):
     assert (cockpit_repo.repo / "ahead.txt").exists()
 
 
-@pytest.mark.covers("git.ff.default-only~1")
+@pytest.mark.covers("git.ff.default-only~2")
 def test_ff_skips_off_default_branch_worktree(cockpit_repo, tmp_path):
     repo = cockpit_repo.repo
     main_wt = _behind_main(cockpit_repo)
@@ -38,7 +38,7 @@ def test_ff_skips_off_default_branch_worktree(cockpit_repo, tmp_path):
     assert not (feat_path / "feat-ahead.txt").exists()
 
 
-@pytest.mark.covers("git.ff.default-only~1")
+@pytest.mark.covers("git.ff.default-only~2")
 def test_ff_skips_dirty_default_branch_worktree(cockpit_repo, tmp_path):
     repo = cockpit_repo.repo
     clean = _behind_main(cockpit_repo)
