@@ -291,6 +291,7 @@ def test_canonical_workflow_fields_are_accepted_by_every_provider():
     assert tickets.tickets_field_errors({"merge_done": "X"}, "github") != []
 
 
+@pytest.mark.covers("tickets.fields~1")
 def test_superseded_workflow_spellings_are_no_longer_in_the_schema():
     for field, provider in [
         ("dev_done_state", "linear"),
@@ -408,6 +409,7 @@ def test_narrow_repos_picks_the_repo_owning_the_project(linear_key):
     fetch.assert_called_once_with("PE-1234", api_key=ANY)
 
 
+@pytest.mark.covers("ticket-routing.casefold~1")
 def test_narrow_repos_matches_project_case_insensitively(linear_key):
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
     with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="payments api"):
@@ -415,6 +417,7 @@ def test_narrow_repos_matches_project_case_insensitively(linear_key):
     assert [r["name"] for r in got] == ["payments"]
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_narrow_repos_no_project_configured_skips_the_fetch():
     # Nothing to narrow *by* — must stay offline and leave the set alone.
     cands = [_repo("payments"), _repo("web")]
@@ -424,12 +427,14 @@ def test_narrow_repos_no_project_configured_skips_the_fetch():
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_narrow_repos_failed_fetch_leaves_candidates_unchanged(linear_key):
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
     with patch("cockpit.lib.tickets.fetch_ticket_project", return_value=None):
         assert tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG) == cands
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_narrow_repos_unknown_project_never_narrows_to_zero(linear_key):
     # The ticket's project isn't any repo's — degrade to the caller's existing
     # ambiguity path rather than routing the spawn nowhere.
@@ -449,6 +454,7 @@ def _org_repo(name: str, project: str, env: str) -> dict:
     return {"name": name, "tickets": {"project": project, "token_env": env}}
 
 
+@pytest.mark.covers("ticket-routing.one-fetch~1")
 def test_narrow_repos_one_fetch_when_candidates_share_a_credential(monkeypatch):
     monkeypatch.setenv("LINEAR_API_KEY_ACME", "acme-key")
     cands = [
@@ -461,6 +467,7 @@ def test_narrow_repos_one_fetch_when_candidates_share_a_credential(monkeypatch):
     fetch.assert_called_once_with("PE-1", api_key="acme-key")
 
 
+@pytest.mark.covers("ticket-routing.credential-groups~1")
 def test_narrow_repos_asks_each_org_with_its_own_key(monkeypatch):
     # A team key is workspace-scoped: two orgs can each own a `PE` team, so both
     # repos match `PE-1`. Querying only the first org's workspace would answer
@@ -481,6 +488,7 @@ def test_narrow_repos_asks_each_org_with_its_own_key(monkeypatch):
     assert [r["name"] for r in got] == ["beta-svc"]
 
 
+@pytest.mark.covers("ticket-routing.credential-groups~1")
 def test_narrow_repos_never_matches_a_project_across_workspaces(monkeypatch):
     # Both orgs have a `PE-1`, and Acme's happens to sit in a project named the
     # same as Beta's repo claims. The match must stay inside the group whose key
@@ -502,6 +510,7 @@ def test_narrow_repos_never_matches_a_project_across_workspaces(monkeypatch):
     assert got == cands
 
 
+@pytest.mark.covers("ticket-routing.credential-groups~1")
 def test_narrow_repos_skips_a_group_whose_credential_is_unset(monkeypatch):
     monkeypatch.delenv("LINEAR_API_KEY_ACME", raising=False)
     monkeypatch.setenv("LINEAR_API_KEY_BETA", "beta-key")
@@ -578,6 +587,7 @@ def test_trello_narrow_accepts_a_bare_short_link(trello_creds):
     fetch.assert_called_once_with("aB3dZ9", key="k", token="t")
 
 
+@pytest.mark.covers("ticket-routing.casefold~1")
 def test_trello_narrow_matches_board_case_insensitively(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
     with patch("cockpit.lib.tickets.fetch_card_board", return_value="engineering"):
@@ -585,6 +595,7 @@ def test_trello_narrow_matches_board_case_insensitively(trello_creds):
     assert [r["name"] for r in got] == ["web"]
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_trello_narrow_no_board_configured_skips_the_fetch():
     # The opt-in gate: nobody declares a board → zero network calls, no narrowing.
     cands = [_trello_repo("api"), _trello_repo("web")]
@@ -594,12 +605,14 @@ def test_trello_narrow_no_board_configured_skips_the_fetch():
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_trello_narrow_failed_fetch_leaves_candidates_unchanged(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
     with patch("cockpit.lib.tickets.fetch_card_board", return_value=None):
         assert tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG) == cands
 
 
+@pytest.mark.covers("ticket-routing.never-zero~1")
 def test_trello_narrow_unknown_board_never_narrows_to_zero(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
     with patch("cockpit.lib.tickets.fetch_card_board", return_value="Marketing"):
@@ -625,6 +638,7 @@ def _one_board(*repos: dict) -> list[dict]:
     return list(repos)
 
 
+@pytest.mark.covers("ticket-routing.trello-label~1")
 def test_a_label_breaks_a_board_tie(trello_creds):
     cands = _one_board(
         _trello_repo("app", "Acme"),
@@ -639,6 +653,7 @@ def test_a_label_breaks_a_board_tie(trello_creds):
     fetch.assert_called_once_with("aB3dZ9", key="k", token="t")
 
 
+@pytest.mark.covers("ticket-routing.trello-label~1")
 def test_an_unlabelled_card_goes_to_the_repo_claiming_no_label(trello_creds):
     """The default that keeps the common case automatic: one repo marks its work,
     its sibling declares nothing and takes everything else."""
@@ -654,6 +669,7 @@ def test_an_unlabelled_card_goes_to_the_repo_claiming_no_label(trello_creds):
     assert [r["name"] for r in got] == ["app"]
 
 
+@pytest.mark.covers("ticket-routing.trello-label~1")
 def test_a_card_carrying_an_unrelated_label_still_takes_the_default(trello_creds):
     cands = _one_board(
         _trello_repo("app", "Acme"),
@@ -680,6 +696,7 @@ def test_a_label_matches_casefolded_and_accepts_a_list(trello_creds):
     assert [r["name"] for r in got] == ["infra"]
 
 
+@pytest.mark.covers("ticket-routing.label-fetch-gated~1")
 def test_no_label_declared_skips_the_label_fetch(trello_creds):
     """The opt-in gate, mirroring the board stage's: a config with no labels pays
     for nothing, which is every config that existed before the field."""
@@ -695,6 +712,7 @@ def test_no_label_declared_skips_the_label_fetch(trello_creds):
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.label-fetch-gated~1")
 def test_a_lone_board_match_never_pays_for_a_label_fetch(trello_creds):
     """The board already answered, so stage three has nothing to decide."""
     cands = _one_board(
@@ -710,6 +728,7 @@ def test_a_lone_board_match_never_pays_for_a_label_fetch(trello_creds):
     fetch.assert_not_called()
 
 
+@pytest.mark.covers("ticket-routing.label-couldnt-ask~1")
 def test_an_inconclusive_label_fetch_leaves_the_board_match_unchanged(trello_creds):
     """None is "couldn't ask" and must not be read as "carries no labels", which
     would hand the card to the default repo on any API blip."""
@@ -725,6 +744,7 @@ def test_an_inconclusive_label_fetch_leaves_the_board_match_unchanged(trello_cre
     assert [r["name"] for r in got] == ["app", "infra"]
 
 
+@pytest.mark.covers("ticket-routing.label-couldnt-ask~1")
 def test_every_repo_claiming_a_label_none_matching_never_narrows_to_zero(trello_creds):
     """With no default repo to fall to, the caller's ambiguity path must still
     run — the rule every narrowing stage in this module obeys."""
@@ -761,6 +781,7 @@ def test_trello_narrow_asks_each_account_with_its_own_credential_pair(monkeypatc
     assert [r["name"] for r in got] == ["beta-svc"]
 
 
+@pytest.mark.covers("ticket-routing.credential-groups~1")
 def test_trello_narrow_never_matches_a_board_across_accounts(monkeypatch):
     # Acme's account answers with a name Beta's repo claims. The match must stay
     # inside the group whose credentials answered, else the spawn routes to the
@@ -781,6 +802,7 @@ def test_trello_narrow_never_matches_a_board_across_accounts(monkeypatch):
         assert tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG) == cands
 
 
+@pytest.mark.covers("ticket-routing.one-fetch~1")
 def test_trello_narrow_one_fetch_when_candidates_share_a_credential(monkeypatch):
     monkeypatch.setenv("TK_ACME", "acme-k")
     monkeypatch.setenv("TT_ACME", "acme-t")
@@ -794,6 +816,7 @@ def test_trello_narrow_one_fetch_when_candidates_share_a_credential(monkeypatch)
     fetch.assert_called_once_with("aB3dZ9", key="acme-k", token="acme-t")
 
 
+@pytest.mark.covers("ticket-routing.credential-groups~1")
 def test_trello_narrow_skips_a_group_missing_half_its_credential_pair(monkeypatch):
     # Trello needs key *and* token; a group with only one can't be asked.
     monkeypatch.setenv("TK_ACME", "acme-k")
@@ -828,6 +851,7 @@ def test_every_provider_declares_credential_envs_the_stripper_knows_about():
             assert env in known, f"{name} credential {env} is not stripped on spawn"
 
 
+@pytest.mark.covers("tickets.credential-warning~1")
 def test_github_declares_no_credential_env():
     # `gh` owns that auth; a warning here would name a variable nobody sets.
     assert tickets.GITHUB.credential_envs({}, None) == []
@@ -851,6 +875,7 @@ def test_board_accepts_a_list_so_one_repo_can_span_several():
     assert tickets.tickets_field_errors({"board": 7}, "trello") != []
 
 
+@pytest.mark.covers("ticket-inbox.trello-scope~1")
 def test_trello_inbox_asks_for_nothing_when_no_board_is_declared():
     """The one provider where an empty scope is not "ask about everything": a
     Linear key opens one workspace and a `gh` search is bounded by `nwos`, but a

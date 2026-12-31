@@ -14,6 +14,8 @@ import urllib.error
 from io import BytesIO
 from unittest.mock import patch
 
+import pytest
+
 from cockpit.lib.trello import (
     CONFIG_FIELDS,
     TRELLO_CARD_URL_RE,
@@ -509,6 +511,7 @@ def test_fetch_my_open_resolves_the_board_and_list_names():
     ]
 
 
+@pytest.mark.covers("ticket-inbox.trello-handle~1")
 def test_fetch_my_open_carries_the_card_number_as_the_handle():
     """`#122` is the only human-readable handle a card has — its id is an opaque
     short link, which stays the key everything else joins on."""
@@ -587,6 +590,7 @@ def test_fetch_my_open_unknown_board_or_list_leaves_the_name_blank():
     assert [(t["team"], t["state"]) for t in out or []] == [("", "")]
 
 
+@pytest.mark.covers("ticket-inbox.trello-names~1")
 def test_fetch_my_open_drops_cards_on_an_archived_board():
     """Archiving a board leaves every card on it open, so one retired board
     arrives as dozens of live-looking cards — whatever list they sit in."""
@@ -595,6 +599,7 @@ def test_fetch_my_open_drops_cards_on_an_archived_board():
         assert _field(fetch_my_open(None, key=KEY, token=TOKEN)) == ["a"]
 
 
+@pytest.mark.covers("ticket-inbox.trello-names~1")
 def test_fetch_my_open_keeps_a_card_whose_board_is_unknown():
     """Unknown is not archived — a board the lookup didn't return keeps its
     card, with a blank name, exactly as before."""
@@ -608,6 +613,7 @@ def test_fetch_my_open_failure_is_none_not_empty():
         assert fetch_my_open(None, key=KEY, token=TOKEN) is None
 
 
+@pytest.mark.covers("ticket-inbox.trello-names~1")
 def test_fetch_my_open_is_none_when_only_the_names_fail():
     """Half an answer is not an answer: unresolved names would read as a set of
     boardless, stateless cards rather than as a failed fetch."""

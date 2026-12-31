@@ -18,6 +18,8 @@
 - [tickets.url~1] Given a Linear issue URL from the clipboard, `detect_source`
   classifies it into the same mode as the bare id. It extracts the identifier.
   The worktree branch derives from the id, never the URL.
+- [tickets.shape-gate~1] Given a bare positional whose key prefix is not 2 to 6
+  letters, `detect_source` classifies it as a branch, never a ticket.
 
 - [tickets.footer-parse-total~1] A PR-body footer the parsers cannot read is
   dropped, never raised. This covers a malformed link host, an issue number
@@ -33,6 +35,15 @@
   variable set. The warning has no provider-name ternary.
 - [tickets.config-verb~1] `cockpit config tickets` names a credential's
   variable and its set/unset state. It never prints the value.
+- [tickets.spawn-env-strip~1] Given ticket credentials named on repo, org and
+  global blocks, `_bg_spawn_pr` launches its child with none of them set. Every
+  other variable reaches the child.
+- [tickets.session-env-strip~1] Every claude session launch strips every
+  `credential_env_names` variable. Asserted structurally: each launch call's
+  `strip_env` comes from `credential_env_names`.
+- [tickets.identity-cache-secret~1] Given two orgs whose credentials resolve to
+  different secrets, the viewer-id cache keeps one entry per secret. One org
+  never reads the other's viewer id.
 
 ## Inspection
 
@@ -53,6 +64,31 @@
 - [ticket-routing.explicit-repo~1] Given a ticket that no candidate claims, the
   start refuses loudly and launches nothing. It never falls through to the
   daemon's own cwd.
+- [ticket-routing.free-first~1] Given exactly one free-match candidate, routing
+  returns it and makes no provider fetch.
+- [ticket-routing.never-zero~1] Given a failed fetch, an answer no candidate
+  claims, or no candidate declaring a project or board, `narrow_repos` returns
+  the candidates unchanged. It never returns an empty set.
+- [ticket-routing.casefold~1] Linear narrowing matches the ticket's project
+  casefolded. Trello narrowing matches the card's board casefolded.
+- [ticket-routing.credential-groups~1] Given candidates on two credentials,
+  narrowing asks each group with its own credential. A candidate never matches
+  on another group's answer. A group with an unset credential is skipped.
+- [ticket-routing.one-fetch~1] Given candidates that share one credential,
+  narrowing costs one fetch.
+- [ticket-routing.provider-on-candidates~1] Given a provider declared only on a
+  repo block, key routing still returns that repo. The global block alone never
+  switches routing off.
+- [ticket-routing.trello-opt-in~1] Given no repo that declares `tickets.board`, a
+  Trello card has no candidates. Given one declarer, the route names it.
+- [ticket-routing.trello-label~1] Given a board tie where some repo claims a
+  label the card carries, the route keeps only the claimers. Given no carried
+  label claimed, the route keeps the repos that claim no label.
+- [ticket-routing.label-fetch-gated~1] The label fetch runs only on a board tie
+  where some repo claims a label. A lone board match never fetches labels.
+- [ticket-routing.label-couldnt-ask~1] Given a failed label fetch, the board match
+  survives whole. Given every repo claiming a label and none carried, the board
+  match survives whole.
 
 ## devdone and the inbox
 
@@ -71,6 +107,34 @@
 - [ticket-inbox.markers~1] (untested: design rationale) The three-way routing
   answer is a one-cell marker in the handle's ellipsis budget, never a Repo
   column.
+- [devdone.all-delivered~1] Given several delivered tickets, the pill rises only
+  when every one equals `dev_done_value`, casefolded. One ticket in another
+  state clears the pill.
+- [devdone.footers-only~1] Given a PR body with no delivery footer, the prefetch
+  makes no fetch and the pill stays down.
+- [devdone.carry-forward~1] Given unchanged footer ids inside the TTL, the
+  prefetch reuses the cached block without a fetch. A changed footer or an
+  expired TTL refetches.
+- [ticket-inbox.partial~1] Given an incomplete cycle, `publish` writes no bucket
+  and deletes no bucket.
+- [ticket-inbox.stale-bucket~1] Given a complete cycle, `publish` deletes a bucket
+  the config no longer produces.
+- [ticket-inbox.drop-done~1] Given no `inbox_states`, the inbox drops tickets whose
+  state matches `dev_done` or `merge_done`, casefolded. A bucket the drop empties
+  is still written.
+- [ticket-inbox.states-replace~1] Given `inbox_states`, the fetch receives the
+  union across its group. The done drop does not run.
+- [ticket-inbox.dedup~1] Given one ticket seen by two fetch groups, the bucket
+  lists it once. The bucket lists tickets newest first.
+- [ticket-inbox.in-flight~1] `publish` stamps `in_flight` on every ticket,
+  `False` included. It matches a worktree's ticket id casefolded.
+- [ticket-inbox.trello-scope~1] Given a Trello repo that declares no board, the
+  inbox fetch answers `[]` and makes no network call.
+- [ticket-inbox.trello-names~1] Given a failed board-and-list names call, the
+  Trello inbox fetch answers `None`. It drops cards on an archived board. It
+  keeps cards on an unknown board.
+- [ticket-inbox.trello-handle~1] A Trello inbox row's handle is `#<idShort>`. Its
+  `id` stays the card's short link.
 
 ## The per-org check
 
@@ -96,6 +160,10 @@
   read" is reported as unchecked. The two never merge.
 - [ticket-check.read-only~1] The check writes nothing: no cache cell, no
   config, no tracker mutation.
+- [ticket-check.cancel~1] Given an `on_repo` hook that raises, `check_bucket`
+  checks no later repo and returns no result.
+- [ticket-check.config-order~1] `check_bucket` walks a bucket's repos in config
+  order and fires `on_repo` once per repo.
 
 ## Orgs
 

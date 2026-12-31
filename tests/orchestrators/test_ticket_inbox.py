@@ -143,6 +143,7 @@ def test_a_repo_with_no_bucket_is_not_recorded():
 # ── the partial guard ───────────────────────────────────────────────────────
 
 
+@pytest.mark.covers("ticket-inbox.partial~1")
 def test_partial_cycle_writes_nothing(provider, written):
     """A repo that never reported makes its bucket *shrink*, which reads as
     tickets having been finished."""
@@ -193,6 +194,7 @@ def test_a_repo_with_no_provider_is_skipped(written):
 # ── dedup, ordering, in_flight ──────────────────────────────────────────────
 
 
+@pytest.mark.covers("ticket-inbox.dedup~1")
 def test_a_ticket_seen_by_two_groups_appears_once(provider, written):
     provider._results = [[_ticket("PE-1")], [_ticket("pe-1"), _ticket("PE-2")]]
     inbox = _inbox(_entry(name="a", cred=("A",)), _entry(name="b", cred=("B",)))
@@ -201,6 +203,7 @@ def test_a_ticket_seen_by_two_groups_appears_once(provider, written):
     assert [t["id"] for t in out["acme"]] == ["PE-1", "PE-2"]  # casefolded dedup
 
 
+@pytest.mark.covers("ticket-inbox.dedup~1")
 def test_tickets_are_newest_first(provider, written):
     provider._result = [
         _ticket("PE-old", "2026-09-01T00:00:00Z"),
@@ -210,6 +213,7 @@ def test_tickets_are_newest_first(provider, written):
     assert [t["id"] for t in out["acme"]] == ["PE-new", "PE-old"]
 
 
+@pytest.mark.covers("ticket-inbox.in-flight~1")
 def test_in_flight_is_stamped_on_every_ticket_including_false(provider, written):
     """Always written, both values — a conditional stamp would leave a row
     advertising work you already started."""
@@ -222,6 +226,7 @@ def test_in_flight_is_stamped_on_every_ticket_including_false(provider, written)
     ]
 
 
+@pytest.mark.covers("ticket-inbox.in-flight~1")
 def test_in_flight_matches_casefolded(provider, written):
     provider._result = [_ticket("PE-1")]
     out = publish(_inbox(_entry(), active={"PE-1".casefold()}), {})
@@ -274,6 +279,7 @@ def test_active_ids_ignores_branches_with_no_ticket_and_empty_ids():
 # ── the done-state filter ───────────────────────────────────────────────────
 
 
+@pytest.mark.covers("ticket-inbox.drop-done~1")
 def test_a_ticket_in_a_done_state_is_dropped(written):
     """`dev_done` and `merge_done` are the two states the user has already named
     as "not work to start" — a tracker's own active filter doesn't answer that,
@@ -308,6 +314,7 @@ def test_a_ticket_with_no_state_survives_the_filter(written):
     assert [t["id"] for t in out["acme"]] == ["PE-1"]
 
 
+@pytest.mark.covers("ticket-inbox.drop-done~1")
 def test_a_bucket_emptied_by_the_filter_is_still_written(written):
     """Distinct from a failed fetch: the tracker answered, and the answer is that
     everything assigned to me is finished."""
@@ -331,6 +338,7 @@ def _states_entry(name: str, states, **over):
     return entry
 
 
+@pytest.mark.covers("ticket-inbox.states-replace~1")
 def test_inbox_states_reach_the_fetch_as_the_group_union(provider, written):
     """Resolved per repo, unioned across the group like `scopes` — the fetch is
     shared, so an override can only widen what the shared call asks for."""
@@ -347,6 +355,7 @@ def test_unset_inbox_states_pass_none_to_the_fetch(provider, written):
     assert provider.calls[0]["states"] is None
 
 
+@pytest.mark.covers("ticket-inbox.states-replace~1")
 def test_inbox_states_skip_the_done_drop(written):
     """An explicitly listed state is wanted even when it equals `dev_done` — the
     filter the fetch applied IS the whole filter."""
@@ -369,6 +378,7 @@ def test_unset_inbox_states_keep_the_done_drop(written):
     assert out == {"acme": []}
 
 
+@pytest.mark.covers("ticket-inbox.stale-bucket~1")
 def test_a_bucket_the_config_no_longer_produces_is_deleted(provider, tmp_path):
     from cockpit.lib import cache
 
@@ -379,6 +389,7 @@ def test_a_bucket_the_config_no_longer_produces_is_deleted(provider, tmp_path):
         assert set(cache.load_ticket_inboxes()) == {"acme"}
 
 
+@pytest.mark.covers("ticket-inbox.partial~1")
 def test_a_partial_cycle_deletes_no_bucket(provider, tmp_path):
     from cockpit.lib import cache
 
