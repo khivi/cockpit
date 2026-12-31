@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.0.1](https://github.com/khivi/cockpit/compare/v8.0.0...v8.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **sidebar:** never close a user's workspace when dissolving a fold ([#783](https://github.com/khivi/cockpit/issues/783)) ([a075e82](https://github.com/khivi/cockpit/commit/a075e82b5fb55061d0e374db1a43af0fc837f451))
+
 ## [8.0.0](https://github.com/khivi/cockpit/compare/v7.1.3...v8.0.0) (2026-12-31)
 
 
