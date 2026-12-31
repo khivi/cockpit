@@ -26,6 +26,7 @@ parsing JSON in every subprocess is too expensive.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -34,14 +35,13 @@ import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from .config import CACHE_DIR, ensure_state_dirs
 from .pills import ci_glyph as _ci_glyph
 from .pills import decide_pills
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from .gh import PR
     from .git import Worktree
@@ -627,9 +627,11 @@ def session_cache(stem: str, sid: str | None) -> Path:
 
 
 def _cwd_key(cwd: os.PathLike[str] | str) -> str:
-    """Filesystem-safe slug for an absolute cwd, percent-encoded so it stays
-    injective: a `/` → `-` slug gave `/x/a-b` and `/x/a/b` one cell."""
-    return quote(str(Path(cwd).resolve()).lstrip("/"), safe="")
+    """`<basename>-<sha256(path)[:12]>`: a hash is injective, bounded under
+    APFS's 255-byte cap and case-blind-safe, where an encoded path is none."""
+    full = str(Path(cwd).resolve())
+    digest = hashlib.sha256(full.encode()).hexdigest()[:12]
+    return f"{Path(full).name[:64]}-{digest}".lstrip("-")
 
 
 def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
@@ -1119,6 +1121,33 @@ def clear_pr_flat_cells(cwd: os.PathLike[str] | str) -> None:
     """
     for stem in _PR_CELLS:
         atomic_write(cwd_cache(stem, cwd), "")
+
+
+def drop_legacy_cwd_cells(paths: Iterable[os.PathLike[str] | str]) -> list[Path]:
+    """Delete flat cells written under the pre-hash worktree key.
+
+    That key was `<resolved path with "/" -> "-", leading "-" stripped>`, and
+    a cell was `<stem>-<slug>`. Match by suffix, never glob: a path can hold
+    glob metacharacters. Symlinks and non-files are left alone, and a session
+    cell (`<stem>-<session id>`) never ends in a worktree slug.
+    """
+    try:
+        names = list(FLAT_CACHE_DIR.iterdir())
+    except OSError:
+        return []
+    suffixes = {
+        "-" + str(Path(p).resolve()).replace("/", "-").lstrip("-") for p in paths
+    }
+    removed: list[Path] = []
+    for f in names:
+        if (
+            any(f.name.endswith(s) and len(f.name) > len(s) for s in suffixes)
+            and f.is_file()
+            and not f.is_symlink()
+        ):
+            f.unlink(missing_ok=True)
+            removed.append(f)
+    return removed
 
 
 def republish_pr_caches_from_disk(branch_by_cwd: Mapping[str, str]) -> None:

@@ -38,6 +38,7 @@ from pathlib import Path
 from cockpit.lib import deliver, diff_comments, transcript
 from cockpit.lib.cache import (
     delivered_ticket_ids,
+    drop_legacy_cwd_cells,
     republish_pr_caches_from_disk,
     stamp_inbox_in_flight,
     write_diff_comments_cache,
@@ -453,6 +454,11 @@ def _fast_tick(state: dict) -> None:
     ):
         print(f"  diff comments queued for {ref}", flush=True)
     _write_worktree_cells(pending)
+    # Once per run: cells under the pre-hash worktree key are orphaned.
+    if not state.get("dry") and not state.get("legacy_cells_swept"):
+        state["legacy_cells_swept"] = True
+        if gone := drop_legacy_cwd_cells(wt.path for wt in pending):
+            print(f"  dropped {len(gone)} legacy flat cells", flush=True)
     _write_session_wait_cells(pending, cwds)
     _write_held_by_cells(pending, cwds)
     _write_session_answer_cells(pending)

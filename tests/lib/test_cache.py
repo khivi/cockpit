@@ -1608,3 +1608,43 @@ def test_cost_reporting_available_skips_a_non_numeric_cell(cache_dir):
     assert cache_mod.cost_reporting_available() is False
     (cache_dir / "cost-bbb").write_text("1.50")
     assert cache_mod.cost_reporting_available() is True
+
+
+def _legacy_name(stem: str, wt: Path) -> str:
+    return f"{stem}-{str(wt.resolve()).replace('/', '-').lstrip('-')}"
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells(cache_dir, tmp_path):
+    wt, other = tmp_path / "wt", tmp_path / "other"
+    wt.mkdir()
+    other.mkdir()
+    old = cache_dir / _legacy_name("git-branch", wt)
+    old.write_text("x")
+    session = cache_dir / "model-session-1"
+    session.write_text("x")
+    unlisted = cache_dir / _legacy_name("git-branch", other)
+    unlisted.write_text("x")
+    current = cache_mod.cwd_cache("git-branch", wt)
+    current.write_text("x")
+    target = tmp_path / "target"
+    target.write_text("x")
+    link = cache_dir / _legacy_name("pr-number", wt)
+    link.symlink_to(target)
+    bare = cache_dir / _legacy_name("", wt)  # equals the suffix, no stem
+    bare.write_text("x")
+    subdir = cache_dir / _legacy_name("pr-dir", wt)
+    subdir.mkdir()
+
+    removed = cache_mod.drop_legacy_cwd_cells([wt])
+
+    assert removed == [old]
+    assert not old.exists()
+    assert all(p.exists() for p in (session, unlisted, current, bare, target, subdir))
+    assert link.is_symlink()
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells_missing_dir(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", tmp_path / "nope")
+    assert cache_mod.drop_legacy_cwd_cells([tmp_path]) == []

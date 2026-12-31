@@ -20,6 +20,8 @@ and the rationale behind each rule.
 - [cache.cwd-key-unique~1] Given any set of distinct worktree paths, including
   `a-b` beside `a/b` and same-named branches in different repos, no worktree
   reads another's cells. Direct writes and the republish both keep them apart.
+  Two paths that differ only in case never share a cell. A cell name never
+  exceeds 255 bytes.
 - [cache.no-worktree-no-cells~1] Given a PR snapshot stamped with no local
   worktree, the flat republish writes no cell for it. The republish still
   writes and serves the JSON snapshot.
@@ -68,6 +70,9 @@ and the rationale behind each rule.
 - [cache.reused-branch-clear~1] Given a worktree whose best snapshot is a
   reused-branch merge, the republish empties every PR cell for it. It keeps
   the JSON. Given an OPEN sibling on that branch, the republish serves it.
+- [cache.legacy-cells~1] Given worktree cells under the pre-hash key, the first
+  fast tick of a live run deletes them. It never deletes a session cell or a
+  current-key cell.
 - [cache.restamp-pref~1] `restamp_pref` rewrites the snapshot's `muted` and
   `snoozed` together. It publishes cells for the named worktree only, never by
   branch lookup. Given no snapshot, it writes nothing.

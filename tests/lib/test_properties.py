@@ -132,7 +132,11 @@ def test_one_pr_per_branch_keeps_the_top_ranked_pr_of_each_branch_in_order(prs):
 
 _REPOS = ("orgA/api", "orgB/api", "orgA/web")
 # `-` beside `/` is the separator class a naive slug collapses: `a-b` vs `a/b`.
-_segments = st.lists(st.sampled_from(["a", "b", "a-b"]), min_size=1, max_size=3)
+# `A-b` beside `a-b` is a case collision on APFS; the 120-char segment drives a
+# percent-encoded name past the 255-byte filename cap.
+_segments = st.lists(
+    st.sampled_from(["a", "b", "a-b", "A-b", "x" * 120]), min_size=1, max_size=3
+)
 _worktrees = st.lists(
     st.tuples(
         st.sampled_from(_REPOS),
@@ -167,6 +171,12 @@ def _layout(root: Path, draws) -> list[tuple[str, str, Path, int]]:
     ]
 
 
+def _assert_cell_names_fit(layout) -> None:
+    for _, _, wt, _ in layout:
+        name = cache_mod.cwd_cache("pr-comments-total", wt).name
+        assert len(name.encode()) <= 255, name
+
+
 def _cell(stem: str, wt: Path) -> str:
     return cache_mod.read_text(cache_mod.cwd_cache(stem, wt))
 
@@ -175,9 +185,12 @@ def _cell(stem: str, wt: Path) -> str:
 @settings(deadline=None, max_examples=50)
 @given(_worktrees)
 @example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["a", "b"])])
+@example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["A-b"])])
+@example([("orgA/api", "fix", ["x" * 120, "x" * 120, "x" * 120])])
 def test_republished_snapshots_reach_only_their_own_worktree(draws):
     with _isolated_cache() as root:
         layout = _layout(root, draws)
+        _assert_cell_names_fit(layout)
         for repo, branch, wt, n in layout:
             pr = PR(
                 number=n,
@@ -207,9 +220,12 @@ def test_republished_snapshots_reach_only_their_own_worktree(draws):
 @settings(deadline=None, max_examples=50)
 @given(_worktrees)
 @example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["a", "b"])])
+@example([("orgA/api", "fix", ["a-b"]), ("orgB/api", "fix", ["A-b"])])
+@example([("orgA/api", "fix", ["x" * 120, "x" * 120, "x" * 120])])
 def test_direct_cell_writes_reach_only_their_own_worktree(draws):
     with _isolated_cache() as root:
         layout = _layout(root, draws)
+        _assert_cell_names_fit(layout)
         for _, _, wt, n in layout:
             cache_mod.write_worktree_pr_cache(
                 wt,
