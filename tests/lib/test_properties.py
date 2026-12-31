@@ -384,15 +384,18 @@ _branches = st.one_of(
 
 
 @given(_branches, _prefixes)
-def test_branch_label_is_a_bounded_slug_and_never_empty_for_a_named_branch(
+# `!` is a legal git branch name with no letter or digit, the case that showed
+# sidebar.md overstating "never empty".
+@example(branch="!", prefix="")
+@example(branch="khivi/!", prefix="khivi/")
+def test_branch_label_is_a_bounded_slug_empty_only_without_a_letter_or_digit(
     branch, prefix
 ):
     label = branch_label(branch, prefix)
     assert _SLUG.match(label)
     assert len(label) <= 30
     rest = branch[len(prefix) :] if prefix and branch.startswith(prefix) else branch
-    if any(c in _alnum for c in rest):
-        assert label != ""
+    assert (label != "") == any(c in _alnum for c in rest)
 
 
 @given(_prefixes)

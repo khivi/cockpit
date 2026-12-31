@@ -353,6 +353,15 @@ def test_reconcile_sidebar_groups_is_idempotent(spec, use_folds, refuse):
     assert _user_workspaces_closed(sidebar, start_cwds) == []
 
 
+# Stack 1→2 still sits in a snoozed fold, which the stack pass filters out of
+# its group read. A refusing cmux then rejected the new stack group until the
+# review pass dissolved the fold, one cycle late.
+STACK_IN_FOLD = FleetSpec(
+    prs=(PRSpec(1, "main", mine=True), PRSpec(2, "khivi/b1", mine=True)),
+    groups=(GroupSpec(members=("workspace:1", "workspace:2"), icon=SNOOZE_GROUP_ICON),),
+)
+
+
 @pytest.mark.covers("folds.reconcile-idempotent~1")
 @pytest.mark.covers("folds.dissolve-spares-user-workspace~1")
 @pytest.mark.covers("folds.remove-before-place~1")
@@ -360,6 +369,7 @@ def test_reconcile_sidebar_groups_is_idempotent(spec, use_folds, refuse):
 @given(fleet_specs(), st.booleans())
 @example(spec=FOLD_STALE_REMOVE, refuse=False)
 @example(spec=FOLD_STALE_REMOVE, refuse=True)
+@example(spec=STACK_IN_FOLD, refuse=True)
 def test_stack_then_trailing_fold_reconcile_is_idempotent(spec, refuse):
     ctx, keep_refs, sidebar = build(spec)
     sidebar.refuse_grouped = refuse
