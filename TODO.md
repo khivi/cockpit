@@ -34,6 +34,18 @@
   - **Complexity is unchanged.** `cycle_all` (38) and `_prepare_cycle` (24) stay in
     `cycle.py`, which ends up about 1750 lines.
   - Run `/design-review` on the full plan before PR 1.
+- **Plan-then-apply for sidebar reconcile, in the Tauri-era daemon.** Do not
+  refactor `cycle.py` for this. Two pass-ordering bugs came out of one property
+  test (`tests/test_cycle_properties.py`). A dissolve closed a user's workspace
+  that headed a group. A cleanup removed a ref that another group in the same pass
+  had just claimed. Both happened because each pass reads the live groups once,
+  then mutates them group by group. The fix runs every removal and dissolve
+  before any add or create, which is a plan step inside each pass. A third
+  case showed why that is not enough: the stack pass could not free a workspace
+  held by a trailing fold, which belongs to the later review pass.
+  The rewrite should compute one full intended sidebar from every pass, diff it
+  against one live read, and apply that diff once. The two property tests then
+  become its acceptance check.
 
 - **Regenerate `docs/cockpit-tui.png` from a script.** It is hand-captured, so every
   UI change leaves the README showing an old table. Render the TUI headlessly from

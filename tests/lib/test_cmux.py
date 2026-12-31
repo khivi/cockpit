@@ -1665,7 +1665,7 @@ def test_create_workspace_group_spawns_the_anchor_outside_every_repo():
         create_workspace_group("auth (2)", ["workspace:1", "workspace:2"])
 
     create = next(a for a in fake.calls if a[:2] == ("workspace-group", "create"))
-    assert create[create.index("--cwd") + 1] == str(Path.home())
+    assert create[create.index("--cwd") + 1] == str(cmux_mod.fold_anchor_cwd())
 
 
 @pytest.mark.covers("folds.anchor~2")
@@ -1690,10 +1690,10 @@ def test_create_workspace_group_reanchors_onto_a_workspace_with_a_live_shell():
         ("workspace-group", "set-anchor"),
     ]
     # Carrying a command is the whole point — that is what gives the workspace a
-    # terminal — and $HOME keeps it outside every registered repo.
+    # terminal — and the marker dir keeps it outside every registered repo.
     spawn = next(a for a in fake.calls if a[0] == "new-workspace")
     assert spawn[spawn.index("--command") + 1] == cmux_mod.ANCHOR_KEEPALIVE_COMMAND
-    assert spawn[spawn.index("--cwd") + 1] == str(Path.home())
+    assert spawn[spawn.index("--cwd") + 1] == str(cmux_mod.fold_anchor_cwd())
 
 
 @pytest.mark.covers("folds.anchor~2")

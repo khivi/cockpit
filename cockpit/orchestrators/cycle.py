@@ -66,6 +66,7 @@ from cockpit.lib.cmux import (
     create_workspace_group,
     deliver_followup,
     find_cockpit_workspaces,
+    is_cockpit_anchor,
     launch_deliver_id,
     lift_loose_workspaces,
     list_workspace_groups,
@@ -2892,6 +2893,9 @@ class ReviewFolds:
     travels — and it is bucket-determined, so every contributing repo writes the
     same value.
 
+    `cwds` is cmux's ref → cwd map, so the cross-repo dissolve can tell
+    cockpit's own anchors (`is_cockpit_anchor`) from a user's workspace.
+
     `partial` says a repo dropped out of the cycle before contributing, so an
     absent bucket means "not asked" rather than "empty" — see
     `_reconcile_review_groups`, which refuses to dissolve on that.
@@ -2903,6 +2907,7 @@ class ReviewFolds:
     snoozed_tags: dict[str, str] = field(default_factory=dict)
     snoozed_buckets: dict[str, str] = field(default_factory=dict)
     owned: set[str] = field(default_factory=set)
+    cwds: dict[str, Path] = field(default_factory=dict)
     partial: bool = False
 
 
@@ -2950,8 +2955,10 @@ def _reconcile_sidebar_groups(
     if ctx.dry:
         return
     owned = set(_repo_owned_refs(ctx, keep_refs))
-    if folds is not None and _pile_workspace_pending(ctx, owned):
-        folds.partial = True
+    if folds is not None:
+        folds.cwds.update(ctx.cwds)
+        if _pile_workspace_pending(ctx, owned):
+            folds.partial = True
     if not owned:
         return
     tracked = {
@@ -3018,10 +3025,9 @@ def _reconcile_sidebar_groups(
             _pile(lambda pr: not pr.mine, stacked | set(snoozed))
         )
 
+    live = list_workspace_groups()
     all_groups = [
-        g
-        for g in list_workspace_groups()
-        if g.icon not in (REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON)
+        g for g in live if g.icon not in (REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON)
     ]
     mine = [g for g in all_groups if owned & set(g.members)]
     # A group headed by one of *this repo's* workspaces is swallowing that
@@ -3041,9 +3047,45 @@ def _reconcile_sidebar_groups(
         if g not in mine and g.icon == STACK_GROUP_ICON and set(g.members) <= {g.anchor}
     ]
 
+    # Removals and dissolves run before any add or create, so an add never
+    # meets a workspace still grouped elsewhere. Whether cmux would move or
+    # refuse it then never matters, and `remove --workspace`, which names no
+    # group, cannot pull a ref out of the group this pass just put it in.
+    plan: list[tuple[str, list[str], WorkspaceGroup | None]] = []
     matched: set[str] = set()
     for name, refs in desired:
         group = _match_stack_group(groups, refs, matched)
+        if group is not None:
+            matched.add(group.ref)
+        plan.append((name, refs, group))
+
+    holder = {ref: g.ref for g in live for ref in g.members}
+    removals: dict[str, None] = {}
+    for _name, refs, group in plan:
+        # A stack member still in another group leaves it first, a trailing
+        # fold included: stacks win overlap.
+        for ref in refs:
+            if holder.get(ref) not in (None, group.ref if group else None):
+                removals[ref] = None
+        if group is None:
+            continue
+        for ref in group.members:
+            # Only drop refs this repo owns — a hand-added foreign workspace in
+            # the group is the user's business, not a stale stack member.
+            if ref in owned and ref not in refs:
+                removals[ref] = None
+    for ref in removals:
+        remove_from_workspace_group(ref)
+    for group in mine + strays:
+        if group.ref not in matched:
+            ungroup_workspaces(group.ref)
+            # Close only cockpit's own header; a hand-made group's anchor is
+            # the user's workspace.
+            if group.anchor not in owned and is_cockpit_anchor(group.anchor, ctx.cwds):
+                cmux_close_workspace_best_effort(group.anchor)
+            print(f"  {verb('ungrouped')} {cyan(group.name)}", flush=True)
+
+    for name, refs, group in plan:
         if group is None:
             created = create_workspace_group(name, refs, icon=STACK_GROUP_ICON)
             if created is not None:
@@ -3052,27 +3094,12 @@ def _reconcile_sidebar_groups(
                     flush=True,
                 )
             continue
-        matched.add(group.ref)
         if group.name != name:
             rename_workspace_group(group.ref, name)
         rename_group_anchor(group.anchor, name)
         for ref in refs:
             if ref not in group.members:
                 add_to_workspace_group(group.ref, ref)
-        for ref in group.members:
-            # Only drop refs this repo owns — a hand-added foreign workspace in
-            # the group is the user's business, not a stale stack member.
-            if ref in owned and ref not in refs:
-                remove_from_workspace_group(ref)
-    for group in mine + strays:
-        if group.ref not in matched:
-            ungroup_workspaces(group.ref)
-            # The header is cockpit's own throwaway anchor (never a group
-            # member — see `create_workspace_group`), so dissolving the group
-            # would otherwise leave it behind as a stray sidebar row.
-            if group.anchor and group.anchor not in owned:
-                cmux_close_workspace_best_effort(group.anchor)
-            print(f"  {verb('ungrouped')} {cyan(group.name)}", flush=True)
 
 
 # The two trailing piles. Within an org, reviews sit above its repos' snoozed
@@ -3241,7 +3268,12 @@ def _reconcile_review_groups(
     if dry:
         return
     live = list_workspace_groups()
-    standing: list[tuple[tuple[str, int, str], str]] = []
+    # Both families share one read, so their removals and dissolves all run
+    # before any add or create, for the reason `_reconcile_sidebar_groups` gives.
+    plan: list[
+        tuple[tuple[str, int, str], str, list[str], str, WorkspaceGroup | None]
+    ] = []
+    dissolve: list[WorkspaceGroup] = []
     for family, (attr, tags_attr, icon, namer) in enumerate(_TRAILING_FOLDS):
         groups = [g for g in live if g.icon == icon]
         matched: set[str] = set()
@@ -3265,29 +3297,11 @@ def _reconcile_review_groups(
             group = _match_stack_group(
                 [g for g in groups if g.anchor not in folds.owned], refs, matched
             )
-            order = _fold_order(folds, attr, family, key)
-            if group is None:
-                created = create_workspace_group(name, refs, icon=icon, collapsed=True)
-                if created is not None:
-                    standing.append((order, created.ref))
-                    print(
-                        f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}",
-                        flush=True,
-                    )
-                continue
-            matched.add(group.ref)
-            if group.name != name:
-                rename_workspace_group(group.ref, name)
-            rename_group_anchor(group.anchor, name)
-            for ref in refs:
-                if ref not in group.members:
-                    add_to_workspace_group(group.ref, ref)
-            for ref in group.members:
-                # Only drop refs cockpit owns — a hand-added foreign workspace in
-                # the group is the user's business, not a stale review.
-                if ref in folds.owned and ref not in refs:
-                    remove_from_workspace_group(ref)
-            standing.append((order, group.ref))
+            if group is not None:
+                matched.add(group.ref)
+            plan.append(
+                (_fold_order(folds, attr, family, key), name, refs, icon, group)
+            )
         if folds.partial:
             continue  # an absent bucket is "not asked", not "empty" — see above
         # Retiring a record is a dissolve by another name — it stops the fast
@@ -3302,12 +3316,42 @@ def _reconcile_review_groups(
                 if k.startswith(f"{_FOLD_RECORD_PREFIX}{icon}:") and k not in recorded
             ]:
                 del pill_state[stale]
-        for group in groups:
-            if group.ref not in matched:
-                ungroup_workspaces(group.ref)
-                if group.anchor and group.anchor not in folds.owned:
-                    cmux_close_workspace_best_effort(group.anchor)
-                print(f"  {verb('ungrouped')} {cyan(group.name)}", flush=True)
+        dissolve.extend(g for g in groups if g.ref not in matched)
+
+    for *_, refs, _icon, group in plan:
+        if group is None:
+            continue
+        for ref in group.members:
+            # Only drop refs cockpit owns — a hand-added foreign workspace in
+            # the group is the user's business, not a stale review.
+            if ref in folds.owned and ref not in refs:
+                remove_from_workspace_group(ref)
+    for group in dissolve:
+        ungroup_workspaces(group.ref)
+        if group.anchor not in folds.owned and is_cockpit_anchor(
+            group.anchor, folds.cwds
+        ):
+            cmux_close_workspace_best_effort(group.anchor)
+        print(f"  {verb('ungrouped')} {cyan(group.name)}", flush=True)
+
+    standing: list[tuple[tuple[str, int, str], str]] = []
+    for order, name, refs, icon, group in plan:
+        if group is None:
+            created = create_workspace_group(name, refs, icon=icon, collapsed=True)
+            if created is not None:
+                standing.append((order, created.ref))
+                print(
+                    f"  {verb('grouped')} {cyan(name)} {dim(' → '.join(refs))}",
+                    flush=True,
+                )
+            continue
+        if group.name != name:
+            rename_workspace_group(group.ref, name)
+        rename_group_anchor(group.anchor, name)
+        for ref in refs:
+            if ref not in group.members:
+                add_to_workspace_group(group.ref, ref)
+        standing.append((order, group.ref))
     # Each `--to-index 9999` lands below everything moved before it, so moving
     # in sorted order lays the folds out in that order.
     for _order, ref in sorted(standing):

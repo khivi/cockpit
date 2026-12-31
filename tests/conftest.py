@@ -12,6 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import settings
+
+# `--hypothesis-profile=mutation` keeps a mutmut run from paying for full
+# search on every mutant. `ci` is the default. A test that sets its own
+# `max_examples` would override both, so property tests scale off the profile.
+settings.register_profile("mutation", max_examples=25, deadline=None)
+settings.register_profile("ci", max_examples=2000, deadline=None)
+settings.load_profile("ci")
 
 _GIT_ENV_LEAKS = (
     "GIT_DIR",

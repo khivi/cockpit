@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import action_log, deliver, run, tool, transcript
+from . import action_log, config, deliver, run, tool, transcript
 from .colors import CMUX_COLOR_ANSI, CMUX_TO_CLAUDE_COLOR, bold, dim
 from .constants import MAIN_BRANCHES
 from .gh import PR
@@ -248,6 +248,25 @@ SNOOZE_GROUP_ICON = "moon.zzz"
 ANCHOR_KEEPALIVE_COMMAND = "echo 'cockpit fold anchor — safe to ignore'"
 
 
+def fold_anchor_cwd() -> Path:
+    """Where cockpit spawns every fold anchor. The cwd is the provenance mark:
+    no user opens a terminal here, and `workspace.list` already reports it."""
+    return config.COCKPIT_RUNTIME_DIR / "fold-anchor"
+
+
+def is_cockpit_anchor(ref: str, cwds: Mapping[str, Path]) -> bool:
+    """True only when cmux reports `ref` sitting in `fold_anchor_cwd`. An
+    unknown cwd is False, because closing a user's workspace is the worse error."""
+    cwd = cwds.get(ref)
+    return cwd is not None and cwd.resolve() == fold_anchor_cwd().resolve()
+
+
+def _anchor_dir() -> Path:
+    d = fold_anchor_cwd()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 @dataclass(frozen=True)
 class WorkspaceGroup:
     """A cmux sidebar group: a collapsible fold over member workspaces.
@@ -322,7 +341,7 @@ def create_workspace_group(
     header workspace instead: the fold reads
     `<tip> (N)` with all N members listed below it.
 
-    The anchor is spawned in `$HOME`, outside every registered repo, so
+    The anchor is spawned in `fold_anchor_cwd`, outside every registered repo, so
     `_reap_workspace_orphans` (which only owns workspaces whose cwd sits under
     a repo) never reaps it out from under the group. It is cockpit's to close
     when the stack dissolves — see `_reconcile_sidebar_groups`.
@@ -357,7 +376,7 @@ def create_workspace_group(
         "--name",
         name,
         "--cwd",
-        str(Path.home()),
+        str(_anchor_dir()),
         "--from",
         ",".join(reversed(refs)),
         "--json",
@@ -405,12 +424,12 @@ def _durable_anchor(
     cmux made is left in place and the caller gets exactly the previous
     behaviour — a fold that may churn is strictly better than no fold.
 
-    The anchor keeps `$HOME` as its cwd (see `create_workspace_group`), so it
+    The anchor keeps `fold_anchor_cwd` as its cwd (see `create_workspace_group`), so it
     still sits outside every registered repo and stays invisible to
     `_reap_workspace_orphans`, `close_gone_cwd_workspaces` and
     `_dedupe_workspaces`.
     """
-    anchor = spawn_workspace(name, Path.home(), ANCHOR_KEEPALIVE_COMMAND)
+    anchor = spawn_workspace(name, _anchor_dir(), ANCHOR_KEEPALIVE_COMMAND)
     if anchor is None:
         return group
     cmux(

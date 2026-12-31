@@ -16,12 +16,17 @@ import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import pytest
 
 import cockpit.orchestrators.cycle as cycle
-from cockpit.lib.cmux import REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON, STACK_GROUP_ICON
+from cockpit.lib.cmux import (
+    REVIEW_GROUP_ICON,
+    SNOOZE_GROUP_ICON,
+    STACK_GROUP_ICON,
+    fold_anchor_cwd,
+)
 from cockpit.lib.gh import ACTIONABLE_ISSUES, PR
 from cockpit.lib.git import Worktree
 from cockpit.lib.hidden import toggle_hidden
@@ -5675,6 +5680,7 @@ def test_reconcile_sidebar_groups_dissolves_a_group_whose_stack_is_gone(tmp_path
         [("workspace:1", "khivi/a", "main"), ("workspace:2", "khivi/b", "main")],
     )
     existing = _group("wg:1", "x", "workspace:9", ["workspace:1", "workspace:2"])
+    ctx.cwds["workspace:9"] = fold_anchor_cwd()
     with (
         patch.object(cycle, "list_workspace_groups", return_value=[existing]),
         patch.object(cycle, "ungroup_workspaces") as ungroup,
@@ -5739,6 +5745,7 @@ def test_reconcile_sidebar_groups_reaps_a_stranded_anchor_only_group(tmp_path):
         [("workspace:5", "khivi/a", "main"), ("workspace:6", "khivi/b", "khivi/a")],
     )
     stray = _group("wg:1", "b (2)", "workspace:1", ["workspace:1"], STACK_GROUP_ICON)
+    ctx.cwds["workspace:1"] = fold_anchor_cwd()
     with (
         patch.object(cycle, "list_workspace_groups", return_value=[stray]),
         patch.object(cycle, "create_workspace_group"),
@@ -5749,6 +5756,107 @@ def test_reconcile_sidebar_groups_reaps_a_stranded_anchor_only_group(tmp_path):
 
     ungroup.assert_called_once_with("wg:1")
     close.assert_called_once_with("workspace:1")
+
+
+@pytest.mark.covers("folds.dissolve-spares-user-workspace~1")
+def test_reconcile_sidebar_groups_never_closes_a_user_workspace_heading_a_group(
+    tmp_path,
+):
+    # A hand-made group headed by a workspace outside the repo: dissolving the
+    # fold must leave that workspace open, even when it sits in $HOME.
+    ctx = _stack_ctx(
+        tmp_path,
+        [("workspace:1", "khivi/a", "main"), ("workspace:2", "khivi/b", "main")],
+    )
+    ctx.cwds["workspace:9"] = Path.home()
+    existing = _group("wg:1", "x", "workspace:9", ["workspace:1", "workspace:2"])
+    with (
+        patch.object(cycle, "list_workspace_groups", return_value=[existing]),
+        patch.object(cycle, "ungroup_workspaces") as ungroup,
+        patch.object(cycle, "cmux_close_workspace_best_effort") as close,
+    ):
+        cycle._reconcile_sidebar_groups(ctx, {"workspace:1", "workspace:2"})
+
+    ungroup.assert_called_once_with("wg:1")
+    close.assert_not_called()
+
+
+@pytest.mark.covers("folds.dissolve-spares-user-workspace~1")
+def test_reconcile_review_groups_never_closes_a_user_workspace_heading_a_fold():
+    stranded = _group(
+        "wg:1", "n reviews (2)", "workspace:9", ["workspace:9"], icon=REVIEW_GROUP_ICON
+    )
+    with (
+        patch.object(cycle, "list_workspace_groups", return_value=[stranded]),
+        patch.object(cycle, "ungroup_workspaces") as ungroup,
+        patch.object(cycle, "cmux_close_workspace_best_effort") as close,
+    ):
+        cycle._reconcile_review_groups(
+            cycle.ReviewFolds(cwds={"workspace:9": Path.home()}), dry=False
+        )
+
+    ungroup.assert_called_once_with("wg:1")
+    close.assert_not_called()
+
+
+@pytest.mark.covers("folds.remove-before-place~1")
+def test_reconcile_sidebar_groups_removes_a_ref_before_moving_it(tmp_path):
+    # Two chains, 1→6 and 3→4, with 1 still in 3/4's old group. 1 leaves that
+    # group before it joins 6's, so neither cmux behaviour strands it.
+    ctx = _stack_ctx(
+        tmp_path,
+        [
+            ("workspace:1", "khivi/a", "main"),
+            ("workspace:6", "khivi/f", "khivi/a"),
+            ("workspace:3", "khivi/c", "main"),
+            ("workspace:4", "khivi/d", "khivi/c"),
+        ],
+    )
+    old = _group(
+        "wg:0", "x", "workspace:80", ["workspace:1", "workspace:3", "workspace:4"]
+    )
+    other = _group("wg:1", "y", "workspace:81", ["workspace:6"])
+    refs = {"workspace:1", "workspace:3", "workspace:4", "workspace:6"}
+    calls = MagicMock()
+    with (
+        patch.object(cycle, "list_workspace_groups", return_value=[old, other]),
+        patch.object(cycle, "add_to_workspace_group", calls.add),
+        patch.object(cycle, "remove_from_workspace_group", calls.remove),
+    ):
+        cycle._reconcile_sidebar_groups(ctx, refs)
+
+    mine = [c for c in calls.mock_calls if "workspace:1" in c.args]
+    assert mine == [call.remove("workspace:1"), call.add("wg:1", "workspace:1")]
+
+
+@pytest.mark.covers("folds.remove-before-place~1")
+def test_reconcile_review_groups_removes_a_review_before_folding_it():
+    # 2 is an unread review still sitting in the snoozed fold beside 5. It
+    # leaves that fold before the reviews fold is created around it.
+    snoozed = _group(
+        "wg:0",
+        "💤 (2) r",
+        "workspace:80",
+        ["workspace:2", "workspace:5"],
+        icon=SNOOZE_GROUP_ICON,
+    )
+    folds = cycle.ReviewFolds(
+        buckets={"r": ["workspace:2"]},
+        snoozed={"r": ["workspace:5"]},
+        owned={"workspace:2", "workspace:5"},
+    )
+    calls = MagicMock()
+    with (
+        patch.object(cycle, "list_workspace_groups", return_value=[snoozed]),
+        patch.object(cycle, "create_workspace_group", calls.create),
+        patch.object(cycle, "remove_from_workspace_group", calls.remove),
+        patch.object(cycle, "move_workspace_group_to_end"),
+    ):
+        cycle._reconcile_review_groups(folds, dry=False)
+
+    assert [c[0] for c in calls.mock_calls] == ["remove", "create"]
+    assert calls.remove.call_args.args == ("workspace:2",)
+    assert calls.create.call_args.args[1] == ["workspace:2"]
 
 
 def test_reconcile_sidebar_groups_spares_a_stranded_group_without_our_icon(tmp_path):
@@ -6196,7 +6304,9 @@ def test_reconcile_review_groups_reaps_a_stranded_anchor_only_fold(tmp_path):
         patch.object(cycle, "ungroup_workspaces") as ungroup,
         patch.object(cycle, "cmux_close_workspace_best_effort") as close,
     ):
-        cycle._reconcile_review_groups(cycle.ReviewFolds(), dry=False)
+        cycle._reconcile_review_groups(
+            cycle.ReviewFolds(cwds={"workspace:9": fold_anchor_cwd()}), dry=False
+        )
 
     ungroup.assert_called_once_with("wg:1")
     close.assert_called_once_with("workspace:9")
@@ -6292,7 +6402,9 @@ def test_reconcile_review_groups_still_dissolves_after_a_complete_cycle(tmp_path
         patch.object(cycle, "ungroup_workspaces") as ungroup,
         patch.object(cycle, "cmux_close_workspace_best_effort") as close,
     ):
-        cycle._reconcile_review_groups(cycle.ReviewFolds(), dry=False)
+        cycle._reconcile_review_groups(
+            cycle.ReviewFolds(cwds={"workspace:9": fold_anchor_cwd()}), dry=False
+        )
 
     ungroup.assert_called_once_with("wg:1")
     close.assert_called_once_with("workspace:9")
