@@ -507,3 +507,16 @@ def test_restore_trailing_folds_failed_read_writes_nothing(world):
     assert [n for n in (*RESTORE_WRITES, *RESTORE_FORBIDDEN) if mocks[n].called] == []
     assert not mocks["lift_loose_workspaces"].called
     assert world.sidebar.snapshot() == before
+
+
+@PROPERTY_SETTINGS
+@given(restore_worlds())
+def test_restore_trailing_folds_without_records_makes_no_cmux_call(world):
+    # "With no records, make no cmux call" (sidebar rule), reads included.
+    world.pill_state = {
+        k: v for k, v in world.pill_state.items() if not k.startswith("fold:")
+    }
+    before = world.sidebar.snapshot()
+    mocks = run_restore(world)
+    assert [n for n, m in mocks.items() if m.called] == []
+    assert world.sidebar.snapshot() == before
