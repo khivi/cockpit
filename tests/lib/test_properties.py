@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 import cockpit.lib.cache as cache_mod
 from cockpit.lib.cache import strip_control
+from cockpit.lib.cmux import WorkspaceGroup, loose_row_moves
 from cockpit.lib.constants import MAIN_BRANCHES
 from cockpit.lib.gh import (
     _SYNTH_PR_BRANCH_RE,
@@ -18,7 +19,13 @@ from cockpit.lib.gh import (
     _one_pr_per_branch,
     pr_worktree_branch,
 )
-from cockpit.lib.git import Worktree, slugify
+from cockpit.lib.git import (
+    SIDEBAR_TAG_SEP,
+    Worktree,
+    branch_label,
+    slugify,
+    tag_workspace_name,
+)
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
@@ -361,3 +368,102 @@ def test_trello_narrow_returns_a_nonempty_ordered_subset_on_the_cards_board(case
             # No carried label claimed: the unlabelled repos are the board's default.
             labelled = [bool(r["tickets"].get("label")) for r in out]
             assert all(labelled) or not any(labelled)
+
+
+_alnum = string.ascii_letters + string.digits
+# Prefixes are drawn from the branch alphabet so a branch often starts with one.
+_prefixes = st.sampled_from(["", "khivi/", "me-", "x/"])
+_branches = st.one_of(
+    _branchy,
+    st.builds(
+        lambda pre, rest: pre + rest,
+        _prefixes,
+        st.text(alphabet=_alnum + "-_/", max_size=40),
+    ),
+)
+
+
+@given(_branches, _prefixes)
+def test_branch_label_is_a_bounded_slug_and_never_empty_for_a_named_branch(
+    branch, prefix
+):
+    label = branch_label(branch, prefix)
+    assert _SLUG.match(label)
+    assert len(label) <= 30
+    rest = branch[len(prefix) :] if prefix and branch.startswith(prefix) else branch
+    if any(c in _alnum for c in rest):
+        assert label != ""
+
+
+@given(_prefixes)
+def test_branch_label_of_a_detached_worktree_is_empty(prefix):
+    assert branch_label("", prefix) == ""
+
+
+_tags = st.text(max_size=6)
+_ws_names = st.text(min_size=1, max_size=20)
+
+
+@given(_ws_names, _tags)
+def test_empty_tag_or_name_leaves_the_name_unchanged(name, tag):
+    assert tag_workspace_name(name, "") == name
+    assert tag_workspace_name("", tag) == ""
+
+
+@pytest.mark.covers("sidebar-tag.separator~1")
+@given(_ws_names, st.text(min_size=1, max_size=6))
+def test_tag_separator_keys_on_the_tags_last_character(name, tag):
+    sep = SIDEBAR_TAG_SEP if tag[-1].isalnum() else " "
+    assert tag_workspace_name(name, tag) == f"{tag}{sep}{name}"
+
+
+_ICONS = frozenset({"T"})
+
+
+@st.composite
+def _sidebars(draw):
+    """Contiguous blocks, anchor first: a loose row or a group of 1-3 rows."""
+    kinds = draw(st.lists(st.sampled_from(["loose", "T", "O"]), max_size=10))
+    rows: list[str] = []
+    groups: list[WorkspaceGroup] = []
+    for i, kind in enumerate(kinds):
+        if kind == "loose":
+            rows.append(f"workspace:{i}")
+            continue
+        members = tuple(f"workspace:{i}.{j}" for j in range(draw(st.integers(1, 3))))
+        rows += members
+        groups.append(
+            WorkspaceGroup(f"workspace_group:{i}", f"g{i}", members[0], members, kind)
+        )
+    return rows, groups
+
+
+def _apply(rows, groups, moves):
+    """Replay `lift_loose_workspaces`: a group moves whole before the target
+    group's block; a workspace moves alone before the target's anchor row."""
+    by_ref = {g.ref: g for g in groups}
+    rows = list(rows)
+    for verb, ref, before in moves:
+        if verb == "group":
+            block = [r for r in rows if r in by_ref[ref].members]
+            rows = [r for r in rows if r not in block]
+            at = rows.index(by_ref[before].members[0])
+            rows[at:at] = block
+        else:
+            rows.remove(ref)
+            rows.insert(rows.index(before), ref)
+    return rows
+
+
+@pytest.mark.covers("folds.lift~1")
+@given(_sidebars())
+def test_loose_row_moves_leave_nothing_below_the_first_trailing_fold(sidebar):
+    rows, groups = sidebar
+    out = _apply(rows, groups, loose_row_moves(rows, groups, _ICONS))
+    assert sorted(out) == sorted(rows)
+    sunk = {r for g in groups if g.icon in _ICONS for r in g.members}
+    first = next((i for i, r in enumerate(out) if r in sunk), None)
+    if first is None:
+        assert out == rows
+    else:
+        assert all(r in sunk for r in out[first:])

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import itertools
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from hypothesis import HealthCheck, example, given, settings
@@ -379,3 +380,130 @@ def test_stack_then_trailing_fold_reconcile_is_idempotent(spec, refuse):
     step()
     assert (sidebar.snapshot(), dict(pill_state)) == once
     assert _user_workspaces_closed(sidebar, start_cwds) == []
+
+
+# --- restore_trailing_folds: the fast-tick replay of recorded folds ----------
+
+TRAILING = (REVIEW_GROUP_ICON, SNOOZE_GROUP_ICON)
+RESTORE_FORBIDDEN = (
+    "ungroup_workspaces",
+    "cmux_close_workspace_best_effort",
+    "rename_workspace_group",
+    "rename_group_anchor",
+    "add_to_workspace_group",
+    "remove_from_workspace_group",
+)
+RESTORE_WRITES = ("create_workspace_group", "move_workspace_group_to_end")
+
+
+@dataclass
+class RestoreWorld:
+    sidebar: FakeSidebar
+    pill_state: dict
+    read_fails: bool = False
+
+
+def _restore_read_verbs(world: RestoreWorld) -> dict:
+    """The read verbs `restore_trailing_folds` calls, beside the cmux verbs."""
+    sb = world.sidebar
+    return {
+        "read_workspace_groups": lambda: (
+            None if world.read_fails else sb.list_workspace_groups()
+        ),
+        "workspace_state": lambda: (
+            {r: r for r in sb.cwds if not r.startswith("workspace:anchor-")},
+            dict(sb.cwds),
+        ),
+        "lift_loose_workspaces": lambda icons: None,
+    }
+
+
+def run_restore(world: RestoreWorld, restore=None) -> dict:
+    """Run it against the fake with every cmux verb wrapped to count its calls."""
+    restore = restore or cycle.restore_trailing_folds
+    sb = world.sidebar
+    fns = {v: getattr(sb, v) for v in VERBS} | _restore_read_verbs(world)
+    mocks = {name: MagicMock(side_effect=fn) for name, fn in fns.items()}
+    with ExitStack() as stack:
+        for name, m in mocks.items():
+            stack.enter_context(patch.object(cycle, name, m))
+        restore(world.pill_state)
+    return mocks
+
+
+@st.composite
+def restore_worlds(draw) -> RestoreWorld:
+    live = [f"workspace:{i}" for i in range(1, 7)]
+    sb = FakeSidebar(cwds={r: Path(f"/wt/{r}") for r in live})
+    sb.refuse_grouped = draw(st.booleans())
+    for g in range(draw(st.integers(0, 3))):
+        pool = [*live, "workspace:gone"]
+        members = draw(st.lists(st.sampled_from(pool), max_size=3, unique=True))
+        members = [m for m in members if not sb._grouped(m) and m in sb.cwds]
+        sb.groups[f"workspace_group:{g}"] = {
+            "name": draw(st.sampled_from(["", "x", "stale (9)"])),
+            "anchor": f"workspace:anchor-{g}",
+            "members": members,
+            "icon": draw(st.sampled_from(ICONS)),
+        }
+    # `_reconcile_review_groups` records one `{"name", "refs"}` per standing
+    # `fold:<icon>:<bucket>`; buckets partition the refs, so records never share one.
+    pool = [*live, "workspace:gone", "workspace:gone2"]
+    pill_state: dict = {"unrelated": {"refs": live}}
+    for icon in TRAILING:
+        for bucket in draw(st.lists(st.sampled_from("abc"), unique=True, max_size=3)):
+            refs = draw(st.lists(st.sampled_from(pool), min_size=1, unique=True))
+            taken = {
+                r
+                for k, v in pill_state.items()
+                if k.startswith("fold:")
+                for r in v["refs"]
+            }
+            refs = [r for r in refs if r not in taken]
+            pill_state[f"fold:{icon}:{bucket}"] = {
+                "name": f"{bucket} ({len(refs)})",
+                "refs": refs,
+            }
+    return RestoreWorld(sb, pill_state, read_fails=draw(st.booleans()))
+
+
+@pytest.mark.covers("folds.restore~1")
+@PROPERTY_SETTINGS
+@given(restore_worlds())
+def test_restore_trailing_folds_only_creates(world):
+    world.read_fails = False
+    before = {r: (g["name"], g["anchor"]) for r, g in world.sidebar.groups.items()}
+    mocks = run_restore(world)
+    assert [n for n in RESTORE_FORBIDDEN if mocks[n].called] == []
+    sb = world.sidebar
+    assert sb.closed == []
+    for ref, (name, anchor) in before.items():
+        # Existing groups survive with name and anchor intact (members can
+        # only move out because cmux moves a ref a new group claims).
+        assert (sb.groups[ref]["name"], sb.groups[ref]["anchor"]) == (name, anchor)
+    # A rebuilt fold holds only workspaces that are still live.
+    for ref in sb.groups.keys() - before.keys():
+        assert set(sb.groups[ref]["members"]) <= sb.cwds.keys()
+
+
+@pytest.mark.covers("folds.restore~1")
+@PROPERTY_SETTINGS
+@given(restore_worlds())
+def test_restore_trailing_folds_is_idempotent(world):
+    world.read_fails = False
+    run_restore(world)
+    once = (world.sidebar.snapshot(), dict(world.pill_state))
+    run_restore(world)
+    assert (world.sidebar.snapshot(), dict(world.pill_state)) == once
+
+
+@pytest.mark.covers("folds.restore-reads~1")
+@PROPERTY_SETTINGS
+@given(restore_worlds())
+def test_restore_trailing_folds_failed_read_writes_nothing(world):
+    world.read_fails = True
+    before = world.sidebar.snapshot()
+    mocks = run_restore(world)
+    assert [n for n in (*RESTORE_WRITES, *RESTORE_FORBIDDEN) if mocks[n].called] == []
+    assert not mocks["lift_loose_workspaces"].called
+    assert world.sidebar.snapshot() == before
