@@ -46,6 +46,34 @@
   The rewrite should compute one full intended sidebar from every pass, diff it
   against one live read, and apply that diff once. The two property tests then
   become its acceptance check.
+- **Check the fake cmux against real cmux.** `FakeSidebar` in
+  `tests/test_cycle_properties.py` assumes that closing a workspace removes it
+  from its group, marked "(unverified)" in its docstring. A wrong assumption can
+  make a property pass or fail for the wrong reason. The check touches the live
+  sidebar, so run it by hand only. The arguments match `cockpit/lib/cmux.py`:
+
+  ```sh
+  N=cockpit-probe-$RANDOM
+  cmux new-workspace --name $N --cwd $HOME --focus false
+  cmux list-workspaces                     # note the workspace:<n> ref for $N
+  cmux workspace-group create --name $N --cwd $HOME --from <ref> --json   # prints the group ref
+  cmux workspace-group list --json         # before: <ref> in member_workspace_refs
+  cmux close-workspace --workspace <ref>
+  cmux list-workspaces                     # still listed? retry with --force
+  cmux workspace-group list --json         # after
+  cmux workspace-group ungroup <group_ref>
+  cmux close-workspace --workspace <anchor_workspace_ref> --force
+  ```
+
+  - **Pass**: `<ref>` is gone from `member_workspace_refs`. Replace "(unverified)"
+    with what was observed.
+  - **Fail**: `<ref>` is still a member. Fix the fake, not the tests, and rerun
+    `pytest tests/test_cycle_properties.py`.
+  - **Inconclusive**: the workspace is still listed after `--force`. That says
+    nothing about groups.
+  - Note separately whether the emptied group survives. The fake keeps it.
+  - The daemon leaves the probe group alone: it has no icon and holds no cockpit
+    workspace.
 
 - **Regenerate `docs/cockpit-tui.png` from a script.** It is hand-captured, so every
   UI change leaves the README showing an old table. Render the TUI headlessly from
