@@ -96,7 +96,7 @@ def test_a_nudge_on_cmux_queues_the_text_whole_and_types_nothing():
     assert not [x for x in calls if x[0] in ("send", "send-key")]
 
 
-@pytest.mark.covers("deliver.pending-gate~1")
+@pytest.mark.covers("deliver.pending-gate~2")
 def test_nudge_refuses_while_the_ref_holds_an_entry():
     skips: dict[str, str] = {}
     a, b, c = _on_cmux(_cmux())
@@ -349,3 +349,15 @@ def test_a_surface_queue_is_isolated_but_seen_by_pending_confirm_and_prune():
 
     stale = deliver.enqueue(mine, "late", tag="t", ttl=1, now=1000.0)
     assert deliver.prune_expired(now=2000.0) == [stale]
+
+
+@pytest.mark.covers("deliver.pending-gate~2")
+def test_workspace_pending_sees_an_unsent_surface_seed():
+    # nudge_if_idle gates on the workspace key; a spawn seed queues one level down.
+    seed = deliver.enqueue(f"{UUID}/SURF-A", "seed", tag="seed", ttl=60)
+    assert seed is not None
+    assert deliver.pending(UUID)
+    seed.rename(seed.with_name(seed.name + ".sending"))
+    assert deliver.pending(UUID)
+    seed.with_name(seed.name + ".sending").unlink()
+    assert not deliver.pending(UUID)

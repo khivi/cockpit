@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from cockpit.lib import preflight as preflight_mod
-from cockpit.lib.config import CONFIG_EXAMPLE
 from cockpit.lib.preflight import (
     _warn_unauthenticated_hosts,
     _warn_unresolvable_base,
@@ -1123,6 +1123,8 @@ def test_preflight_rejects_a_credential_field_for_the_wrong_provider(
     assert "key_env" in capsys.readouterr().err
 
 
+CONFIG_EXAMPLE = Path(__file__).resolve().parents[2] / "cockpit" / "config.example.json"
+
 # ── shipped config.example.json must be accepted ─────────────────────────────
 
 
@@ -1539,7 +1541,7 @@ def test_warn_unauthenticated_hosts_names_the_host_and_the_fix(tmp_path, capsys)
             _repo_on_host(tmp_path, "https://ghe.example.org/Eng/pkg.git", "enterprise")
         ]
     }
-    with patch("cockpit.lib.preflight.subprocess.run", side_effect=_only_gh(1)):
+    with patch("subprocess.run", side_effect=_only_gh(1)):
         _warn_unauthenticated_hosts(cfg)
     err = capsys.readouterr().err
     assert "ghe.example.org" in err
@@ -1554,7 +1556,7 @@ def test_warn_unauthenticated_hosts_silent_when_the_token_is_there(tmp_path, cap
             _repo_on_host(tmp_path, "https://ghe.example.org/Eng/pkg.git", "enterprise")
         ]
     }
-    with patch("cockpit.lib.preflight.subprocess.run", side_effect=_only_gh(0)):
+    with patch("subprocess.run", side_effect=_only_gh(0)):
         _warn_unauthenticated_hosts(cfg)
     assert capsys.readouterr().err == ""
 
@@ -1574,7 +1576,7 @@ def test_warn_unauthenticated_hosts_never_asks_about_github_com(tmp_path, capsys
             raise AssertionError("gh must not be consulted for github.com")
         return real(cmd, *args, **kwargs)
 
-    with patch("cockpit.lib.preflight.subprocess.run", side_effect=_fail):
+    with patch("subprocess.run", side_effect=_fail):
         _warn_unauthenticated_hosts(cfg)
     assert capsys.readouterr().err == ""
 
@@ -1698,4 +1700,26 @@ def test_preflight_ignores_a_footer_config_that_never_named_cockpit(
     (xdg / "cship.toml").write_text("[cship]\n")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     preflight({"tool": "cmux"})
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("cfg", "where"),
+    [
+        ({"update_branch_method": "squash"}, ""),
+        (
+            {"repos": [{"name": "r", "path": "/r", "update_branch_method": 3}]},
+            "repo 'r': ",
+        ),
+    ],
+)
+def test_validate_config_rejects_bad_update_branch_method(cfg, where, capsys):
+    with pytest.raises(SystemExit) as exc:
+        validate_config(cfg)
+    assert exc.value.code == 2
+    assert f"{where}update_branch_method must be one of" in capsys.readouterr().err
+
+
+def test_validate_config_accepts_update_branch_method_case_insensitively(capsys):
+    validate_config({"update_branch_method": " Merge "})
     assert capsys.readouterr().err == ""

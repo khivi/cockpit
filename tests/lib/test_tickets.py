@@ -6,7 +6,7 @@ from unittest.mock import ANY, patch
 
 import pytest
 
-from cockpit.lib import tickets
+from cockpit.lib import github_issues, jira, linear, tickets, trello
 
 
 def test_provider_for_linear():
@@ -63,7 +63,7 @@ def test_github_fetch_states_maps_label_to_dev_done():
         "#2": {"labels": ["bug"], "state": "open"},
         "#3": None,
     }
-    with patch.object(tickets, "fetch_issues", return_value=issues):
+    with patch.object(github_issues, "fetch_issues", return_value=issues):
         out = tickets.GITHUB.fetch_states(
             ["#1", "#2", "#3"], repo_nwo="o/r", repo_dir="/tmp", cfg={}
         )
@@ -74,7 +74,7 @@ def test_github_fetch_states_custom_label_from_object():
     issues = {"#1": {"labels": ["qa ok"], "state": "open"}}
     cfg: dict = {}
     repo = {"tickets": {"provider": "github", "dev_done": "qa ok"}}
-    with patch.object(tickets, "fetch_issues", return_value=issues):
+    with patch.object(github_issues, "fetch_issues", return_value=issues):
         out = tickets.GITHUB.fetch_states(
             ["#1"], repo_nwo="o/r", repo_dir="/", cfg=cfg, repo_entry=repo
         )
@@ -83,7 +83,7 @@ def test_github_fetch_states_custom_label_from_object():
 
 def test_linear_fetch_states_delegates():
     with patch.object(
-        tickets, "fetch_ticket_states", return_value={"PE-1": "Dev Done"}
+        linear, "fetch_ticket_states", return_value={"PE-1": "Dev Done"}
     ) as f:
         out = tickets.LINEAR.fetch_states(
             ["PE-1"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=None
@@ -210,7 +210,7 @@ def test_jira_fetch_states_delegates_with_site_and_email():
     cfg = {"tickets": {"provider": "jira", "site_url": "https://x.atlassian.net"}}
     repo = {"tickets": {"email": "me@x.com"}}
     with patch.object(
-        tickets, "fetch_issue_statuses", return_value={"PROJ-1": "Done"}
+        jira, "fetch_issue_statuses", return_value={"PROJ-1": "Done"}
     ) as f:
         out = tickets.JIRA.fetch_states(
             ["PROJ-1"], repo_nwo="o/r", repo_dir="/", cfg=cfg, repo_entry=repo
@@ -223,7 +223,7 @@ def test_jira_fetch_states_delegates_with_site_and_email():
 
 def test_jira_fetch_states_all_none_when_unconfigured():
     # No site/email → feature off → all None, no REST call.
-    with patch.object(tickets, "fetch_issue_statuses") as f:
+    with patch.object(jira, "fetch_issue_statuses") as f:
         out = tickets.JIRA.fetch_states(
             ["PROJ-1"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=None
         )
@@ -321,7 +321,7 @@ def test_credential_env_fields_must_be_strings():
 def test_linear_fetch_states_threads_the_resolved_key(monkeypatch):
     monkeypatch.setenv("LIN_ACME", "lin_secret")
     repo = {"tickets": {"provider": "linear", "token_env": "LIN_ACME"}}
-    with patch.object(tickets, "fetch_ticket_states", return_value={}) as f:
+    with patch.object(linear, "fetch_ticket_states", return_value={}) as f:
         tickets.LINEAR.fetch_states(
             ["PE-1"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=repo
         )
@@ -331,7 +331,7 @@ def test_linear_fetch_states_threads_the_resolved_key(monkeypatch):
 def test_linear_fetch_titles_threads_the_resolved_key(monkeypatch):
     monkeypatch.setenv("LIN_ACME", "lin_secret")
     repo = {"tickets": {"provider": "linear", "token_env": "LIN_ACME"}}
-    with patch.object(tickets, "fetch_ticket_titles", return_value={}) as f:
+    with patch.object(linear, "fetch_ticket_titles", return_value={}) as f:
         tickets.LINEAR.fetch_titles(
             ["PE-1"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=repo
         )
@@ -341,7 +341,7 @@ def test_linear_fetch_titles_threads_the_resolved_key(monkeypatch):
 def test_linear_fetch_states_passes_empty_when_the_named_var_is_unset(monkeypatch):
     monkeypatch.delenv("LIN_MISSING", raising=False)
     repo = {"tickets": {"provider": "linear", "token_env": "LIN_MISSING"}}
-    with patch.object(tickets, "fetch_ticket_states", return_value={}) as f:
+    with patch.object(linear, "fetch_ticket_states", return_value={}) as f:
         tickets.LINEAR.fetch_states(
             ["PE-1"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=repo
         )
@@ -352,7 +352,7 @@ def test_jira_fetch_states_threads_the_resolved_token(monkeypatch):
     monkeypatch.setenv("JIRA_ACME", "jira_secret")
     cfg = {"tickets": {"provider": "jira", "site_url": "https://x.atlassian.net"}}
     repo = {"tickets": {"email": "me@x.com", "token_env": "JIRA_ACME"}}
-    with patch.object(tickets, "fetch_issue_statuses", return_value={}) as f:
+    with patch.object(jira, "fetch_issue_statuses", return_value={}) as f:
         tickets.JIRA.fetch_states(
             ["PROJ-1"], repo_nwo="o/r", repo_dir="/", cfg=cfg, repo_entry=repo
         )
@@ -369,7 +369,7 @@ def test_trello_fetch_states_threads_the_resolved_key_and_token(monkeypatch):
             "token_env": "TRELLO_T",
         }
     }
-    with patch.object(tickets, "fetch_card_lists", return_value={}) as f:
+    with patch.object(trello, "fetch_card_lists", return_value={}) as f:
         tickets.TRELLO.fetch_states(
             ["aB3"], repo_nwo="o/r", repo_dir="/", cfg={}, repo_entry=repo
         )
@@ -402,7 +402,7 @@ def linear_key(monkeypatch):
 def test_narrow_repos_picks_the_repo_owning_the_project(linear_key):
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
     with patch(
-        "cockpit.lib.tickets.fetch_ticket_project", return_value="Web Checkout"
+        "cockpit.lib.linear.fetch_ticket_project", return_value="Web Checkout"
     ) as fetch:
         got = tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG)
     assert [r["name"] for r in got] == ["web"]
@@ -412,7 +412,7 @@ def test_narrow_repos_picks_the_repo_owning_the_project(linear_key):
 @pytest.mark.covers("ticket-routing.casefold~1")
 def test_narrow_repos_matches_project_case_insensitively(linear_key):
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="payments api"):
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value="payments api"):
         got = tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG)
     assert [r["name"] for r in got] == ["payments"]
 
@@ -421,7 +421,7 @@ def test_narrow_repos_matches_project_case_insensitively(linear_key):
 def test_narrow_repos_no_project_configured_skips_the_fetch():
     # Nothing to narrow *by* — must stay offline and leave the set alone.
     cands = [_repo("payments"), _repo("web")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project") as fetch:
+    with patch("cockpit.lib.linear.fetch_ticket_project") as fetch:
         got = tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG)
     assert got == cands
     fetch.assert_not_called()
@@ -430,7 +430,7 @@ def test_narrow_repos_no_project_configured_skips_the_fetch():
 @pytest.mark.covers("ticket-routing.never-zero~1")
 def test_narrow_repos_failed_fetch_leaves_candidates_unchanged(linear_key):
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value=None):
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value=None):
         assert tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG) == cands
 
 
@@ -439,13 +439,13 @@ def test_narrow_repos_unknown_project_never_narrows_to_zero(linear_key):
     # The ticket's project isn't any repo's — degrade to the caller's existing
     # ambiguity path rather than routing the spawn nowhere.
     cands = [_repo("payments", "Payments API"), _repo("web", "Web Checkout")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="Mobile"):
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value="Mobile"):
         assert tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG) == cands
 
 
 def test_narrow_repos_keeps_every_repo_sharing_one_project(linear_key):
     cands = [_repo("api", "Payments API"), _repo("web", "Payments API")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="Payments API"):
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value="Payments API"):
         got = tickets.LINEAR.narrow_repos("PE-1234", cands, _CFG)
     assert [r["name"] for r in got] == ["api", "web"]
 
@@ -461,7 +461,7 @@ def test_narrow_repos_one_fetch_when_candidates_share_a_credential(monkeypatch):
         _org_repo("a", "P1", "LINEAR_API_KEY_ACME"),
         _org_repo("b", "P2", "LINEAR_API_KEY_ACME"),
     ]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="P2") as fetch:
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value="P2") as fetch:
         got = tickets.LINEAR.narrow_repos("PE-1", cands, _CFG)
     assert [r["name"] for r in got] == ["b"]
     fetch.assert_called_once_with("PE-1", api_key="acme-key")
@@ -483,7 +483,7 @@ def test_narrow_repos_asks_each_org_with_its_own_key(monkeypatch):
         # Only Beta's workspace holds this ticket.
         return "Beta Search" if api_key == "beta-key" else None
 
-    with patch("cockpit.lib.tickets.fetch_ticket_project", side_effect=fake_fetch):
+    with patch("cockpit.lib.linear.fetch_ticket_project", side_effect=fake_fetch):
         got = tickets.LINEAR.narrow_repos("PE-1", cands, _CFG)
     assert [r["name"] for r in got] == ["beta-svc"]
 
@@ -503,7 +503,7 @@ def test_narrow_repos_never_matches_a_project_across_workspaces(monkeypatch):
     def fake_fetch(ref, *, api_key):
         return "Shared Name" if api_key == "acme-key" else "Beta Search"
 
-    with patch("cockpit.lib.tickets.fetch_ticket_project", side_effect=fake_fetch):
+    with patch("cockpit.lib.linear.fetch_ticket_project", side_effect=fake_fetch):
         got = tickets.LINEAR.narrow_repos("PE-1", cands, _CFG)
     # Acme answered "Shared Name" but no *Acme* repo claims it; Beta answered
     # "Beta Search" which no Beta repo claims → inconclusive, unchanged.
@@ -519,7 +519,7 @@ def test_narrow_repos_skips_a_group_whose_credential_is_unset(monkeypatch):
         _org_repo("beta-svc", "Beta Search", "LINEAR_API_KEY_BETA"),
     ]
     with patch(
-        "cockpit.lib.tickets.fetch_ticket_project", return_value="Beta Search"
+        "cockpit.lib.linear.fetch_ticket_project", return_value="Beta Search"
     ) as fetch:
         got = tickets.LINEAR.narrow_repos("PE-1", cands, _CFG)
     assert [r["name"] for r in got] == ["beta-svc"]
@@ -569,7 +569,7 @@ def trello_creds(monkeypatch):
 def test_trello_narrow_picks_the_repo_owning_the_board(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
     with patch(
-        "cockpit.lib.tickets.fetch_card_board", return_value="Engineering"
+        "cockpit.lib.trello.fetch_card_board", return_value="Engineering"
     ) as fetch:
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["web"]
@@ -579,9 +579,7 @@ def test_trello_narrow_picks_the_repo_owning_the_board(trello_creds):
 
 def test_trello_narrow_accepts_a_bare_short_link(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
-    with patch(
-        "cockpit.lib.tickets.fetch_card_board", return_value="Platform"
-    ) as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="Platform") as fetch:
         got = tickets.TRELLO.narrow_repos("aB3dZ9", cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["api"]
     fetch.assert_called_once_with("aB3dZ9", key="k", token="t")
@@ -590,7 +588,7 @@ def test_trello_narrow_accepts_a_bare_short_link(trello_creds):
 @pytest.mark.covers("ticket-routing.casefold~1")
 def test_trello_narrow_matches_board_case_insensitively(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value="engineering"):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="engineering"):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["web"]
 
@@ -599,7 +597,7 @@ def test_trello_narrow_matches_board_case_insensitively(trello_creds):
 def test_trello_narrow_no_board_configured_skips_the_fetch():
     # The opt-in gate: nobody declares a board → zero network calls, no narrowing.
     cands = [_trello_repo("api"), _trello_repo("web")]
-    with patch("cockpit.lib.tickets.fetch_card_board") as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board") as fetch:
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert got == cands
     fetch.assert_not_called()
@@ -608,20 +606,20 @@ def test_trello_narrow_no_board_configured_skips_the_fetch():
 @pytest.mark.covers("ticket-routing.never-zero~1")
 def test_trello_narrow_failed_fetch_leaves_candidates_unchanged(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value=None):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value=None):
         assert tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG) == cands
 
 
 @pytest.mark.covers("ticket-routing.never-zero~1")
 def test_trello_narrow_unknown_board_never_narrows_to_zero(trello_creds):
     cands = [_trello_repo("api", "Platform"), _trello_repo("web", "Engineering")]
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value="Marketing"):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="Marketing"):
         assert tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG) == cands
 
 
 def test_trello_narrow_keeps_every_repo_sharing_one_board(trello_creds):
     cands = [_trello_repo("api", "Engineering"), _trello_repo("web", "Engineering")]
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value="Engineering"):
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="Engineering"):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["api", "web"]
 
@@ -645,8 +643,8 @@ def test_a_label_breaks_a_board_tie(trello_creds):
         _trello_repo("infra", "Acme", label="infra"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=["infra"]) as fetch,
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=["infra"]) as fetch,
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["infra"]
@@ -662,8 +660,8 @@ def test_an_unlabelled_card_goes_to_the_repo_claiming_no_label(trello_creds):
         _trello_repo("infra", "Acme", label="infra"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=[]),
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=[]),
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["app"]
@@ -676,8 +674,8 @@ def test_a_card_carrying_an_unrelated_label_still_takes_the_default(trello_creds
         _trello_repo("infra", "Acme", label="infra"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=["urgent"]),
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=["urgent"]),
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["app"]
@@ -689,8 +687,8 @@ def test_a_label_matches_casefolded_and_accepts_a_list(trello_creds):
         _trello_repo("infra", "Acme", label=["ops", "Infra"]),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=["INFRA"]),
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=["INFRA"]),
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["infra"]
@@ -704,8 +702,8 @@ def test_no_label_declared_skips_the_label_fetch(trello_creds):
         _trello_repo("api", "Engineering"), _trello_repo("web", "Engineering")
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Engineering"),
-        patch("cockpit.lib.tickets.fetch_card_labels") as fetch,
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Engineering"),
+        patch("cockpit.lib.trello.fetch_card_labels") as fetch,
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["api", "web"]
@@ -720,8 +718,8 @@ def test_a_lone_board_match_never_pays_for_a_label_fetch(trello_creds):
         _trello_repo("other", "Marketing"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels") as fetch,
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels") as fetch,
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["app"]
@@ -737,8 +735,8 @@ def test_an_inconclusive_label_fetch_leaves_the_board_match_unchanged(trello_cre
         _trello_repo("infra", "Acme", label="infra"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=None),
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=None),
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["app", "infra"]
@@ -753,8 +751,8 @@ def test_every_repo_claiming_a_label_none_matching_never_narrows_to_zero(trello_
         _trello_repo("infra", "Acme", label="infra"),
     )
     with (
-        patch("cockpit.lib.tickets.fetch_card_board", return_value="Acme"),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=["urgent"]),
+        patch("cockpit.lib.trello.fetch_card_board", return_value="Acme"),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=["urgent"]),
     ):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["app", "infra"]
@@ -776,7 +774,7 @@ def test_trello_narrow_asks_each_account_with_its_own_credential_pair(monkeypatc
     def fake_fetch(short, *, key, token):
         return "Beta Eng" if (key, token) == ("beta-k", "beta-t") else None
 
-    with patch("cockpit.lib.tickets.fetch_card_board", side_effect=fake_fetch):
+    with patch("cockpit.lib.trello.fetch_card_board", side_effect=fake_fetch):
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["beta-svc"]
 
@@ -798,7 +796,7 @@ def test_trello_narrow_never_matches_a_board_across_accounts(monkeypatch):
     def fake_fetch(short, *, key, token):
         return "Shared Name" if key == "acme-k" else "Beta Eng"
 
-    with patch("cockpit.lib.tickets.fetch_card_board", side_effect=fake_fetch):
+    with patch("cockpit.lib.trello.fetch_card_board", side_effect=fake_fetch):
         assert tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG) == cands
 
 
@@ -810,7 +808,7 @@ def test_trello_narrow_one_fetch_when_candidates_share_a_credential(monkeypatch)
         _trello_repo("a", "B1", key_env="TK_ACME", token_env="TT_ACME"),
         _trello_repo("b", "B2", key_env="TK_ACME", token_env="TT_ACME"),
     ]
-    with patch("cockpit.lib.tickets.fetch_card_board", return_value="B2") as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="B2") as fetch:
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["b"]
     fetch.assert_called_once_with("aB3dZ9", key="acme-k", token="acme-t")
@@ -827,9 +825,7 @@ def test_trello_narrow_skips_a_group_missing_half_its_credential_pair(monkeypatc
         _trello_repo("acme-svc", "Acme Eng", key_env="TK_ACME", token_env="TT_ACME"),
         _trello_repo("beta-svc", "Beta Eng", key_env="TK_BETA", token_env="TT_BETA"),
     ]
-    with patch(
-        "cockpit.lib.tickets.fetch_card_board", return_value="Beta Eng"
-    ) as fetch:
+    with patch("cockpit.lib.trello.fetch_card_board", return_value="Beta Eng") as fetch:
         got = tickets.TRELLO.narrow_repos(_CARD_URL, cands, _TRELLO_CFG)
     assert [r["name"] for r in got] == ["beta-svc"]
     fetch.assert_called_once_with("aB3dZ9", key="beta-k", token="beta-t")
@@ -881,13 +877,13 @@ def test_trello_inbox_asks_for_nothing_when_no_board_is_declared():
     Linear key opens one workspace and a `gh` search is bounded by `nwos`, but a
     Trello *account* spans every board the user was ever added to, none of which
     the config names."""
-    with patch.object(tickets, "_trello_fetch_my_open") as fetch:
+    with patch.object(trello, "fetch_my_open") as fetch:
         assert tickets.TRELLO.fetch_my_open([], nwos=[], cfg={}, repo_entry={}) == []
     fetch.assert_not_called()
 
 
 def test_trello_inbox_passes_the_declared_boards_through():
-    with patch.object(tickets, "_trello_fetch_my_open", return_value=[]) as fetch:
+    with patch.object(trello, "fetch_my_open", return_value=[]) as fetch:
         tickets.TRELLO.fetch_my_open(["Acme"], nwos=[], cfg={}, repo_entry={})
     assert fetch.call_args.args[0] == ["Acme"]
 
@@ -910,7 +906,7 @@ def test_inbox_states_validates_under_every_provider():
 
 
 def test_linear_inbox_passes_states_to_the_fetch():
-    with patch.object(tickets, "_linear_fetch_my_open", return_value=[]) as fetch:
+    with patch.object(linear, "fetch_my_open", return_value=[]) as fetch:
         tickets.LINEAR.fetch_my_open(
             ["PE"], nwos=[], cfg={}, repo_entry={}, states=["Backlog"]
         )
@@ -925,7 +921,7 @@ def test_jira_inbox_passes_states_to_the_fetch():
             "email": "me@acme.dev",
         }
     }
-    with patch.object(tickets, "_jira_fetch_my_open", return_value=[]) as fetch:
+    with patch.object(jira, "fetch_my_open", return_value=[]) as fetch:
         tickets.JIRA.fetch_my_open(
             ["PROJ"], nwos=[], cfg={}, repo_entry=entry, states=["In Review"]
         )
@@ -940,7 +936,7 @@ def test_trello_inbox_states_filter_the_cards_by_list_name_casefolded():
         {"id": "c2", "state": "Doing"},
         {"id": "c3", "state": "in review"},
     ]
-    with patch.object(tickets, "_trello_fetch_my_open", return_value=cards):
+    with patch.object(trello, "fetch_my_open", return_value=cards):
         out = tickets.TRELLO.fetch_my_open(
             ["Acme"], nwos=[], cfg={}, repo_entry={}, states=["IN REVIEW"]
         )
@@ -949,7 +945,7 @@ def test_trello_inbox_states_filter_the_cards_by_list_name_casefolded():
 
 
 def test_trello_inbox_states_leave_a_failed_fetch_as_none():
-    with patch.object(tickets, "_trello_fetch_my_open", return_value=None):
+    with patch.object(trello, "fetch_my_open", return_value=None):
         assert (
             tickets.TRELLO.fetch_my_open(
                 ["Acme"], nwos=[], cfg={}, repo_entry={}, states=["Doing"]
@@ -961,7 +957,7 @@ def test_trello_inbox_states_leave_a_failed_fetch_as_none():
 def test_github_inbox_accepts_and_ignores_states():
     """Issues are only open/closed; `preflight._validate_inbox_states` warns.
     The kwarg is accepted so the uniform call site holds."""
-    with patch.object(tickets, "_github_fetch_my_open", return_value=[]) as fetch:
+    with patch.object(github_issues, "fetch_my_open", return_value=[]) as fetch:
         tickets.GITHUB.fetch_my_open(
             [], nwos=["acme/svc"], cfg={}, repo_entry={}, states=["Backlog"]
         )
@@ -981,9 +977,9 @@ _JIRA_CFG = {"tickets": {"provider": "jira", "site_url": "https://g.atlassian.ne
 )
 def test_jira_adapters_are_off_without_site_or_email(cfg):
     with (
-        patch.object(tickets, "_jira_fetch_myself") as me,
-        patch.object(tickets, "_jira_verify_keys") as verify,
-        patch.object(tickets, "fetch_issue_summaries") as titles,
+        patch.object(jira, "fetch_myself") as me,
+        patch.object(jira, "verify_project_keys") as verify,
+        patch.object(jira, "fetch_issue_summaries") as titles,
     ):
         assert tickets.JIRA.whoami(cfg, None, "/r") is None
         assert tickets.JIRA.verify_scopes(["PROJ"], cfg=cfg, repo_entry=None) is None
@@ -1010,9 +1006,9 @@ def test_jira_adapters_forward_repo_override_over_global(monkeypatch):
         "token": "jira_secret",
     }
     with (
-        patch.object(tickets, "_jira_fetch_myself", return_value="acct") as me,
-        patch.object(tickets, "_jira_verify_keys", return_value=[]) as verify,
-        patch.object(tickets, "fetch_issue_summaries", return_value={}) as titles,
+        patch.object(jira, "fetch_myself", return_value="acct") as me,
+        patch.object(jira, "verify_project_keys", return_value=[]) as verify,
+        patch.object(jira, "fetch_issue_summaries", return_value={}) as titles,
     ):
         assert tickets.JIRA.whoami(_JIRA_CFG, repo, "/r") == "acct"
         assert tickets.JIRA.verify_scopes(["P"], cfg=_JIRA_CFG, repo_entry=repo) == []
@@ -1033,7 +1029,7 @@ def test_jira_adapters_pass_empty_token_when_env_unset(monkeypatch):
             "email": "me@x.com",
         }
     }
-    with patch.object(tickets, "_jira_fetch_myself", return_value=None) as me:
+    with patch.object(jira, "fetch_myself", return_value=None) as me:
         assert tickets.JIRA.whoami(cfg, None, None) is None
     assert me.call_args.kwargs["token"] == ""
 
@@ -1042,8 +1038,8 @@ def test_linear_whoami_and_verify_scopes_forward_the_resolved_key(monkeypatch):
     monkeypatch.setenv("LIN_ACME", "lin_secret")
     repo = {"tickets": {"provider": "linear", "token_env": "LIN_ACME"}}
     with (
-        patch.object(tickets, "_linear_fetch_viewer_id", return_value="u1") as me,
-        patch.object(tickets, "_linear_verify_keys", return_value=["X"]) as verify,
+        patch.object(linear, "fetch_viewer_id", return_value="u1") as me,
+        patch.object(linear, "verify_team_keys", return_value=["X"]) as verify,
     ):
         assert tickets.LINEAR.whoami({}, repo, "/r") == "u1"
         assert tickets.LINEAR.verify_scopes(["PE", "X"], cfg={}, repo_entry=repo) == [
@@ -1057,8 +1053,8 @@ def test_linear_adapters_pass_empty_when_the_named_var_is_unset(monkeypatch):
     monkeypatch.delenv("LIN_MISSING", raising=False)
     repo = {"tickets": {"provider": "linear", "token_env": "LIN_MISSING"}}
     with (
-        patch.object(tickets, "_linear_fetch_viewer_id", return_value=None) as me,
-        patch.object(tickets, "_linear_verify_keys", return_value=None) as verify,
+        patch.object(linear, "fetch_viewer_id", return_value=None) as me,
+        patch.object(linear, "verify_team_keys", return_value=None) as verify,
     ):
         assert tickets.LINEAR.whoami({}, repo, None) is None
         assert tickets.LINEAR.verify_scopes(["PE"], cfg={}, repo_entry=repo) is None
@@ -1077,8 +1073,8 @@ def test_trello_whoami_and_verify_scopes_forward_key_and_token(monkeypatch):
         }
     }
     with (
-        patch.object(tickets, "_trello_fetch_myself", return_value="m1") as me,
-        patch.object(tickets, "_trello_verify_boards", return_value=[]) as verify,
+        patch.object(trello, "fetch_myself", return_value="m1") as me,
+        patch.object(trello, "verify_boards", return_value=[]) as verify,
     ):
         assert tickets.TRELLO.whoami({}, repo, "/r") == "m1"
         assert tickets.TRELLO.verify_scopes(["B"], cfg={}, repo_entry=repo) == []
@@ -1094,13 +1090,13 @@ def test_trello_adapters_pass_empty_when_credentials_unset(monkeypatch):
     }
     monkeypatch.delenv("NOPE_K", raising=False)
     monkeypatch.delenv("NOPE_T", raising=False)
-    with patch.object(tickets, "_trello_fetch_myself", return_value=None) as me:
+    with patch.object(trello, "fetch_myself", return_value=None) as me:
         assert tickets.TRELLO.whoami(cfg, None, None) is None
     me.assert_called_once_with(key="", token="")
 
 
 def test_github_whoami_passes_repo_dir_through():
-    with patch.object(tickets, "_github_viewer_login", return_value="khivi") as f:
+    with patch.object(github_issues, "viewer_login", return_value="khivi") as f:
         assert tickets.GITHUB.whoami({}, {}, "/some/repo") == "khivi"
     f.assert_called_once_with(repo_dir="/some/repo")
 
@@ -1114,6 +1110,4 @@ def test_github_verify_scopes_is_empty_not_none_and_reaches_nothing():
 @pytest.mark.covers("tickets.footer-parse-total~1")
 @pytest.mark.parametrize("target", ["http://[x", "http://a]b"])
 def test_footer_url_with_a_malformed_netloc_is_dropped_not_raised(target):
-    from cockpit.lib.tickets import _linear_ticket_url
-
-    assert _linear_ticket_url("PE-1", body=f"Linear: [PE-1]({target})") is None
+    assert tickets.LINEAR.ticket_url("PE-1", body=f"Linear: [PE-1]({target})") is None

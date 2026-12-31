@@ -294,7 +294,8 @@ def test_fast_tick_tints_spawned_workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(cockpit, "reassert_idle_pills", lambda _refs: [])
     monkeypatch.setattr(cockpit, "reconcile_workspace_names", lambda *a: None)
     monkeypatch.setattr(
-        cockpit, "set_workspace_color", lambda ref, color: tinted.append((ref, color))
+        "cockpit.lib.cmux.set_workspace_color",
+        lambda ref, color: tinted.append((ref, color)),
     )
     monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
 
@@ -340,7 +341,8 @@ def test_fast_tick_skips_color_without_sidebar_color(tmp_path, monkeypatch):
     monkeypatch.setattr(cockpit, "reassert_idle_pills", lambda _refs: [])
     monkeypatch.setattr(cockpit, "reconcile_workspace_names", lambda *a: None)
     monkeypatch.setattr(
-        cockpit, "set_workspace_color", lambda ref, color: tinted.append((ref, color))
+        "cockpit.lib.cmux.set_workspace_color",
+        lambda ref, color: tinted.append((ref, color)),
     )
     monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
 
