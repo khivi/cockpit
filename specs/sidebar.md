@@ -6,6 +6,13 @@
   live shell. The reconcile closes the husk through the self-close funnel. It
   never uses a raw close. When cmux anchored the fold on one of its own
   members, the reconcile keeps that member open and in the fold.
+- [folds.dissolve-spares-user-workspace~1] Given a dissolved group whose anchor
+  sits outside `fold_anchor_cwd`, the reconcile never closes that anchor. This
+  holds for stacks and trailing folds.
+- [folds.remove-before-place~1] Given a workspace that belongs in a different
+  group, the reconcile removes it from its old group before any add or create.
+- [folds.reconcile-idempotent~1] Given any fleet and any live sidebar, a second
+  stack or trailing-fold reconcile leaves the sidebar unchanged.
 - [folds.born-collapsed~1] The reconcile creates a trailing fold collapsed. It
   re-parks an already-standing fold without a collapse re-assert. A fold that
   the user expanded stays expanded.

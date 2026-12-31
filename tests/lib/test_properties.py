@@ -11,6 +11,8 @@ from hypothesis import strategies as st
 
 import cockpit.lib.cache as cache_mod
 from cockpit.lib.cache import strip_control
+from cockpit.lib.cmux import WorkspaceGroup, loose_row_moves
+from cockpit.lib.config import expand_sidebar_tags
 from cockpit.lib.constants import MAIN_BRANCHES
 from cockpit.lib.gh import (
     _SYNTH_PR_BRANCH_RE,
@@ -18,7 +20,15 @@ from cockpit.lib.gh import (
     _one_pr_per_branch,
     pr_worktree_branch,
 )
-from cockpit.lib.git import Worktree, slugify
+from cockpit.lib.git import (
+    SIDEBAR_TAG_SEP,
+    Worktree,
+    branch_label,
+    slugify,
+    tag_workspace_name,
+)
+from cockpit.lib.jira import parse_jira_footers
+from cockpit.lib.linear import parse_linear_footers
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
@@ -361,3 +371,183 @@ def test_trello_narrow_returns_a_nonempty_ordered_subset_on_the_cards_board(case
             # No carried label claimed: the unlabelled repos are the board's default.
             labelled = [bool(r["tickets"].get("label")) for r in out]
             assert all(labelled) or not any(labelled)
+
+
+_alnum = string.ascii_letters + string.digits
+# Prefixes are drawn from the branch alphabet so a branch often starts with one.
+_prefixes = st.sampled_from(["", "khivi/", "me-", "x/"])
+_branches = st.one_of(
+    _branchy,
+    st.builds(
+        lambda pre, rest: pre + rest,
+        _prefixes,
+        st.text(alphabet=_alnum + "-_/", max_size=40),
+    ),
+)
+
+
+@given(_branches, _prefixes)
+# `!` is a legal git branch name with no letter or digit, the case that showed
+# sidebar.md overstating "never empty".
+@example(branch="!", prefix="")
+@example(branch="khivi/!", prefix="khivi/")
+# The 30-char cap landed on a separator and left a trailing "-".
+@example(branch="0" * 28 + "A:0", prefix="")
+def test_branch_label_is_a_bounded_slug_empty_only_without_a_letter_or_digit(
+    branch, prefix
+):
+    label = branch_label(branch, prefix)
+    assert _SLUG.match(label)
+    assert len(label) <= 30
+    rest = branch[len(prefix) :] if prefix and branch.startswith(prefix) else branch
+    assert (label != "") == any(c in _alnum for c in rest)
+
+
+@given(_prefixes)
+def test_branch_label_of_a_detached_worktree_is_empty(prefix):
+    assert branch_label("", prefix) == ""
+
+
+_tags = st.text(max_size=6)
+_ws_names = st.text(min_size=1, max_size=20)
+
+
+@given(_ws_names, _tags)
+def test_empty_tag_or_name_leaves_the_name_unchanged(name, tag):
+    assert tag_workspace_name(name, "") == name
+    assert tag_workspace_name("", tag) == ""
+
+
+@pytest.mark.covers("sidebar-tag.separator~1")
+@given(_ws_names, st.text(min_size=1, max_size=6))
+def test_tag_separator_keys_on_the_tags_last_character(name, tag):
+    sep = SIDEBAR_TAG_SEP if tag[-1].isalnum() else " "
+    assert tag_workspace_name(name, tag) == f"{tag}{sep}{name}"
+
+
+_ICONS = frozenset({"T"})
+
+
+@st.composite
+def _sidebars(draw):
+    """Contiguous blocks, anchor first: a loose row or a group of 1-3 rows."""
+    kinds = draw(st.lists(st.sampled_from(["loose", "T", "O"]), max_size=10))
+    rows: list[str] = []
+    groups: list[WorkspaceGroup] = []
+    for i, kind in enumerate(kinds):
+        if kind == "loose":
+            rows.append(f"workspace:{i}")
+            continue
+        members = tuple(f"workspace:{i}.{j}" for j in range(draw(st.integers(1, 3))))
+        rows += members
+        groups.append(
+            WorkspaceGroup(f"workspace_group:{i}", f"g{i}", members[0], members, kind)
+        )
+    return rows, groups
+
+
+def _apply(rows, groups, moves):
+    """Replay `lift_loose_workspaces`: a group moves whole before the target
+    group's block; a workspace moves alone before the target's anchor row."""
+    by_ref = {g.ref: g for g in groups}
+    rows = list(rows)
+    for verb, ref, before in moves:
+        if verb == "group":
+            block = [r for r in rows if r in by_ref[ref].members]
+            rows = [r for r in rows if r not in block]
+            at = rows.index(by_ref[before].members[0])
+            rows[at:at] = block
+        else:
+            rows.remove(ref)
+            rows.insert(rows.index(before), ref)
+    return rows
+
+
+@pytest.mark.covers("folds.lift~1")
+@given(_sidebars())
+def test_loose_row_moves_leave_nothing_below_the_first_trailing_fold(sidebar):
+    rows, groups = sidebar
+    out = _apply(rows, groups, loose_row_moves(rows, groups, _ICONS))
+    assert sorted(out) == sorted(rows)
+    sunk = {r for g in groups if g.icon in _ICONS for r in g.members}
+    first = next((i for i, r in enumerate(out) if r in sunk), None)
+    if first is None:
+        assert out == rows
+    else:
+        assert all(r in sunk for r in out[first:])
+
+
+# --- ticket footers: only line-anchored `Linear:` / `Jira:` lines deliver ------
+
+_ticket_ids = st.builds(
+    lambda team, n: f"{team}-{n}",
+    st.text(alphabet=string.ascii_letters, min_size=1, max_size=4),
+    st.integers(0, 9999),
+)
+# Filler never starts a line with a footer prefix, so it delivers nothing; it may
+# still mention an id or a whole footer mid-line.
+_filler = st.text(
+    alphabet=string.ascii_letters + string.digits + " -[]():/.", max_size=30
+).filter(lambda t: not t.lstrip().lower().startswith(("linear:", "jira:")))
+
+
+@pytest.mark.parametrize(
+    ("parse", "prefix"),
+    [(parse_linear_footers, "Linear:"), (parse_jira_footers, "Jira:")],
+)
+@given(
+    st.lists(
+        st.one_of(
+            _filler.map(lambda t: ("filler", t)),
+            _ticket_ids.map(lambda i: ("footer", i)),
+            _ticket_ids.map(lambda i: ("mention", i)),
+        ),
+        max_size=8,
+    ),
+    st.sampled_from(["", " ", "\t"]),
+)
+def test_only_line_anchored_footers_deliver_a_ticket(parse, prefix, lines, gap):
+    text = []
+    for kind, value in lines:
+        if kind == "footer":
+            text.append(f"{prefix}{gap}[{value}](https://x/{value})")
+        elif kind == "mention":
+            text.append(f"see {prefix} [{value}](https://x) and {value}")
+        else:
+            text.append(value)
+    delivered = [v.upper() for kind, v in lines if kind == "footer"]
+    assert parse("\n".join(text)) == list(dict.fromkeys(delivered))
+
+
+# --- `{repo}` in a sidebar tag ---------------------------------------------------
+
+_tag_text = st.text(alphabet=string.ascii_letters + " ·-{}", max_size=8)
+_repo_names = st.text(alphabet=string.ascii_letters + "-_", min_size=1, max_size=8)
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.one_of(
+                st.none(),
+                st.integers(),
+                _tag_text,
+                st.builds(lambda a, b: f"{a}{{repo}}{b}", _tag_text, _tag_text),
+                st.builds(lambda a: f"{{repo}}{a}{{repo}}", _tag_text),
+            ),
+            _repo_names,
+        ),
+        max_size=5,
+    )
+)
+def test_expand_sidebar_tags_substitutes_each_repos_own_name(repos):
+    cfg = {"repos": [{"name": name, "sidebar_tag": tag} for tag, name in repos]}
+    expand_sidebar_tags(cfg)
+    for (tag, name), repo in zip(repos, cfg["repos"], strict=True):
+        if isinstance(tag, str):
+            assert repo["sidebar_tag"] == tag.replace("{repo}", name)
+        else:
+            assert repo["sidebar_tag"] == tag
+    once = [r["sidebar_tag"] for r in cfg["repos"]]
+    expand_sidebar_tags(cfg)
+    assert [r["sidebar_tag"] for r in cfg["repos"]] == once
