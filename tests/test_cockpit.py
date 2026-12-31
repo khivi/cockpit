@@ -1379,9 +1379,12 @@ def test_fast_tick_sweeps_legacy_cells_once_and_not_dry(tmp_path, monkeypatch, d
     monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
     monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
     monkeypatch.setattr(cockpit.diff_comments, "pending_by_root", lambda _roots: {})
-    monkeypatch.setattr(
-        cockpit, "drop_legacy_cwd_cells", lambda paths: swept.append(list(paths)) or []
-    )
+
+    def _sweep(paths):
+        swept.append(list(paths))
+        return []
+
+    monkeypatch.setattr(cockpit, "drop_legacy_cwd_cells", _sweep)
 
     state: dict = {"dry": dry}
     cockpit._fast_tick(state)
