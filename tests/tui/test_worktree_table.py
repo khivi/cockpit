@@ -1861,18 +1861,15 @@ def test_locked_worktree_label_carries_lock_glyph():
     assert _display_label(wt) == "🔒 feat"
 
 
-def test_ticket_state_tooltip_strips_control_characters(cache_dir, monkeypatch):
+def test_ticket_state_tooltip_strips_control_characters():
     # The state name is tracker-authored and never passes `read_text`, so an ESC
     # in it could open its own OSC 8 link inside the hover text.
-    monkeypatch.setattr(
-        "cockpit.tui.widgets.worktree_table.find_pr_payload",
-        lambda branch, repo: {
-            "ticket": {
-                "tickets": [{"id": "PE-1", "state": "\x1b]8;;http://evil\x1b\\Done"}]
-            }
-        },
-    )
-    tips = row_tooltips(_wt(), "r", "linear", show_tickets=True)
+    payload = {
+        "ticket": {
+            "tickets": [{"id": "PE-1", "state": "\x1b]8;;http://evil\x1b\\Done"}]
+        }
+    }
+    tips = row_tooltips(_wt(), "linear", payload=payload, show_tickets=True)
     tip = tips[_col(_STATUS_ICON, show_tickets=True)]
     assert "\x1b" not in tip
     assert tip.startswith("PE-1: ") and tip.endswith("Done")
