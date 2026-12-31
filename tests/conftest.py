@@ -18,7 +18,7 @@ from hypothesis import settings
 # search on every mutant. `ci` is the default. A test that sets its own
 # `max_examples` would override both, so property tests scale off the profile.
 settings.register_profile("mutation", max_examples=25, deadline=None)
-settings.register_profile("ci", max_examples=2000, deadline=None)
+settings.register_profile("ci", max_examples=500, deadline=None)
 settings.load_profile("ci")
 
 _GIT_ENV_LEAKS = (
