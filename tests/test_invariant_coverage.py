@@ -133,12 +133,15 @@ def test_every_unwaived_bullet_is_claimed_by_a_test():
     )
 
 
-def _waiver_drift(waived: dict[str, str], pins: dict[str, int]) -> tuple[dict, dict]:
+def _waiver_drift(
+    waived: dict[str, str], pins: dict[str, int]
+) -> tuple[dict[str, tuple[int, int]], dict[str, tuple[int, int]]]:
     """(grown, shrunk): spec file -> (actual, pinned) where they disagree."""
     actual: dict[str, int] = defaultdict(int)
     for name in waived.values():
         actual[name] += 1
-    grown, shrunk = {}, {}
+    grown: dict[str, tuple[int, int]] = {}
+    shrunk: dict[str, tuple[int, int]] = {}
     for name in sorted(set(actual) | set(pins)):
         have, pin = actual.get(name, 0), pins.get(name, 0)
         if have > pin:
