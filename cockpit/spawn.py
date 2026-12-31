@@ -1263,7 +1263,7 @@ def _run(args: argparse.Namespace) -> int:
             # re-asserts each tick, so the spawn name agrees with reconcile and
             # the path/name dedup below (no one-tick flip after creation).
             prefix = repo_cfg.get("branch_prefix", "")
-            short = branch_label(branch, prefix)
+            short = branch_label(branch, prefix) or slugify(wt.name)
         branch_display = branch
 
         pr_info: dict | None = None

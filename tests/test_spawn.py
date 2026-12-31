@@ -814,6 +814,19 @@ def test_branch_alone_uses_branch_short_as_workspace_name(spawn_main, push_branc
     assert _cmux_kwarg(call, "name") == "feature"
 
 
+def test_branch_with_no_slug_chars_names_the_workspace_by_its_dir(
+    spawn_main, push_branch
+):
+    from cockpit.lib.git import slugify
+
+    push_branch("khivi/日本")
+    code, _out, _err = spawn_main(["--branch", "khivi/日本", "--repo", "testrepo"])
+    assert code == 0
+    call = spawn_main.cmux_calls[0]
+    wt_dir = Path(_cmux_kwarg(call, "cwd")).name
+    assert _cmux_kwarg(call, "name") == slugify(wt_dir) != ""
+
+
 def test_positional_branch_dispatches_to_branch_mode(spawn_main, push_branch):
     push_branch("khivi/positional-branch")
     code, out, _err = spawn_main(["khivi/positional-branch", "--repo", "testrepo"])
