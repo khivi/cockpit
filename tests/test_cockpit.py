@@ -1351,3 +1351,43 @@ def test_ports_cells_match_by_exact_cwd_not_prefix(tmp_path, monkeypatch):
     )
 
     assert written == {serving: [3000, 3001], quiet: []}
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+@pytest.mark.parametrize("dry", [False, True])
+def test_fast_tick_sweeps_legacy_cells_once_and_not_dry(tmp_path, monkeypatch, dry):
+    import cockpit.cockpit as cockpit
+    from cockpit.lib.git import Worktree
+
+    importlib.reload(cockpit)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    wts = [Worktree(path=repo / "feat", branch="khivi/feat")]
+    swept: list = []
+    monkeypatch.setattr(
+        cockpit, "load_config", lambda: {"repos": [{"path": str(repo)}]}
+    )
+    monkeypatch.setattr(
+        cockpit, "worktrees", lambda _p, _prefix="", _name="", _tag="", _color="": wts
+    )
+    monkeypatch.setattr(
+        cockpit, "write_git_state_cache", lambda _p, _name="", _tag="", _color="": None
+    )
+    monkeypatch.setattr(cockpit, "write_worktree_cost_cache", lambda _p: None)
+    monkeypatch.setattr(cockpit, "write_diff_comments_cache", lambda _p, _n: None)
+    monkeypatch.setattr(cockpit, "workspace_state", lambda: ({}, {}))
+    monkeypatch.setattr(cockpit, "republish_pr_caches_from_disk", lambda _b: None)
+    monkeypatch.setattr(cockpit.diff_comments, "pending_by_root", lambda _roots: {})
+
+    def _sweep(paths):
+        swept.append(list(paths))
+        return []
+
+    monkeypatch.setattr(cockpit, "drop_legacy_cwd_cells", _sweep)
+
+    state: dict = {"dry": dry}
+    cockpit._fast_tick(state)
+    cockpit._fast_tick(state)
+
+    assert swept == ([] if dry else [[wts[0].path]])

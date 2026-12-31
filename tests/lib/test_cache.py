@@ -332,7 +332,7 @@ def test_atomic_write_uses_a_fresh_tmp_per_write(cache_dir, monkeypatch):
     assert list(cache_dir.iterdir()) == [target]
 
 
-@pytest.mark.covers("cache.flat-dir-private~1")
+@pytest.mark.covers("cache.flat-dir-private~2")
 def test_atomic_write_never_follows_a_planted_tmp_link(cache_dir, tmp_path):
     victim = tmp_path / "victim"
     victim.write_text("keep")
@@ -345,7 +345,7 @@ def test_atomic_write_never_follows_a_planted_tmp_link(cache_dir, tmp_path):
     assert oct(target.stat().st_mode & 0o777) == oct(0o600)
 
 
-@pytest.mark.covers("cache.flat-dir-private~1")
+@pytest.mark.covers("cache.flat-dir-private~2")
 def test_flat_cache_dir_is_created_private_and_tightened(tmp_path, monkeypatch):
     flat = tmp_path / "flat"
     monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
@@ -356,7 +356,7 @@ def test_flat_cache_dir_is_created_private_and_tightened(tmp_path, monkeypatch):
     assert flat.stat().st_mode & 0o077 == 0
 
 
-@pytest.mark.covers("cache.flat-dir-private~1")
+@pytest.mark.covers("cache.flat-dir-private~2")
 def test_flat_cache_dir_refuses_a_symlink(tmp_path, monkeypatch):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -713,29 +713,9 @@ def test_write_pr_cache_without_worktree(tmp_path, monkeypatch):
 # ── reused-branch dedup (find_pr_payload / republish / prune) ──────────────
 #
 # A branch reused across PRs (old PR merged, new PR opened from the same head)
-# leaves two `{repo}__pr-{N}.json` files carrying the same `branch`. The flat
-# render cells are keyed by branch only, and `_iter_cache` glob order is
-# undefined — so the footer would otherwise show whichever number the
-# filesystem yielded first. These tests pin the deterministic winner.
-
-
-@pytest.fixture
-def json_cache(tmp_path, monkeypatch):
-    """Redirect both the per-PR JSON cache (COCKPIT_HOME/cache) and the flat
-    cache to tmpdirs; yield the JSON cache dir. Mirrors the reload pattern the
-    other COCKPIT_HOME tests use."""
-    import importlib
-
-    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
-    import cockpit.lib.config as cockpit_config
-
-    importlib.reload(cockpit_config)
-    importlib.reload(cache_mod)
-    cache_mod.CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    flat = tmp_path / "flat"
-    flat.mkdir()
-    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
-    return cache_mod.CACHE_DIR
+# leaves two `{repo}__pr-{N}.json` files carrying the same `branch`.
+# `_iter_cache` glob order is undefined, so without a rank the footer would
+# show whichever number the filesystem yielded first. These tests pin the deterministic winner.
 
 
 def _snapshot(json_dir: Path, repo: str, number: int, branch: str, **fields) -> Path:
@@ -771,6 +751,7 @@ def test_pr_payload_rank_orders_open_then_recency_then_number():
     assert rank(open_new) > rank(open_old)
 
 
+@pytest.mark.covers("cache.snapshot-rank~1")
 def test_find_pr_payload_prefers_open_over_merged(json_cache):
     # MERGED #91 and OPEN #126 share the branch; OPEN must win regardless of
     # which file the glob yields first.
@@ -781,6 +762,7 @@ def test_find_pr_payload_prefers_open_over_merged(json_cache):
     assert payload["number"] == 126
 
 
+@pytest.mark.covers("cache.snapshot-rank~1")
 def test_find_pr_payload_prefers_newer_when_same_state(json_cache):
     _snapshot(json_cache, "cockpit", 5, "khivi/side", updatedAt="2025-03-01")
     _snapshot(json_cache, "cockpit", 6, "khivi/side", updatedAt="2025-05-01")
@@ -809,6 +791,7 @@ def test_load_pr_payloads_by_branch_matches_find_pr_payload(json_cache):
         assert payload == cache_mod.find_pr_payload(branch, repo_name="cockpit")
 
 
+@pytest.mark.covers("cache.snapshot-rank~1")
 def test_republish_picks_winner_for_reused_branch(json_cache):
     _snapshot(json_cache, "cockpit", 91, "khivi/side", state="MERGED")
     _snapshot(json_cache, "cockpit", 126, "khivi/side", state="OPEN", review="APPROVED")
@@ -850,7 +833,7 @@ def test_republish_skips_a_pr_with_no_worktree(json_cache):
     assert served is not None and served["number"] == 5
 
 
-@pytest.mark.covers("cache.stale-stamp~1")
+@pytest.mark.covers("cache.stale-stamp~2")
 def test_republish_clears_a_stamp_the_worktree_has_left(json_cache):
     """A coworker's branch checked out in the primary checkout, then left: no
     worktree tracks it any more, so nothing rewrites its stamp, and the row on
@@ -862,7 +845,7 @@ def test_republish_clears_a_stamp_the_worktree_has_left(json_cache):
     assert cache_mod.cwd_cache("pr-title", _WT_PATH).read_text() == ""
 
 
-@pytest.mark.covers("cache.stale-stamp~1")
+@pytest.mark.covers("cache.stale-stamp~2")
 def test_republish_prefers_the_held_branch_over_a_higher_ranked_stale_stamp(
     json_cache,
 ):
@@ -872,13 +855,14 @@ def test_republish_prefers_the_held_branch_over_a_higher_ranked_stale_stamp(
     assert cache_mod.cwd_cache("pr-num", _WT_PATH).read_text() == "3"
 
 
+@pytest.mark.covers("cache.stale-stamp~2")
 def test_republish_trusts_the_stamp_of_an_unlisted_worktree(json_cache):
     _snapshot(json_cache, "cockpit", 7, "coworker/fix")
     cache_mod.republish_pr_caches_from_disk({})
     assert cache_mod.cwd_cache("pr-num", _WT_PATH).read_text() == "7"
 
 
-@pytest.mark.covers("cache.stale-stamp~1")
+@pytest.mark.covers("cache.stale-stamp~2")
 def test_find_pr_payload_for_cwd_skips_a_stamp_for_another_branch(json_cache):
     _snapshot(json_cache, "cockpit", 7, "coworker/fix")
     assert cache_mod.find_pr_payload_for_cwd(_WT_PATH, "main") is None
@@ -976,6 +960,7 @@ def test_write_pr_cache_defaults_other_author_empty(json_cache):
     assert cache_mod.write_pr_cache("testrepo", _pr())["author"] == ""
 
 
+@pytest.mark.covers("cache.reused-branch-clear~1")
 def test_clear_pr_flat_cells_empties_all_cells(cache_dir):
     cache_mod.write_worktree_pr_cache(
         _WT_PATH,
@@ -992,6 +977,7 @@ def test_clear_pr_flat_cells_empties_all_cells(cache_dir):
         assert (cache_dir / f"{stem}-{_KEY}").read_text() == ""
 
 
+@pytest.mark.covers("cache.reused-branch-clear~1")
 def test_republish_blanks_reused_branch(json_cache):
     # The lone snapshot for the branch is a reused-branch merge → all cells blank,
     # so an OS-tmpdir-wipe recovery never resurrects the merged state.
@@ -1004,6 +990,7 @@ def test_republish_blanks_reused_branch(json_cache):
     assert (flat / f"pr-state-{_KEY}").read_text() == ""
 
 
+@pytest.mark.covers("cache.reused-branch-clear~1")
 def test_republish_open_pr_wins_over_reused_merged_sibling(json_cache):
     # Reused merged #86 alongside a live OPEN #99 on the same branch: the OPEN
     # snapshot outranks the merged one, so the card shows the open PR, not blank.
@@ -1078,6 +1065,7 @@ def test_write_worktree_pr_cache_writes_and_clears_snoozed_cell(cache_dir):
 # ── restamp_pref: the TUI's `m`/`z` keypress lands without a `gh` round-trip ──
 
 
+@pytest.mark.covers("cache.restamp-pref~1")
 def test_restamp_pref_writes_the_cells_and_survives_a_republish(json_cache):
     """Both halves matter: the flat cells so the row repaints on the keypress,
     and the snapshot so the next fast tick's republish doesn't revert them."""
@@ -1095,6 +1083,7 @@ def test_restamp_pref_writes_the_cells_and_survives_a_republish(json_cache):
     assert (flat / f"pr-snoozed-{_KEY}").read_text() == "snoozed"
 
 
+@pytest.mark.covers("cache.restamp-pref~1")
 def test_restamp_pref_clears_both_fields_on_wake(json_cache):
     # A snooze supersedes a mute, so waking must clear the pair — leaving 🔇
     # behind would silence the row the wake just un-silenced.
@@ -1105,6 +1094,7 @@ def test_restamp_pref_clears_both_fields_on_wake(json_cache):
     assert (flat / f"pr-muted-{_KEY}").read_text() == ""
 
 
+@pytest.mark.covers("cache.restamp-pref~1")
 def test_restamp_pref_without_a_snapshot_is_a_noop(json_cache):
     # Nothing to stamp; the kicked cycle builds the snapshot.
     cache_mod.restamp_pref("cockpit", 7, _WT_PATH, NudgePref(snoozed=True))
@@ -1123,6 +1113,7 @@ def _read_tree(**labeled_dirs: Path) -> dict[str, bytes]:
 
 
 @pytest.mark.covers("nudge.restamp~1")
+@pytest.mark.covers("cache.restamp-pref~1")
 def test_restamp_pref_touches_only_its_own_cells(json_cache):
     """`restamp_pref` may touch PR #7's snapshot and that snapshot's own `pr-*`
     cells for one cwd, nothing else. A sibling PR, a second worktree, and
@@ -1343,7 +1334,7 @@ def test_cost_reporting_available_ignores_worktree_totals(cache_dir, tmp_path):
 # ── terminal-control sanitization (`strip_control` / `read_text`) ────────────
 
 
-@pytest.mark.covers("cache.strip-control~1")
+@pytest.mark.covers("cache.strip-control~2")
 def test_read_text_neutralizes_an_escape_sequence_in_a_cell(cache_dir, tmp_path):
     """Cell values are authored by whoever opened the PR. `read_text` is the one
     seam every renderer reads them through, so the escape must not survive it."""
@@ -1570,6 +1561,7 @@ def test_bare_name_snapshots_are_dropped_and_owner_ones_kept(json_cache):
     assert not old.exists() and new.exists()
 
 
+@pytest.mark.covers("cache.snapshot-rank~1")
 def test_pr_payload_rank_treats_a_junk_number_as_zero():
     assert cache_mod._pr_payload_rank({"state": "OPEN", "number": "x"}) == (1, "", 0)
 
@@ -1616,3 +1608,53 @@ def test_cost_reporting_available_skips_a_non_numeric_cell(cache_dir):
     assert cache_mod.cost_reporting_available() is False
     (cache_dir / "cost-bbb").write_text("1.50")
     assert cache_mod.cost_reporting_available() is True
+
+
+def _legacy_name(stem: str, wt: Path) -> str:
+    return f"{stem}-{str(wt.resolve()).replace('/', '-').lstrip('-')}"
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells(cache_dir, tmp_path):
+    wt, other = tmp_path / "wt", tmp_path / "other"
+    wt.mkdir()
+    other.mkdir()
+    old = cache_dir / _legacy_name("git-branch", wt)
+    old.write_text("x")
+    session = cache_dir / "model-session-1"
+    session.write_text("x")
+    unlisted = cache_dir / _legacy_name("git-branch", other)
+    unlisted.write_text("x")
+    current = cache_mod.cwd_cache("git-branch", wt)
+    current.write_text("x")
+    target = tmp_path / "target"
+    target.write_text("x")
+    link = cache_dir / _legacy_name("pr-number", wt)
+    link.symlink_to(target)
+    bare = cache_dir / _legacy_name("", wt)  # equals the suffix, no stem
+    bare.write_text("x")
+    subdir = cache_dir / _legacy_name("pr-dir", wt)
+    subdir.mkdir()
+
+    removed = cache_mod.drop_legacy_cwd_cells([wt])
+
+    assert removed == [old]
+    assert not old.exists()
+    assert all(p.exists() for p in (session, unlisted, current, bare, target, subdir))
+    assert link.is_symlink()
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells_spares_an_unkeyed_cell_a_root_worktree_matches(
+    cache_dir,
+):
+    unkeyed = cache_dir / "bg-tasks"
+    unkeyed.write_text("x")
+    assert cache_mod.drop_legacy_cwd_cells([Path("/tasks")]) == []
+    assert unkeyed.exists()
+
+
+@pytest.mark.covers("cache.legacy-cells~1")
+def test_drop_legacy_cwd_cells_missing_dir(cache_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", tmp_path / "nope")
+    assert cache_mod.drop_legacy_cwd_cells([tmp_path]) == []

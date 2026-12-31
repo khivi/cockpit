@@ -26,6 +26,7 @@ parsing JSON in every subprocess is too expensive.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -40,7 +41,7 @@ from .pills import ci_glyph as _ci_glyph
 from .pills import decide_pills
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from .gh import PR
     from .git import Worktree
@@ -615,7 +616,7 @@ def read_text(path: Path) -> str:
     trailing newline would come back as a visible U+FFFD.
     """
     try:
-        return strip_control(path.read_text().strip())
+        return strip_control(path.read_text(errors="replace").strip())
     except OSError:
         return ""
 
@@ -626,8 +627,11 @@ def session_cache(stem: str, sid: str | None) -> Path:
 
 
 def _cwd_key(cwd: os.PathLike[str] | str) -> str:
-    """Filesystem-safe slug for an absolute cwd: `/` → `-`, leading dash stripped."""
-    return str(Path(cwd).resolve()).replace("/", "-").lstrip("-")
+    """`<basename>-<sha256(path)[:12]>`: a hash is injective, bounded under
+    APFS's 255-byte cap and case-blind-safe, where an encoded path is none."""
+    full = str(Path(cwd).resolve())
+    digest = hashlib.sha256(full.encode()).hexdigest()[:12]
+    return f"{Path(full).name[:64]}-{digest}".lstrip("-")
 
 
 def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
@@ -644,7 +648,8 @@ def cwd_cache(stem: str, cwd: os.PathLike[str] | str) -> Path:
     last, and `z` on any of them snoozed a PR number belonging to a different
     repo. Every cell is keyed by the worktree path instead, which is unique by
     construction and is what each of the three renderers (TUI row, mod
-    footer, tooltip) already has in hand.
+    footer, tooltip) already has in hand. The path is unique; `_cwd_key` must
+    keep its slug unique too.
     """
     return _ensure_flat_cache_dir() / f"{stem}-{_cwd_key(cwd)}"
 
@@ -1116,6 +1121,32 @@ def clear_pr_flat_cells(cwd: os.PathLike[str] | str) -> None:
     """
     for stem in _PR_CELLS:
         atomic_write(cwd_cache(stem, cwd), "")
+
+
+def drop_legacy_cwd_cells(paths: Iterable[os.PathLike[str] | str]) -> list[Path]:
+    """Delete flat cells written under the pre-hash worktree key.
+
+    That key was `<resolved path with "/" -> "-", leading "-" stripped>`, and
+    a cell was `<stem>-<slug>`. Match by suffix, never glob: a path can hold
+    glob metacharacters. Symlinks and non-files are left alone. A one-segment
+    slug is skipped, or `/tasks` would take the unkeyed `bg-tasks` cell.
+    """
+    try:
+        names = list(FLAT_CACHE_DIR.iterdir())
+    except OSError:
+        return []
+    slugs = {str(Path(p).resolve()).replace("/", "-").lstrip("-") for p in paths}
+    suffixes = {"-" + s for s in slugs if "-" in s}
+    removed: list[Path] = []
+    for f in names:
+        if (
+            any(f.name.endswith(s) and len(f.name) > len(s) for s in suffixes)
+            and f.is_file()
+            and not f.is_symlink()
+        ):
+            f.unlink(missing_ok=True)
+            removed.append(f)
+    return removed
 
 
 def republish_pr_caches_from_disk(branch_by_cwd: Mapping[str, str]) -> None:

@@ -1,4 +1,4 @@
-"""Shared fixtures for tests/lib/: tmpdir-scoped FLAT_CACHE_DIR + clean GIT_ env."""
+"""Shared fixtures for tests/lib/: tmpdir-scoped cache dirs + clean GIT_ env."""
 
 from __future__ import annotations
 
@@ -17,6 +17,25 @@ def cache_dir(tmp_path, monkeypatch) -> Iterator[Path]:
     cdir.mkdir()
     monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", cdir)
     yield cdir
+
+
+@pytest.fixture
+def json_cache(tmp_path, monkeypatch):
+    """Redirect both the per-PR JSON cache (COCKPIT_HOME/cache) and the flat
+    cache to tmpdirs; yield the JSON cache dir. Mirrors the reload pattern the
+    other COCKPIT_HOME tests use."""
+    import importlib
+
+    monkeypatch.setenv("COCKPIT_HOME", str(tmp_path))
+    import cockpit.lib.config as cockpit_config
+
+    importlib.reload(cockpit_config)
+    importlib.reload(cache_mod)
+    cache_mod.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", flat)
+    return cache_mod.CACHE_DIR
 
 
 @pytest.fixture

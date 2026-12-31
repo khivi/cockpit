@@ -558,7 +558,7 @@ def stamped_subdir(cockpit_repo, tmp_path, monkeypatch):
     return root
 
 
-@pytest.mark.covers("cache.root-before-lookup~1")
+@pytest.mark.covers("cache.root-before-lookup~2")
 def test_snooze_from_a_subdirectory_arms_from_the_worktree_snapshot(stamped_subdir):
     with (
         patch.object(
@@ -577,7 +577,7 @@ def test_snooze_from_a_subdirectory_arms_from_the_worktree_snapshot(stamped_subd
     assert restamp_pref.call_args[0][2] == stamped_subdir
 
 
-@pytest.mark.covers("cache.root-before-lookup~1")
+@pytest.mark.covers("cache.root-before-lookup~2")
 def test_wake_from_a_subdirectory_restamps_the_worktree_root(stamped_subdir):
     with (
         patch.object(
