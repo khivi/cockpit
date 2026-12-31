@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.1.1](https://github.com/khivi/cockpit/compare/v7.1.0...v7.1.1) (2026-12-31)
+
+
+### Performance Improvements
+
+* **tui:** read PR payloads once per repo per refresh ([#778](https://github.com/khivi/cockpit/issues/778)) ([a347e0d](https://github.com/khivi/cockpit/commit/a347e0d49e4a78880e7e50ca9341b0940cee25dc))
+
 ## [7.1.0](https://github.com/khivi/cockpit/compare/v7.0.0...v7.1.0) (2026-12-30)
 
 
