@@ -1167,7 +1167,8 @@ def _ticket_status_tooltip(payload: dict | None, provider: str) -> str | None:
         tid = ticket_display(t, provider, missing="?")
         state = t.get("state")
         parts.append(f"{tid}: {state}" if state else f"{tid}: state unavailable")
-    return "; ".join(parts)
+    # Payload text reaches no `read_text`, so it is sanitized here, as in `_ticket_ids`.
+    return strip_control("; ".join(parts))
 
 
 def row_tooltips(
@@ -1574,6 +1575,9 @@ class WorktreeTable(DataTable):
         parked = hidden_repos or set()
         open_snoozed = expanded_snoozed or set()
         saved = self.cursor_row
+        # Step off a header only on the first fill: on later ticks a cursor on a
+        # header is the user's choice (`a` there asks the whole repo).
+        first_fill = self.row_count == 0
         self.clear()
         # Textual's auto columns only grow, and `clear()` keeps them: without
         # this, a value seen once (or a row now folded) widens its column forever.
@@ -1675,7 +1679,10 @@ class WorktreeTable(DataTable):
             # the cursor is off every header or the rows run out.
             key = self._current_row_key()
             while (
-                key and key.startswith(HEADER_KEY_PREFIX) and target + 1 < hidden_start
+                first_fill
+                and key
+                and key.startswith(HEADER_KEY_PREFIX)
+                and target + 1 < hidden_start
             ):
                 target += 1
                 self.move_cursor(row=target)

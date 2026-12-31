@@ -4482,6 +4482,7 @@ async def test_dismissing_the_inbox_starts_nothing(monkeypatch):
     assert launched == []
 
 
+@pytest.mark.covers("dry.row-keys~1")
 async def test_starting_a_ticket_refuses_under_dry(monkeypatch):
     app = CockpitApp(
         slow_tick=lambda *a, **k: None,

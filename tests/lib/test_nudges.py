@@ -356,3 +356,19 @@ def test_owner_keyed_pref_adopts_a_bare_name_pref_without_removing_it(nudges):
     assert nudges.load_pref(key_a).muted is False
     assert nudges.load_pref(key_b).muted is True  # still adopts the old file
     assert bare.exists()
+
+
+def test_a_failed_save_leaves_the_old_pref_whole(nudges, monkeypatch):
+    # A torn pref reads back as defaults, and `record_nudge` would save them over
+    # a mute. The atomic write keeps the old file whole.
+    key = K(nudges, 7)
+    nudges.save_pref(key, nudges.NudgePref(muted=True, reason="busy"))
+
+    def boom(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError):
+        nudges.save_pref(key, nudges.NudgePref())
+    assert nudges.load_pref(key).muted is True
+    assert list(nudges.NUDGE_DIR.glob("*.tmp.*")) == []

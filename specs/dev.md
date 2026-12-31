@@ -39,6 +39,9 @@
   `TMPDIR` and `COCKPIT_RUNTIME_DIR` inside the sandbox. Its
   `CLAUDE_CODE_PLUGIN_DIRS` keeps the other mods and swaps in only this
   worktree's cockpit mod.
+- [dry.row-keys~1] Given `watch --dry`, a TUI action that reaches outside
+  cockpit shows one warning and calls nothing. These actions are `f`, Enter
+  and double-click on a row, `a`, `A`, `h`, `n`, and starting a ticket.
 - [dry.surfaces~1] Given a dry fast tick, no live cmux call is made. The
   rename and recolour passes stay home. The local disk republish still runs.
 - [dry.threading~1] `_build_state(dry)` reaches `cycle_all`'s `dry` kwarg for

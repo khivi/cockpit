@@ -35,6 +35,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import config
 from .config import CACHE_DIR
 
 NUDGE_DIR = CACHE_DIR / "nudges"
@@ -184,7 +185,9 @@ def load_pref(key: str, *, now: float | None = None) -> NudgePref:
 
 def save_pref(key: str, pref: NudgePref) -> None:
     NUDGE_DIR.mkdir(parents=True, exist_ok=True)
-    _pref_path(key).write_text(json.dumps(pref.to_json(), indent=2) + "\n")
+    config._atomic_write_text(
+        _pref_path(key), json.dumps(pref.to_json(), indent=2) + "\n"
+    )
 
 
 def delete_pref(key: str) -> bool:

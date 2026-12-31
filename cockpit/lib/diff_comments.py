@@ -52,6 +52,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import config
 from .cache import strip_control
 from .config import COCKPIT_RUNTIME_DIR
 
@@ -167,6 +168,8 @@ def mark_delivered(ids) -> None:
         return
     try:
         DELIVERED.parent.mkdir(parents=True, exist_ok=True)
-        DELIVERED.write_text(json.dumps(sorted(_delivered() | set(ids))))
+        config._atomic_write_text(
+            DELIVERED, json.dumps(sorted(_delivered() | set(ids)))
+        )
     except OSError:
         pass

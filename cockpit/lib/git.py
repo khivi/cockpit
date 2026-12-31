@@ -430,7 +430,7 @@ def worktrees(
     def _stats(w: Worktree) -> tuple[int, int]:
         return count_dirty(w.path), count_unlanded(w.path, w.branch)
 
-    with ThreadPoolExecutor(max_workers=max(1, len(wts))) as ex:
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(wts)))) as ex:
         for wt, (d, u) in zip(wts, ex.map(_stats, wts), strict=False):
             wt.dirty_count, wt.unlanded = d, u
     return wts

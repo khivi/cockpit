@@ -93,8 +93,7 @@ def register_cwd(use_worktree: bool = True) -> dict:
     if not use_worktree:
         entry["use_worktree"] = False
     repos.append(entry)
-    with config.CONFIG_PATH.open("w") as f:
-        json.dump(cfg, f, indent=2)
+    config._atomic_write_text(config.CONFIG_PATH, json.dumps(cfg, indent=2) + "\n")
     print(
         f"added repo: {name} at {repo} (prefix={entry['branch_prefix']}, base={base})"
     )
