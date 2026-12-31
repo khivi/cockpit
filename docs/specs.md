@@ -24,8 +24,18 @@ Bullets flow spec → test. Write the bullet first and let CI demand the test:
 
 1. Add `- [<id>~1] Given …, when …, then …` to the right `specs/*.md`.
 2. Run `pytest tests/test_invariant_coverage.py`. It fails — nothing claims it.
-3. Write the test. Decorate it `@pytest.mark.covers("<id>~1")`.
-4. Re-run. Green.
+3. **Test run.** A fresh agent writes the test from the bullet and the public
+   signatures only, with no function bodies and no existing tests. Decorate it
+   `@pytest.mark.covers("<id>~1")`. Commit it red if the behavior is new.
+4. **Implementation run.** A second agent makes it pass. It reads the test and
+   must not edit it. If it believes the test is wrong, it stops and says so.
+5. Re-run. Green.
+
+Steps 3 and 4 stay separate runs even for a small change. One agent doing both
+writes tests that share the code's assumptions, and those cannot fail.
+
+The direction never reverses. A test that asserts something no bullet says does
+not earn a bullet from its author. Propose it, and let a human add it.
 
 Ids are `<subject>.<aspect>` — `folds.born-collapsed`, `spawn.adopt-grace`.
 Group them under the `##` heading that matches the subject; the file is read
@@ -92,8 +102,9 @@ both adopt paths refuse a young worktree. None proves the bullet alone.
 - **Different claim** → bump `~<rev>`. Every test still on the old revision now
   fails, which is the point: each one gets re-read against the new claim before
   its marker moves.
-- **Nothing runnable can assert it** → `(untested: <reason>)`, and bump
-  `WAIVED_COUNT` in the gate in the same edit. Never a drive-by.
+- **Nothing runnable can assert it** → `(untested: <reason>)`, and raise that
+  file's entry in `WAIVED_PER_FILE` in the gate in the same edit. Never a
+  drive-by. Retiring a waiver lowers the pin, or the gate fails.
 
 ## Auditing
 
