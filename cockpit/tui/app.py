@@ -1921,6 +1921,8 @@ class CockpitApp(App[None]):
         # Enter / double-click focuses the row's workspace (same as `f`); the
         # table raises FocusRequest only for those, so single-click never yanks
         # cmux focus.
+        if self._blocked_by_dry("focus/spawn"):
+            return
         self._focus_worktree(event.path)
 
     def on_worktree_table_new_request(self, event: WorktreeTable.NewRequest) -> None:

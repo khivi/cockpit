@@ -48,6 +48,7 @@ from cockpit.tui.widgets.worktree_table import (
     ICON_PR_REVIEW,
     ROW_INDENT,
     SNOOZED_CAP,
+    Inventory,
     WorktreeTable,
     _comments_cell,
     _header_cells,
@@ -1858,3 +1859,65 @@ def test_locked_worktree_label_carries_lock_glyph():
     assert _display_label(wt) == "feat"
     wt.locked = True
     assert _display_label(wt) == "🔒 feat"
+
+
+def test_ticket_state_tooltip_strips_control_characters(cache_dir, monkeypatch):
+    # The state name is tracker-authored and never passes `read_text`, so an ESC
+    # in it could open its own OSC 8 link inside the hover text.
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.find_pr_payload",
+        lambda branch, repo: {
+            "ticket": {
+                "tickets": [{"id": "PE-1", "state": "\x1b]8;;http://evil\x1b\\Done"}]
+            }
+        },
+    )
+    tips = row_tooltips(_wt(), "r", "linear", show_tickets=True)
+    tip = tips[_col(_STATUS_ICON, show_tickets=True)]
+    assert "\x1b" not in tip
+    assert tip.startswith("PE-1: ") and tip.endswith("Done")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_keeps_the_cursor_on_a_chosen_header(cache_dir):
+    # The step-off-header hop is for the first render only. On later ticks a
+    # cursor on a header is the user's pick, and `a` there asks the whole repo.
+    a, b = _wt(path="hdr-a", branch="khivi/a"), _wt(path="hdr-b", branch="khivi/b")
+    inventory: Inventory = [
+        ("A", "A", None, "none", [a]),
+        ("B", "B", None, "none", [b]),
+    ]
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory(inventory)
+        await pilot.pause()
+        assert table.current_path() == str(a.path)
+        table.move_cursor(row=2)  # B's header, not row 0
+        table.update_inventory(inventory)
+        await pilot.pause()
+        assert table.cursor_row == 2
+        assert table.current_path() is None
+
+
+@pytest.mark.asyncio
+async def test_rows_shifting_onto_a_header_still_step_off(cache_dir):
+    # The cursor sat on a worktree row. A new repo above pushes a header under
+    # its index; that header was never chosen, so the cursor steps off it.
+    a, b = _wt(path="sh-a", branch="khivi/a"), _wt(path="sh-b", branch="khivi/b")
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        first: Inventory = [("A", "A", None, "none", [a])]
+        table.update_inventory(first)
+        await pilot.pause()
+        assert table.cursor_row == 1 and table.current_path() == str(a.path)
+        # Row 1 is now B's header: [hdr(Z), hdr(B), b, hdr(A), a].
+        shifted: Inventory = [
+            ("Z", "Z", None, "none", []),
+            ("B", "B", None, "none", [b]),
+            ("A", "A", None, "none", [a]),
+        ]
+        table.update_inventory(shifted)
+        await pilot.pause()
+        assert table.current_path() == str(b.path)

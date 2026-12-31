@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 
+from . import config
 from .config import COCKPIT_HOME
 
 HIDDEN_PATH = COCKPIT_HOME / "hidden-repos.json"
@@ -52,5 +53,5 @@ def toggle_hidden(repo_path: str | Path) -> bool:
     now_hidden = key not in hidden
     hidden.symmetric_difference_update({key})
     HIDDEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-    HIDDEN_PATH.write_text(json.dumps(sorted(hidden), indent=2) + "\n")
+    config._atomic_write_text(HIDDEN_PATH, json.dumps(sorted(hidden), indent=2) + "\n")
     return now_hidden

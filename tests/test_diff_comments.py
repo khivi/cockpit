@@ -231,3 +231,16 @@ def test_pending_delegates_to_pending_by_root_with_the_same_semantics(_store, tm
     diff_comments.mark_delivered(["c1"])
 
     assert [c.id for c in diff_comments.pending([wt, repo])] == ["c2"]
+
+
+def test_a_failed_ledger_write_keeps_earlier_ids(monkeypatch):
+    # A torn ledger reads as "nothing delivered", so `a` would re-send old notes.
+    diff_comments.DELIVERED.write_text(json.dumps(["old"]))
+
+    def boom(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    diff_comments.mark_delivered(["new"])  # never raises
+    assert json.loads(diff_comments.DELIVERED.read_text()) == ["old"]
+    assert list(diff_comments.DELIVERED.parent.glob("*.tmp.*")) == []

@@ -1963,3 +1963,22 @@ def test_fetch_missing_commit_pulls_a_head_only_origin_holds(cockpit_repo) -> No
     fetch_missing_commit(repo, merge_head)
 
     assert head_contained_in(repo, merge_head) is True
+
+
+@pytest.mark.parametrize(("n", "workers"), [(0, 1), (3, 3), (20, 8)])
+def test_worktree_stats_fan_out_is_capped(monkeypatch, tmp_path, n, workers):
+    # Each worker forks two git processes, so one per worktree is unbounded.
+    seen: list[int] = []
+    real = gitlib.ThreadPoolExecutor
+
+    def spy(max_workers):
+        seen.append(max_workers)
+        return real(max_workers=max_workers)
+
+    wts = [Worktree(path=tmp_path / str(i), branch=f"b{i}") for i in range(n)]
+    monkeypatch.setattr(gitlib, "ThreadPoolExecutor", spy)
+    monkeypatch.setattr(gitlib, "worktrees_basic", lambda *a, **k: wts)
+    monkeypatch.setattr(gitlib, "count_dirty", lambda p: 0)
+    monkeypatch.setattr(gitlib, "count_unlanded", lambda p, b: 0)
+    assert gitlib.worktrees(tmp_path) == wts
+    assert seen == [workers]

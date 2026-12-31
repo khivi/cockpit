@@ -142,3 +142,24 @@ def test_register_cwd_non_git_raises(tmp_path, monkeypatch):
     monkeypatch.chdir(plain)
     with pytest.raises(RuntimeError, match="not in a git repo"):
         register_cwd(use_worktree=False)
+
+
+def test_a_failed_register_leaves_config_whole(fresh_repo, monkeypatch):
+    _, home = fresh_repo
+    cfg = home / "config.json"
+    cfg.write_text('{"repos": []}\n')
+
+    def boom(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError):
+        register_cwd(use_worktree=False)
+    assert cfg.read_text() == '{"repos": []}\n'
+    assert list(home.glob("*.tmp.*")) == []
+
+
+def test_register_writes_a_trailing_newline(fresh_repo):
+    _, home = fresh_repo
+    register_cwd(use_worktree=False)
+    assert (home / "config.json").read_text().endswith("}\n")

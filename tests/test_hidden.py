@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import cockpit.lib.hidden as hidden_mod
 from cockpit.lib.hidden import is_hidden, load_hidden, toggle_hidden
 
@@ -68,3 +70,18 @@ def test_garbage_file_fails_open(tmp_path):
     # Right JSON, wrong shape.
     hidden_mod.HIDDEN_PATH.write_text(json.dumps({"repos": []}))
     assert load_hidden() == set()
+
+
+def test_a_failed_toggle_leaves_the_old_file_whole(monkeypatch):
+    # A torn file reads as "nothing hidden", and the next toggle would save that.
+    # The atomic write keeps the old file whole until the new one is complete.
+    hidden_mod.HIDDEN_PATH.write_text(json.dumps(["/a", "/b"]))
+
+    def boom(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError):
+        toggle_hidden("/c")
+    assert json.loads(hidden_mod.HIDDEN_PATH.read_text()) == ["/a", "/b"]
+    assert list(hidden_mod.HIDDEN_PATH.parent.glob("*.tmp.*")) == []

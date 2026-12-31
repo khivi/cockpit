@@ -121,9 +121,12 @@ and the rationale behind each rule.
 
 ## Atomic writes
 
-- [config.tmp-suffix~1] Given two processes that atomically write the same
-  config path, each temp file's name carries its own `os.getpid()`. The loser
-  never lands its whole content under the winner's name.
+- [config.tmp-suffix~2] Given two processes or two threads that atomically
+  write the same config path, each temp file's name carries its own
+  `os.getpid()` and thread id. The loser never lands its whole content under
+  the winner's name.
+- [config.write-through-link~1] Given a symlinked target, the atomic write
+  updates the file the link points to. The link stays a link.
 - [config.write-funnel~1] Every config write lands through the one pid-scoped
   writer. No call site reintroduces a fixed temp suffix. Asserted
   structurally: `os.replace` is called in exactly one function under
