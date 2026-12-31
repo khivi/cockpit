@@ -261,9 +261,15 @@ def is_cockpit_anchor(ref: str, cwds: Mapping[str, Path]) -> bool:
     return cwd is not None and cwd.resolve() == fold_anchor_cwd().resolve()
 
 
-def _anchor_dir() -> Path:
+def _anchor_dir() -> Path | None:
+    """`fold_anchor_cwd`, created on demand; None, with a warning, when it can't
+    be. An anchor spawned anywhere else would fail `is_cockpit_anchor`."""
     d = fold_anchor_cwd()
-    d.mkdir(parents=True, exist_ok=True)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"  warn: not creating a fold, {d} unusable: {e}", file=sys.stderr)
+        return None
     return d
 
 
@@ -366,7 +372,8 @@ def create_workspace_group(
 
     Returns the created group, or None if anything failed.
     """
-    if not refs:
+    anchor_dir = _anchor_dir()
+    if not refs or anchor_dir is None:
         return None
     # cmux prepends each `--from` entry, so pass them reversed to land the
     # caller's first ref (a stack's tip) at the top of the fold.
@@ -376,7 +383,7 @@ def create_workspace_group(
         "--name",
         name,
         "--cwd",
-        str(_anchor_dir()),
+        str(anchor_dir),
         "--from",
         ",".join(reversed(refs)),
         "--json",
@@ -429,7 +436,12 @@ def _durable_anchor(
     `_reap_workspace_orphans`, `close_gone_cwd_workspaces` and
     `_dedupe_workspaces`.
     """
-    anchor = spawn_workspace(name, _anchor_dir(), ANCHOR_KEEPALIVE_COMMAND)
+    anchor_dir = _anchor_dir()
+    anchor = (
+        None
+        if anchor_dir is None
+        else spawn_workspace(name, anchor_dir, ANCHOR_KEEPALIVE_COMMAND)
+    )
     if anchor is None:
         return group
     cmux(

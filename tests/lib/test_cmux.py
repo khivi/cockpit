@@ -1656,6 +1656,26 @@ def test_create_workspace_group_keeps_a_dedicated_workspace_as_the_header():
     assert {"workspace:1", "workspace:2"} <= set(group.members)
 
 
+def test_create_workspace_group_skips_the_fold_when_the_anchor_dir_is_unusable(
+    tmp_path, capsys
+):
+    # An anchor spawned outside `fold_anchor_cwd` would never match
+    # `is_cockpit_anchor`, so it would strand on dissolve: build no fold at all.
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    fake = _FakeCmux()
+
+    with (
+        patch("cockpit.lib.cmux.cmux", side_effect=fake),
+        patch.object(cmux_mod, "fold_anchor_cwd", return_value=blocker / "anchor"),
+    ):
+        group = create_workspace_group("auth (2)", ["workspace:1", "workspace:2"])
+
+    assert group is None
+    assert fake.calls == []
+    assert "not creating a fold" in capsys.readouterr().err
+
+
 def test_create_workspace_group_spawns_the_anchor_outside_every_repo():
     # An anchor sitting inside a registered repo would be reaped as an orphan
     # workspace (`_reap_workspace_orphans`), taking the group down with it.
