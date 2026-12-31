@@ -9,6 +9,7 @@ distinguishable answers on the way to the report.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -280,6 +281,75 @@ def test_the_check_writes_nothing():
     text = Path(ticket_check.__file__ or "").read_text()
     for banned in ("write_", "save_", "_atomic_write_text", "subprocess"):
         assert banned not in text
+
+
+class _RecordingProvider:
+    """Raises on any attribute outside the read-only surface the check may use."""
+
+    ALLOWED = frozenset(
+        {"name", "credential_envs", "inbox_scopes", "whoami", "verify_scopes"}
+    )
+
+    def __init__(self) -> None:
+        self.touched: set[str] = set()
+
+    def __getattr__(self, attr):
+        if attr not in self.ALLOWED:
+            raise AssertionError(f"check touched provider.{attr}")
+        self.touched.add(attr)
+        if attr == "name":
+            return "linear"
+        answers = {
+            "inbox_scopes": ["SCOPE"],
+            "verify_scopes": ["SCOPE"],
+            "credential_envs": [],
+            "whoami": "me",
+        }
+        return lambda *a, **k: answers[attr]
+
+
+@pytest.mark.covers("ticket-check.read-only~1")
+def test_the_check_leaves_every_state_dir_and_the_tracker_untouched(
+    tmp_path, monkeypatch
+):
+    """Behavioural: snapshot every file under the home, runtime and temp dirs,
+    run the check, and require byte-identical trees and a read-only provider."""
+    import tempfile
+
+    home, runtime, tmp = (tmp_path / d for d in ("home", "runtime", "tmp"))
+    for d in (home, runtime, tmp):
+        d.mkdir()
+    monkeypatch.setenv("COCKPIT_HOME", str(home))
+    monkeypatch.setenv("COCKPIT_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("TMPDIR", str(tmp))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    cfg = _cfg(_repo("widgets", org="acme"), _repo("gadgets", org="acme"))
+    (home / "config.json").write_text(json.dumps(cfg))
+
+    def snapshot() -> dict[str, bytes]:
+        return {
+            str(f): f.read_bytes()
+            for d in (home, runtime, tmp)
+            for f in d.rglob("*")
+            if f.is_file()
+        }
+
+    prov = _RecordingProvider()
+    monkeypatch.setattr(ticket_check, "provider_for", lambda c, r: prov)
+    monkeypatch.setattr(
+        ticket_check,
+        "ticket_mcp_server",
+        lambda c, r: "tracker" if r["name"] == "widgets" else "",
+    )
+    monkeypatch.setattr(
+        ticket_check, "list_mcp_servers", lambda repo_dir: {"tracker": "connected"}
+    )
+    before = snapshot()
+    assert before  # the seeded config is in scope, so an empty diff means something
+    checks = check_bucket(cfg, "acme")
+    assert [c.repo for c in checks] == ["widgets", "gadgets"]
+    assert snapshot() == before
+    assert prov.touched == _RecordingProvider.ALLOWED
 
 
 def test_an_unnamed_repo_falls_back_to_its_path_basename(monkeypatch):

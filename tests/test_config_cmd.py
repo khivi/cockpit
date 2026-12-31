@@ -277,14 +277,40 @@ def test_tickets_never_prints_a_credential_value(monkeypatch, capsys):
     assert sentinel not in out
 
 
+@pytest.mark.covers("tickets.config-verb~1")
+def test_tickets_flags_an_unset_credential_var_by_name(monkeypatch, capsys):
+    monkeypatch.delenv("LINEAR_TEST_TOKEN", raising=False)
+    cfg = {
+        "repos": [
+            {
+                "name": "svc-auth",
+                "path": "/a",
+                "tickets": {
+                    "provider": "linear",
+                    "keys": ["ACME"],
+                    "token_env": "LINEAR_TEST_TOKEN",
+                },
+            }
+        ]
+    }
+    _write_cfg(cfg)
+    assert config_cmd.main(["tickets", "--repo", "svc-auth"]) == 0
+    out = capsys.readouterr().out
+    assert "LINEAR_TEST_TOKEN: unset" in out
+    assert "LINEAR_TEST_TOKEN: set" not in out
+
+
 @pytest.mark.covers("tickets.config-cwd~1")
 def test_tickets_defaults_to_the_cwd_repo(monkeypatch, capsys):
     _write_cfg(_acme_cfg())
+    # The second repo, so code that ignores discover_repo and takes repos[0] fails.
     monkeypatch.setattr(
-        config_cmd, "discover_repo", lambda: config_mod.load_config()["repos"][0]
+        config_cmd, "discover_repo", lambda: config_mod.load_config()["repos"][1]
     )
     assert config_cmd.main(["tickets"]) == 0
-    assert "repo: svc-auth" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "repo: svc-web" in out
+    assert "repo: svc-auth" not in out
 
 
 @pytest.mark.covers("tickets.config-cwd~1")
@@ -296,9 +322,11 @@ def test_tickets_outside_a_configured_repo_exits_2_and_lists_repos(monkeypatch, 
     _write_cfg(_acme_cfg())
     monkeypatch.setattr(config_cmd, "discover_repo", lambda: None)
     assert config_cmd.main(["tickets"]) == 2
-    err = capsys.readouterr().err
-    assert "not inside a configured repo" in err
-    assert "svc-auth" in err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "provider: none" not in captured.out
+    assert "not inside a configured repo" in captured.err
+    assert "svc-auth" in captured.err
 
 
 def test_tickets_unknown_repo_exits_2_naming_the_verb(capsys):

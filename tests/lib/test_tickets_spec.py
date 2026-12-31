@@ -102,11 +102,12 @@ def test_credential_envs_in_stripper_set_with_custom_names():
             {"name": "c", "org": "acme"},
         ],
     }
+    repos: list[dict] = cfg["repos"]  # type: ignore[assignment]
     names = config.credential_env_names(cfg)
     assert {"G_LIN", "ORG_KEY", "ORG_TOK", "REPO_JIRA", "REPO_KEY", "REPO_TOK"} <= names
     for prov, repo, expect in [
-        (tickets.JIRA, cfg["repos"][0], ["REPO_JIRA"]),
-        (tickets.TRELLO, cfg["repos"][1], ["REPO_KEY", "REPO_TOK"]),
+        (tickets.JIRA, repos[0], ["REPO_JIRA"]),
+        (tickets.TRELLO, repos[1], ["REPO_KEY", "REPO_TOK"]),
         (tickets.LINEAR, None, ["G_LIN"]),
     ]:
         declared = prov.credential_envs(cfg, repo)

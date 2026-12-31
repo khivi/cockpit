@@ -1388,6 +1388,33 @@ def test_load_config_merges_org_defaults(tmp_path, monkeypatch):
     config_mod.reset_config_cache()
 
 
+@pytest.mark.covers("orgs.not-persisted~1")
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda: config_mod.save_config_value("autoclose_age_days", 7),
+        lambda: config_mod.save_tui_theme("nord"),
+    ],
+    ids=["save_config_value", "save_tui_theme"],
+)
+def test_config_writers_never_persist_org_inherited_values(
+    tmp_path, monkeypatch, write
+):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(_acme_cfg()))
+    monkeypatch.setattr(config_mod, "CONFIG_PATH", path)
+    monkeypatch.setattr(config_mod, "ensure_state_dirs", lambda: None)
+    config_mod.reset_config_cache()
+    # The merged view shows the inherited values...
+    assert config_mod.load_config()["repos"][0]["sidebar_color"] == "Magenta"
+    write()  # ...then a real writer persists config.json.
+    disk = json.loads(path.read_text())
+    assert disk["repos"][0] == {"name": "svc-auth", "path": "/a", "org": "acme"}
+    assert disk["repos"][2] == {"name": "solo", "path": "/c"}
+    assert disk["orgs"] == _acme_cfg()["orgs"]
+    config_mod.reset_config_cache()
+
+
 def test_repos_grouped_by_org_clumps_members_at_the_first_members_position():
     cfg = {
         "repos": [

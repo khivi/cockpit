@@ -37,6 +37,9 @@
 - [tickets.spawn-env-strip~1] Given ticket credentials named on repo, org and
   global blocks, `_bg_spawn_pr` launches its child with none of them set. Every
   other variable reaches the child.
+- [tickets.session-env-strip~1] Every claude session launch strips every
+  `credential_env_names` variable. Asserted structurally: each launch call's
+  `strip_env` comes from `credential_env_names`.
 - [tickets.identity-cache-secret~1] Given two orgs whose credentials resolve to
   different secrets, the viewer-id cache keeps one entry per secret. One org
   never reads the other's viewer id.

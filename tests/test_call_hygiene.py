@@ -281,6 +281,63 @@ def test_banned_substring_absent(target: Path, needle: str, why: str) -> None:
     assert not offenders, f"{why}\nfound {needle!r} in: {offenders}"
 
 
+_TICKETS_SCREEN = COCKPIT_ROOT / "tui" / "widgets" / "tickets_screen.py"
+_TICKETS_SCREEN_PKG = "cockpit.tui.widgets"
+_NETWORK_MODULES = ("subprocess", "urllib", "http", "socket", "requests")
+_TRACKER_MODULES = tuple(
+    f"cockpit.lib.{m}"
+    for m in (
+        "tickets",
+        "gh",
+        "linear",
+        "jira",
+        "trello",
+        "github_issues",
+        "mcp",
+        "config",
+    )
+)
+_ROUTING_NAMES = {
+    "route_ticket_repos",
+    "narrow_repos",
+    "find_repos_by_ticket_key",
+    "load_config",
+}
+
+
+def _absolute_imports(tree: ast.AST, package: str) -> set[str]:
+    """Every dotted module an import could bind, relative ones resolved
+    against `package` (`from ...lib.tickets import x` -> cockpit.lib.tickets.x)."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                anchor = package.split(".")[: len(package.split(".")) - node.level + 1]
+                base = ".".join([*anchor, *([base] if base else [])])
+            out.add(base)
+            out.update(f"{base}.{a.name}" for a in node.names)
+    return out
+
+
+@pytest.mark.covers("ticket-inbox.screen~1")
+def test_tickets_screen_reaches_no_network_or_tracker() -> None:
+    """Opening the inbox reaches no network: the screen imports nothing that
+    can shell out, open a socket or talk to a tracker, and names none of the
+    routing entry points. The app hands the markers in."""
+    tree = _parse(_TICKETS_SCREEN)
+    banned = (*_NETWORK_MODULES, *_TRACKER_MODULES)
+    bad_imports = sorted(
+        m
+        for m in _absolute_imports(tree, _TICKETS_SCREEN_PKG)
+        if any(m == b or m.startswith(b + ".") for b in banned)
+    )
+    assert not bad_imports, f"tickets_screen.py imports {bad_imports}"
+    assert not (_referenced_names(tree) & _ROUTING_NAMES)
+
+
 # ── cache.renderer-readonly ──────────────────────────────
 
 
@@ -554,3 +611,58 @@ def test_update_stale_branches_never_shells_a_local_rebase_or_force_push() -> No
     assert (
         not offenders
     ), f"update-stale path shells a local rebase or force-push: {offenders}"
+
+
+# ── tickets.session-env-strip ────────────────────────────
+
+
+def _strip_env_value_ok(value: ast.expr, fn: ast.AST | None) -> str | None:
+    """'source' for credential_env_names(...), 'passthrough' for the enclosing
+    function's own `strip_env` parameter, else None."""
+    if isinstance(value, ast.Call):
+        f = value.func
+        name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)
+        return "source" if name == "credential_env_names" else None
+    declared = isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef) and any(
+        a.arg == "strip_env"
+        for a in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)
+    )
+    if not declared:
+        return None
+    if isinstance(value, ast.Name) and value.id == "strip_env":
+        return "passthrough"
+    if isinstance(value, ast.List | ast.Tuple) and value.elts:
+        first = value.elts[0]
+        if (
+            isinstance(first, ast.Starred)
+            and isinstance(first.value, ast.Name)
+            and first.value.id == "strip_env"
+        ):
+            return "passthrough"
+    return None
+
+
+@pytest.mark.covers("tickets.session-env-strip~1")
+def test_every_session_launch_strips_credential_env_names() -> None:
+    bad: list[str] = []
+    counts = {"source": 0, "passthrough": 0}
+    for path in sorted(COCKPIT_ROOT.rglob("*.py")):
+        tree = _parse(path)
+        enclosing: dict[ast.AST, ast.AST | None] = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+                for child in ast.walk(fn):
+                    enclosing[child] = fn  # innermost wins: walk is outer-first
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for kw in node.keywords:
+                if kw.arg != "strip_env":
+                    continue
+                kind = _strip_env_value_ok(kw.value, enclosing.get(node))
+                if kind:
+                    counts[kind] += 1
+                else:
+                    bad.append(f"{path.relative_to(REPO_ROOT)}:{kw.value.lineno}")
+    assert not bad, f"strip_env not from credential_env_names: {bad}"
+    assert counts["source"] >= 6, counts

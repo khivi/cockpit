@@ -1666,16 +1666,26 @@ def test_spawn_never_shells_out_to_claude_mcp_list(spawn_main, cockpit_repo):
     assert not hasattr(linear_mod, "linear_mcp_available")
 
     calls: list[list[str]] = []
-    real_run = subprocess.run
 
-    def _spy(cmd, *a, **kw):
-        if isinstance(cmd, list | tuple):
-            calls.append(list(cmd))
-        return real_run(cmd, *a, **kw)
+    def _recording(real):
+        # Records argv from every entry point, then delegates to whatever was
+        # installed before (conftest's Popen guard, or the real function).
+        def _spy(cmd, *a, **kw):
+            if isinstance(cmd, list | tuple):
+                calls.append(list(cmd))
+            return real(cmd, *a, **kw)
 
-    with patch("subprocess.run", _spy):
+        return _spy
+
+    with (
+        patch("subprocess.run", _recording(subprocess.run)),
+        patch("subprocess.Popen", _recording(subprocess.Popen)),
+        patch("subprocess.check_output", _recording(subprocess.check_output)),
+        patch("subprocess.check_call", _recording(subprocess.check_call)),
+    ):
         assert spawn_main(["PE-1234", "--repo", "testrepo"])[0] == 0
     assert not [c for c in calls if c[:1] == ["claude"]], calls
+    assert not [c for c in calls if "mcp" in c], calls
     # A no-`claude` assertion passes trivially if the spy sees nothing at all,
     # so pin that it observed the spawn's real `git` calls. Without this the
     # test rots silently the day the fixture stubs `subprocess.run` out.
@@ -2513,6 +2523,7 @@ def test_route_ticket_repos_names_the_lone_board_declarer(cockpit_repo):
 
 
 @pytest.mark.covers("ticket-routing.trello-opt-in~1")
+@pytest.mark.covers("ticket-routing.explicit-repo~1")
 def test_route_ticket_repos_is_empty_when_no_repo_declares_a_board(cockpit_repo):
     """The shape that cut two worktrees off `dotfiles`: with nothing to route on,
     spawn silently used the daemon's cwd. Empty is what lets the caller refuse."""
@@ -2520,6 +2531,19 @@ def test_route_ticket_repos_is_empty_when_no_repo_declares_a_board(cockpit_repo)
 
     _set_config_key(cockpit_repo, "tickets", "trello")
     assert route_ticket_repos(_TRELLO_URL) == []
+
+
+@pytest.mark.covers("ticket-routing.explicit-repo~1")
+def test_route_ticket_repos_is_empty_for_a_key_no_repo_declares(cockpit_repo):
+    """A Linear key whose prefix no repo lists is claimed by nobody. The real
+    route (candidates, narrowing, survivors) yields [] rather than the repo the
+    daemon happens to sit in, which is what lets the TUI refuse."""
+    from cockpit.lib.tickets import route_ticket_repos
+
+    _set_config_key(cockpit_repo, "tickets", "linear")
+    _set_repo_tickets(cockpit_repo, {"keys": ["PLAT"]})
+    assert route_ticket_repos("ZZ-1") == []
+    assert route_ticket_repos("PLAT-1") == ["testrepo"]
 
 
 @pytest.mark.covers("ticket-routing.no-waiver~1")
