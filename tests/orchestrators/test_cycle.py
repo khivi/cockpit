@@ -460,6 +460,7 @@ def _autoclose_merged(tmp_path):
     return teardown_mock
 
 
+@pytest.mark.covers("cycle.autoclose.mute-no-hold~1")
 @pytest.mark.covers("teardown.prefs-do-not-hold~1")
 @pytest.mark.parametrize(
     "pref",
@@ -512,6 +513,7 @@ def _autoclose_with_session(tmp_path, reason):
     return teardown_mock
 
 
+@pytest.mark.covers("cycle.autoclose.busy-defers~1")
 @pytest.mark.covers("teardown.busy-defers~1")
 @pytest.mark.parametrize("reason", ["mid-turn", "awaiting permission"])
 def test_autoclose_defers_while_session_busy(tmp_path, capsys, reason):
@@ -564,6 +566,7 @@ def test_autoclose_remove_failure_still_closes_cmux_and_skips_cache_delete(tmp_p
 # ────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.covers("cycle.autoclose.holds~1")
 @pytest.mark.parametrize(
     "pr_kwargs,reason",
     [
@@ -599,6 +602,7 @@ def test_autoclose_smart_skip_on_pr_signals(tmp_path, pr_kwargs, reason):
     remove_mock.assert_not_called(), f"expected skip on {reason}"
 
 
+@pytest.mark.covers("cycle.autoclose.holds~1")
 def test_autoclose_skips_branch_reused_for_an_open_pr(tmp_path):
     """A branch reused after its old PR merged still descends from the recorded
     merge head, so `_is_post_merge_stale` says stale — but its new PR is OPEN.
@@ -716,6 +720,7 @@ def test_autoclose_fires_when_no_pr_in_list(tmp_path):
     close_mock.assert_called_once()
 
 
+@pytest.mark.covers("cycle.autoclose.squash-pulled~1")
 def test_autoclose_reaps_when_merge_head_still_reachable(tmp_path):
     """Squash-merge + pull-main case (#98 invariant, stated correctly).
 
@@ -783,6 +788,7 @@ def test_autoclose_sets_delete_branch_when_head_at_merge_head(tmp_path):
     assert req.branch == "khivi/feat"
 
 
+@pytest.mark.covers("cycle.autoclose.branch-kept-with-work~1")
 def test_autoclose_keeps_branch_when_post_merge_commits_exist(tmp_path):
     """HEAD advanced past the merge head with new local commits — the worktree
     still reaps (merge head is an ancestor) but the branch ref is preserved so
@@ -837,6 +843,7 @@ def test_autoclose_main_sibling_never_deletes_branch(tmp_path):
     huc_mock.assert_not_called()
 
 
+@pytest.mark.covers("cycle.autoclose.reused-lineage~1")
 def test_autoclose_keeps_reused_branch_name(tmp_path):
     """Regression for the #81 nuke: a branch name reused after its old PR merged.
 
@@ -872,6 +879,7 @@ def test_autoclose_keeps_reused_branch_name(tmp_path):
     remove_mock.assert_not_called()
 
 
+@pytest.mark.covers("cycle.autoclose.holds~1")
 def test_autoclose_skips_dirty_even_with_clean_pr(tmp_path):
     """Uncommitted local work still wins over a clean merged PR."""
     wt_path = tmp_path / "repo-feat"
@@ -898,6 +906,7 @@ def test_autoclose_skips_dirty_even_with_clean_pr(tmp_path):
     remove_mock.assert_not_called()
 
 
+@pytest.mark.covers("cycle.autoclose.holds~1")
 @pytest.mark.covers("teardown.locked-holds~1")
 def test_autoclose_skips_locked_worktree(tmp_path, capsys):
     wt_path = tmp_path / "repo-feat"
@@ -990,6 +999,7 @@ def test_autoclose_dry_run_does_not_clear_devdone_pill(tmp_path):
 # ────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.covers("cycle.autoclose.main-sibling~1")
 def test_autoclose_orphan_main_sibling_clean(tmp_path):
     """Non-primary worktree on main with dirty=0/unlanded=0 is torn down."""
     wt_path = tmp_path / "ex-feat"
@@ -1256,6 +1266,7 @@ def test_reap_skips_tracked_workspace(reap_isolated, tmp_path):
     assert cr.iter_pending() == []
 
 
+@pytest.mark.covers("cycle.orphan.idle-only~1")
 def test_reap_enqueues_stranded_workspace_in_registered_repo(reap_isolated, tmp_path):
     cycle_mod, cr = reap_isolated
     repo_path = tmp_path / "repo"
@@ -1290,6 +1301,7 @@ def test_reap_enqueues_stranded_workspace_in_registered_repo(reap_isolated, tmp_
     assert req.repo_name == "repo"
 
 
+@pytest.mark.covers("cycle.orphan.idle-only~1")
 def test_reap_defers_when_workspace_not_idle(reap_isolated, tmp_path, capsys):
     """A stranded workspace whose Claude is mid-turn is left for next cycle."""
     cycle_mod, cr = reap_isolated
@@ -1323,6 +1335,7 @@ def test_reap_defers_when_workspace_not_idle(reap_isolated, tmp_path, capsys):
     assert "workspace:99" in out
 
 
+@pytest.mark.covers("cycle.orphan.foreign-ignored~1")
 def test_reap_ignores_workspace_outside_registered_repos(reap_isolated, tmp_path):
     cycle_mod, cr = reap_isolated
     repo_path = tmp_path / "repo"
@@ -1404,6 +1417,7 @@ def test_reap_skips_workspace_matched_by_name(reap_isolated, tmp_path):
 # ── _prepare_cycle: cmux unavailable should skip the repo ────────────────────
 
 
+@pytest.mark.covers("cycle.prepare.cmux-down-skips~1")
 def test_prepare_cycle_skips_repo_on_cmux_unavailable(tmp_path, monkeypatch, capsys):
     from cockpit.lib.cmux import CmuxUnavailable
 
@@ -1443,6 +1457,7 @@ def test_prepare_cycle_skips_repo_on_cmux_unavailable(tmp_path, monkeypatch, cap
     assert "backend offline" in out
 
 
+@pytest.mark.covers("cycle.prepare.prune-first~1")
 def test_prepare_cycle_prunes_worktrees_before_listing(tmp_path, monkeypatch):
     """Stale `.git/worktrees` entries are pruned before the list is read, so
     downstream teardown never sees a path that no longer exists."""
@@ -1613,6 +1628,7 @@ def test_refresh_base_distance_invalidates_on_fetch_nonzero(tmp_path, capsys):
     assert "no such remote" in err
 
 
+@pytest.mark.covers("cycle.base.pr-base~1")
 def test_refresh_base_distance_uses_per_pr_base_and_remote(tmp_path):
     """A worktree with an open PR into `stage` is fetched/counted against
     `<base_remote>/stage`, not the repo default `main`; the base_remote arg
@@ -1866,6 +1882,7 @@ def test_cycle_repo_marks_folds_partial_when_the_repo_is_skipped():
     assert folds.partial is True
 
 
+@pytest.mark.covers("cycle.cache.prune-full-only~1")
 @pytest.mark.parametrize(
     ("full_cycle", "dry", "fetched", "prunes"),
     [
@@ -1945,6 +1962,7 @@ def test_cycle_repo_no_backend_runs_only_backend_agnostic_tier(tmp_path):
     assert calls == ["transition", "teardown"]
 
 
+@pytest.mark.covers("cycle.prepare.limux-degrades~1")
 def test_cycle_repo_limux_degrade_skips_spawn_tier(tmp_path):
     """limux with an unreliable inventory (`workspace_state` failed → degrade,
     `ctx.workspace_state_ok=False`): the workspace tier (spawn/skills) is skipped
@@ -1969,6 +1987,7 @@ def _dedupe_ctx(tmp_path, wts, names, cwds):
     return ctx
 
 
+@pytest.mark.covers("cycle.dedupe.path-before-name~1")
 def test_dedupe_keeps_same_name_workspaces_on_different_worktrees(tmp_path):
     """Two dependabot bumps whose 30-char `workspace_name` collides (`json5-1.0.2`
     vs `json5-and-laravel-mix-…` both → `[beta] dependabot-npm-and-yarn-json5-`)
@@ -2000,6 +2019,7 @@ def test_dedupe_keeps_same_name_workspaces_on_different_worktrees(tmp_path):
     assert keep == {"workspace:25", "workspace:272"}
 
 
+@pytest.mark.covers("cycle.dedupe.lowest-pid~1")
 def test_dedupe_closes_double_spawn_on_same_worktree(tmp_path):
     """Two workspaces rooted on the SAME worktree (a real double-spawn) are
     duplicates regardless of name — the higher-PID one is closed, lowest kept."""
@@ -2034,6 +2054,7 @@ def test_dedupe_closes_same_name_workspaces_without_live_worktree(tmp_path):
     assert keep == {"workspace:3"}
 
 
+@pytest.mark.covers("cycle.dedupe.other-repo-untouched~1")
 def test_dedupe_excludes_foreign_repo_workspace_from_name_collision(tmp_path):
     """Regression: `ctx.names`/`ctx.cwds` are the GLOBAL cmux workspace state
     (every watched repo, not just this one — `workspace_state()` returns the
@@ -4498,6 +4519,7 @@ def _write_caches_ctx(tmp_path, prs, wt):
     return ctx
 
 
+@pytest.mark.covers("cycle.cache.reused-branch-clears~1")
 def test_write_pr_caches_clears_cells_for_reused_branch(tmp_path):
     wt = Worktree(path=tmp_path / "wt", branch="khivi/feat", dirty_count=0)
     ctx = _write_caches_ctx(tmp_path, [_reused_pr()], wt)
@@ -4591,6 +4613,7 @@ def test_write_pr_caches_passes_coworker_author(tmp_path):
     assert wbpc.call_args.kwargs["author"] == "octocat"
 
 
+@pytest.mark.covers("cycle.cache.reused-branch-open-pr~1")
 def test_write_pr_caches_keeps_cells_when_open_pr_shares_branch(tmp_path):
     """Reused merged PR + a live OPEN PR on the same branch: don't clear the
     cells — the open PR's own iteration writes them and rank resolves the card."""
@@ -4702,6 +4725,7 @@ def test_deep_cutoff_produces_a_date_github_search_accepts():
     assert date >= "1970-01-01"
 
 
+@pytest.mark.covers("cycle.reap.merged-clean~1")
 def test_reap_deletes_merged_branch_with_no_post_merge_commits(tmp_path):
     ctx = _reap_ctx(tmp_path, merged_deep={"khivi/done": "abc123"})
     dele = _run_reap(ctx, local_branches=["khivi/done"], ahead=0)
@@ -4728,6 +4752,7 @@ def test_reap_deletes_no_remote_branch_contained_in_default(tmp_path):
     dele.assert_called_once_with(tmp_path, "khivi/scratch")
 
 
+@pytest.mark.covers("cycle.reap.unpushed-work~1")
 def test_reap_keeps_no_remote_branch_with_unique_commits(tmp_path):
     """The 'block' decision: a never-pushed branch with local-only commits is
     unrecoverable work — keep it."""
@@ -4744,6 +4769,7 @@ def test_reap_keeps_branch_with_remote_but_no_merged_pr(tmp_path):
     dele.assert_not_called()
 
 
+@pytest.mark.covers("cycle.reap.kept~1")
 def test_reap_skips_main_default_worktree_and_open_pr_branches(tmp_path):
     ctx = _reap_ctx(
         tmp_path,
@@ -4761,6 +4787,7 @@ def test_reap_skips_main_default_worktree_and_open_pr_branches(tmp_path):
     dele.assert_not_called()
 
 
+@pytest.mark.covers("cycle.reap.fresh-worktrees~1")
 def test_reap_skips_branch_with_live_worktree_created_mid_cycle(tmp_path):
     """A brand-new never-pushed branch spawned mid-cycle has a live worktree that
     the start-of-cycle ctx.wts snapshot never saw. Its reason reads "no remote,
@@ -4800,6 +4827,7 @@ def _patch_cycle_all_collaborators():
     )
 
 
+@pytest.mark.covers("cycle.select.serial-publish~1")
 def test_cycle_all_calls_on_repo_done_once_per_repo():
     cfg = {"repos": [{"name": "a", "path": "/a"}, {"name": "b", "path": "/b"}]}
     seen: list[str] = []
@@ -4933,6 +4961,7 @@ def test_cycle_all_leaves_folds_complete_when_every_repo_succeeds():
     assert [f.partial for f in seen] == [False]
 
 
+@pytest.mark.covers("cycle.select.callback-isolated~1")
 def test_cycle_all_callback_error_does_not_abort_remaining_repos(capsys):
     cfg = {"repos": [{"name": "a", "path": "/a"}, {"name": "b", "path": "/b"}]}
     processed: list[str] = []
@@ -5102,6 +5131,7 @@ def _run_cycle_all_seeing(cfg, **kw) -> list[str]:
     return seen
 
 
+@pytest.mark.covers("cycle.select.hidden-skipped~1")
 def test_cycle_all_skips_parked_repos(tmp_path):
     # A repo parked in the TUI (`h`) goes dormant: no `gh` fetch, no cells, no
     # auto-spawn, no nudges — it never reaches cycle_repo at all.
@@ -5114,6 +5144,7 @@ def test_cycle_all_skips_parked_repos(tmp_path):
     assert _run_cycle_all_seeing(cfg) == ["b"]
 
 
+@pytest.mark.covers("cycle.select.scoped-reaches-hidden~1")
 def test_cycle_all_only_repo_overrides_parked(tmp_path):
     # An explicit only_repo is a deliberate gesture at that one repo (e.g.
     # `cockpit close` run from inside a parked repo's worktree), so it reconciles
@@ -5163,6 +5194,7 @@ def _prepare_cycle_with_state_failure(tmp_path, *, is_cmux: bool):
         )
 
 
+@pytest.mark.covers("cycle.prepare.limux-degrades~1")
 def test_prepare_cycle_limux_degrades_on_workspace_state_failure(tmp_path):
     """limux: a workspace-listing hiccup must NOT skip the repo — degrade to
     empty cwds so cache writes + autoclose still happen."""
@@ -5173,6 +5205,7 @@ def test_prepare_cycle_limux_degrades_on_workspace_state_failure(tmp_path):
     assert ctx.workspace_state_ok is False  # spawn tier will be skipped this tick
 
 
+@pytest.mark.covers("cycle.prepare.cmux-down-skips~1")
 def test_prepare_cycle_cmux_skips_on_workspace_state_failure(tmp_path):
     """cmux: the reconcile is workspace-centric, so a failure still skips the
     repo (unchanged behavior)."""
@@ -5202,6 +5235,7 @@ def _run_cycle_all(*, is_cmux: bool, has_backend: bool) -> tuple:
     return drain, close_gone, reap
 
 
+@pytest.mark.covers("cycle.tiers.close-queue-every-backend~1")
 def test_cycle_all_on_limux_drains_and_sweeps_dead_cwds_not_orphans():
     """limux: the close-request drain (user-initiated) and the dead-cwd sweep
     (`close_gone_cwd_workspaces`, no idle gate) run — but the orphan-workspace
@@ -5213,6 +5247,7 @@ def test_cycle_all_on_limux_drains_and_sweeps_dead_cwds_not_orphans():
     reap.assert_not_called()
 
 
+@pytest.mark.covers("cycle.tiers.close-queue-every-backend~1")
 def test_cycle_all_on_cmux_runs_orphan_reaper():
     """cmux: the orphan-workspace reaper runs — its idle gate works there."""
     drain, close_gone, reap = _run_cycle_all(is_cmux=True, has_backend=True)
@@ -5221,6 +5256,7 @@ def test_cycle_all_on_cmux_runs_orphan_reaper():
     reap.assert_called_once()
 
 
+@pytest.mark.covers("cycle.tiers.close-queue-every-backend~1")
 def test_cycle_all_drains_close_but_skips_sweeps_without_backend():
     """tool == none: drain still runs (pure git teardown), but there are no
     workspaces to sweep."""
@@ -7589,6 +7625,7 @@ def test_reap_recognises_my_branch_under_the_repo_hosts_own_login(
     assert req.branch == "k.helweg/ghost"
 
 
+@pytest.mark.covers("cycle.orphan.coworker-branch-kept~1")
 @pytest.mark.covers("gh.reap-prefix-per-host~1")
 def test_reap_falls_back_to_the_process_login_when_the_host_cannot_answer(
     reap_isolated, tmp_path
@@ -7905,6 +7942,7 @@ def test_cycle_all_last_passes_skip_on_their_own_failure(owner, name, exc, capsy
     assert str(exc) in capsys.readouterr().err
 
 
+@pytest.mark.covers("cycle.select.no-repos~1")
 def test_cycle_all_without_repos_says_so_and_touches_nothing(capsys):
     with (
         patch.object(cycle, "ensure_state_dirs"),

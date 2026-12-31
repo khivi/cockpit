@@ -282,6 +282,7 @@ def _rewrite_origin_feat(origin: Path, tmp_path: Path) -> None:
     _run(other, "push", "--force", "origin", "feat")
 
 
+@pytest.mark.covers("cycle.update.resync-clean-only~1")
 def test_resync_moves_a_clean_unmodified_worktree(repo_pair, tmp_path):
     origin, work = repo_pair
     prior = head_oid(work)
@@ -292,6 +293,7 @@ def test_resync_moves_a_clean_unmodified_worktree(repo_pair, tmp_path):
     assert (work / "c.txt").exists()
 
 
+@pytest.mark.covers("cycle.update.resync-clean-only~1")
 def test_resync_refuses_a_dirty_worktree(repo_pair, tmp_path):
     """A dirty tree keeps its state — the update is cosmetic beside losing work."""
     origin, work = repo_pair
@@ -304,6 +306,7 @@ def test_resync_refuses_a_dirty_worktree(repo_pair, tmp_path):
     assert (work / "scratch.txt").read_text() == "uncommitted"
 
 
+@pytest.mark.covers("cycle.update.resync-clean-only~1")
 @pytest.mark.covers("update-stale.resync~1")
 def test_resync_refuses_when_head_moved_past_the_expected_sha(repo_pair, tmp_path):
     """The compare-and-swap: a local commit made after the cycle's fetch means
@@ -432,6 +435,7 @@ def _ctx(tmp_path, prs, *, cfg=None, prefs=None, tracked=None, dry=False):
     )
 
 
+@pytest.mark.covers("cycle.update.opt-in~1")
 def test_opt_in_is_required(tmp_path):
     ctx = _ctx(tmp_path, [_pr()], cfg={})
     with patch.object(cycle, "update_pull_request_branch") as upd:
@@ -439,6 +443,7 @@ def test_opt_in_is_required(tmp_path):
     upd.assert_not_called()
 
 
+@pytest.mark.covers("cycle.update.opt-in~1")
 def test_dry_never_writes(tmp_path):
     ctx = _ctx(tmp_path, [_pr()], dry=True)
     with patch.object(cycle, "update_pull_request_branch") as upd:
@@ -473,6 +478,7 @@ def test_a_snoozed_pr_is_updated_even_though_it_is_not_approved(tmp_path):
     upd.assert_called_once()
 
 
+@pytest.mark.covers("cycle.update.quiescent-only~1")
 @pytest.mark.covers("update-stale.scope~1")
 def test_an_unapproved_unsnoozed_pr_is_left_alone(tmp_path):
     """The quiescent-state scoping: a PR under active work may have a session
@@ -524,6 +530,7 @@ def test_a_ruleset_dismissal_blocks_an_approved_update(tmp_path):
     upd.assert_not_called()
 
 
+@pytest.mark.covers("cycle.update.unknown-dismissal-holds~1")
 @pytest.mark.covers("update-stale.fail-closed~1")
 def test_an_unreadable_ruleset_fails_closed_for_approved_prs(tmp_path):
     """ "Couldn't ask" must not read as "safe" — being wrong here discards an
@@ -575,6 +582,7 @@ def test_the_ruleset_lookup_is_cached_per_base_branch(tmp_path):
     assert rules.call_count == 1  # three PRs, one base
 
 
+@pytest.mark.covers("cycle.update.resync-clean-only~1")
 def test_a_rebase_resyncs_the_local_worktree(tmp_path):
     wt = Worktree(path=tmp_path / "wt", branch="khivi/feat")
     pr = _pr(head="prior")
