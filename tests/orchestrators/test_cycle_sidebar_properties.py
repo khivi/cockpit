@@ -362,11 +362,33 @@ STACK_IN_FOLD = FleetSpec(
 )
 
 
+# Found at 8000 examples: two trailing folds each hold a workspace the other
+# family wants, and a cmux that refuses an already-grouped workspace never
+# moves either one.
+TRAILING_SWAP = FleetSpec(
+    prs=(
+        PRSpec(1, "main"),
+        PRSpec(2, "main", workspace=False),
+        PRSpec(3, "khivi/b1"),
+        PRSpec(4, "khivi/b1", snoozed=True),
+        PRSpec(5, "main", workspace=False),
+        PRSpec(6, "main", workspace=False),
+    ),
+    groups=(
+        GroupSpec(members=("workspace:1", *FOREIGN), icon=SNOOZE_GROUP_ICON),
+        GroupSpec(members=("workspace:3",), icon=SNOOZE_GROUP_ICON),
+        GroupSpec(members=()),
+        GroupSpec(members=("workspace:4",), icon=REVIEW_GROUP_ICON),
+    ),
+)
+
+
 @pytest.mark.covers("folds.reconcile-idempotent~1")
 @pytest.mark.covers("folds.dissolve-spares-user-workspace~1")
 @pytest.mark.covers("folds.remove-before-place~1")
 @PROPERTY_SETTINGS
 @given(fleet_specs(), st.booleans())
+@example(spec=TRAILING_SWAP, refuse=True)
 @example(spec=FOLD_STALE_REMOVE, refuse=False)
 @example(spec=FOLD_STALE_REMOVE, refuse=True)
 @example(spec=STACK_IN_FOLD, refuse=True)

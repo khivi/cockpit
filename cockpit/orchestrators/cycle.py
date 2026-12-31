@@ -3318,14 +3318,23 @@ def _reconcile_review_groups(
                 del pill_state[stale]
         dissolve.extend(g for g in groups if g.ref not in matched)
 
+    # A ref another group holds is pulled out before the add below, which a
+    # cmux that refuses an already-grouped workspace would otherwise drop.
+    holder = {ref: g.ref for g in live for ref in g.members if ref != g.anchor}
+    removals: dict[str, None] = {}
     for *_, refs, _icon, group in plan:
+        for ref in refs:
+            if ref in holder and (group is None or holder[ref] != group.ref):
+                removals[ref] = None
         if group is None:
             continue
         for ref in group.members:
             # Only drop refs cockpit owns — a hand-added foreign workspace in
             # the group is the user's business, not a stale review.
             if ref in folds.owned and ref not in refs:
-                remove_from_workspace_group(ref)
+                removals[ref] = None
+    for ref in removals:
+        remove_from_workspace_group(ref)
     for group in dissolve:
         ungroup_workspaces(group.ref)
         if group.anchor not in folds.owned and is_cockpit_anchor(
