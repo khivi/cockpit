@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -48,8 +49,15 @@ def _atomic_write_text(path: Path, text: str) -> None:
     The temp is removed if the write fails, so a crash mid-write leaves no
     litter next to the real file (on a synced dir, litter is uploaded and then
     propagated to every other machine).
+
+    The thread id joins the pid because the TUI and the daemon write from worker
+    threads, and two threads of one process would otherwise share a temp too.
+
+    The target is resolved first, so a symlinked file is written through and
+    stays a link: `os.replace` on the link path would swap it for a plain file.
     """
-    tmp = path.parent / f"{path.name}.tmp.{os.getpid()}"
+    path = Path(path).resolve()
+    tmp = path.parent / f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}"
     try:
         tmp.write_text(text)
         os.replace(tmp, path)  # noqa: PTH105 - the atomicity contract above is written against this call

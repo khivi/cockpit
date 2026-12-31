@@ -1838,3 +1838,26 @@ async def test_a_refresh_keeps_the_cursor_on_a_chosen_header(cache_dir):
         await pilot.pause()
         assert table.cursor_row == 2
         assert table.current_path() is None
+
+
+@pytest.mark.asyncio
+async def test_rows_shifting_onto_a_header_still_step_off(cache_dir):
+    # The cursor sat on a worktree row. A new repo above pushes a header under
+    # its index; that header was never chosen, so the cursor steps off it.
+    a, b = _wt(path="sh-a", branch="khivi/a"), _wt(path="sh-b", branch="khivi/b")
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        first: Inventory = [("A", "A", None, "none", [a])]
+        table.update_inventory(first)
+        await pilot.pause()
+        assert table.cursor_row == 1 and table.current_path() == str(a.path)
+        # Row 1 is now B's header: [hdr(Z), hdr(B), b, hdr(A), a].
+        shifted: Inventory = [
+            ("Z", "Z", None, "none", []),
+            ("B", "B", None, "none", [b]),
+            ("A", "A", None, "none", [a]),
+        ]
+        table.update_inventory(shifted)
+        await pilot.pause()
+        assert table.current_path() == str(b.path)

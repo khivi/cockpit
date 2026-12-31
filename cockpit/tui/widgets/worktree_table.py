@@ -1575,9 +1575,11 @@ class WorktreeTable(DataTable):
         parked = hidden_repos or set()
         open_snoozed = expanded_snoozed or set()
         saved = self.cursor_row
-        # Step off a header only on the first fill: on later ticks a cursor on a
-        # header is the user's choice (`a` there asks the whole repo).
-        first_fill = self.row_count == 0
+        # A cursor the user left on a header stays there (`a` there asks the
+        # whole repo). Any other landing on a header, such as the first fill or
+        # rows shifting under the index, steps off.
+        prev_key = self._current_row_key() if self.row_count else None
+        keep_header = bool(prev_key and prev_key.startswith(HEADER_KEY_PREFIX))
         self.clear()
         # Textual's auto columns only grow, and `clear()` keeps them: without
         # this, a value seen once (or a row now folded) widens its column forever.
@@ -1679,7 +1681,7 @@ class WorktreeTable(DataTable):
             # the cursor is off every header or the rows run out.
             key = self._current_row_key()
             while (
-                first_fill
+                not keep_header
                 and key
                 and key.startswith(HEADER_KEY_PREFIX)
                 and target + 1 < hidden_start

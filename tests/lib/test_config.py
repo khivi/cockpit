@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -1534,7 +1535,7 @@ def test_credential_env_names_tolerates_a_malformed_config():
     assert "LINEAR_API_KEY" in names
 
 
-@pytest.mark.covers("config.tmp-suffix~1")
+@pytest.mark.covers("config.tmp-suffix~2")
 def test_atomic_write_uses_a_pid_scoped_temp(tmp_path, monkeypatch):
     """A fixed `<name>.tmp` is shared scratch. Several cockpit processes write
     these files concurrently (daemon, `cockpit close`, a detached `cockpit
@@ -1553,7 +1554,7 @@ def test_atomic_write_uses_a_pid_scoped_temp(tmp_path, monkeypatch):
     config_mod._atomic_write_text(dest, "one\n")
 
     assert dest.read_text() == "one\n"
-    assert seen == [f"config.json.tmp.{os.getpid()}"]
+    assert seen == [f"config.json.tmp.{os.getpid()}.{threading.get_ident()}"]
 
 
 def test_atomic_write_temps_do_not_collide_across_processes(tmp_path, monkeypatch):
@@ -1981,3 +1982,32 @@ def test_mod_installed_sees_only_the_mod_entry(tmp_path):
     assert config_mod.mod_installed(settings) is True
     settings.write_text("{oops")
     assert config_mod.mod_installed(settings) is False
+
+
+def test_atomic_write_temps_do_not_collide_across_threads(tmp_path, monkeypatch):
+    dest = tmp_path / "config.json"
+    seen: list[str] = []
+    real_replace = config_mod.os.replace
+
+    def _spy(src, dst):
+        seen.append(Path(src).name)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(config_mod.os, "replace", _spy)
+    t = threading.Thread(target=config_mod._atomic_write_text, args=(dest, "t\n"))
+    t.start()
+    t.join()
+    config_mod._atomic_write_text(dest, "main\n")
+    assert len(seen) == 2 and seen[0] != seen[1]
+
+
+@pytest.mark.covers("config.write-through-link~1")
+def test_atomic_write_keeps_a_symlink_a_symlink(tmp_path):
+    real = tmp_path / "synced" / "config.json"
+    real.parent.mkdir()
+    real.write_text("old\n")
+    link = tmp_path / "config.json"
+    link.symlink_to(real)
+    config_mod._atomic_write_text(link, "new\n")
+    assert link.is_symlink()
+    assert real.read_text() == "new\n"
