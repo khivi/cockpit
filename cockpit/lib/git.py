@@ -623,6 +623,7 @@ def branch_label(branch: str, branch_prefix: str = "") -> str:
     # apply the real 30-char cap so truncation never eats the description tail.
     slug = slugify(branch, max_len=200)
     slug = _LEADING_TICKET_RE.sub("", slug)
+    # Same mid-separator cut `slugify` guards against.
     return slug[:30].rstrip("-")
 
 
