@@ -196,9 +196,9 @@ def _linear_status_icon(state: str) -> tuple[str, str]:
 # (repo display name, cache key/nwo, sidebar_color, tickets provider, worktrees).
 # The provider is `repo_tickets(...)` verbatim ("none" when disabled) — Trello
 # renders card numbers, every other provider its id. Display name → header +
-# `_row_repo`; cache key → `load_pr_payloads_by_branch` (the daemon writes PR cache under the
-# git nwo, which differs from the config label when that label is set). See
-# `app._cache_repo_name`.
+# `_row_repo`; cache key → `load_pr_payloads_by_branch` (the daemon writes PR
+# cache under the git nwo, which differs from the config label when that label
+# is set). See `app._cache_repo_name`.
 Inventory = list[tuple[str, str, str | None, str, list[Worktree]]]
 
 # Row-key prefix marking a repo *group header* row (repo name, no workspace).
@@ -1601,7 +1601,8 @@ class WorktreeTable(DataTable):
                 self._add_worktree_row,
                 repo_name=repo_name,
                 # One disk pass per repo per refresh, not one per row per cell.
-                payloads=load_pr_payloads_by_branch(cache_key),
+                # An empty key would glob `__pr-*.json`, which no repo owns.
+                payloads=load_pr_payloads_by_branch(cache_key) if cache_key else {},
                 repo_color=repo_color,
                 tickets_provider=tickets_provider,
                 workspace_paths=ws,

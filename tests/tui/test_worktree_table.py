@@ -16,6 +16,7 @@ column). The Dirty column (icon header) reads the per-cwd `git-status` cell
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from unittest.mock import Mock, call
@@ -1030,6 +1031,53 @@ async def test_update_inventory_reads_pr_payloads_once_per_repo(cache_dir, monke
         assert table._cell_tooltips[str(b1.path)][col] == "B-1"
         assert "ticket" in table._row_caps[str(dozing.path)]
         assert "ticket" not in table._row_caps[str(a2.path)]
+
+
+@pytest.mark.asyncio
+async def test_update_inventory_skips_the_load_for_an_empty_cache_key(
+    cache_dir, monkeypatch
+):
+    load = Mock(return_value={})
+    monkeypatch.setattr(
+        "cockpit.tui.widgets.worktree_table.load_pr_payloads_by_branch", load
+    )
+    wt = _wt(path="keyless", branch="khivi/keyless")
+    app = _Host()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory([("R", "", None, "none", [wt])])
+        await pilot.pause()
+        assert table.get_row(str(wt.path))[0].plain == _ws("khivi-keyless")
+    load.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_blank_branch_row_ignores_a_blank_branch_payload(
+    cache_dir, tmp_path, monkeypatch
+):
+    # `load_pr_payloads_by_branch` drops payloads with a falsy `branch`, so a
+    # worktree on "" never borrows one, though `find_pr_payload("")` would have.
+    pr_dir = tmp_path / "pr-cache"
+    pr_dir.mkdir()
+    monkeypatch.setattr(cache_mod, "CACHE_DIR", pr_dir)
+    (pr_dir / "o_r__pr-1.json").write_text(
+        json.dumps({"branch": "", "ticket": {"tickets": [{"id": "PE-1"}]}})
+    )
+    assert cache_mod.find_pr_payload("", "o/r") is not None  # the old path matched
+    wt = _wt(path="blank", branch="")
+
+    class _TicketHost(App[None]):
+        def compose(self) -> ComposeResult:
+            yield WorktreeTable(show_tickets=True, id="table")
+
+    app = _TicketHost()
+    async with app.run_test() as pilot:
+        table = app.query_one(WorktreeTable)
+        table.update_inventory([("R", "o/r", None, "linear", [wt])])
+        await pilot.pause()
+        col = _col("Ticket", show_tickets=True)
+        assert table.get_row(str(wt.path))[col].plain == ""
+        assert "ticket" not in table._row_caps[str(wt.path)]
 
 
 @pytest.mark.asyncio
