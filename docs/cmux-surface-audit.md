@@ -136,7 +136,7 @@ Grouped by the tier each verb serves. Call sites are current as of this measurem
 
 - `set-status` — `cmux.py:148` `_set_status`, `cycle.py:1902` `_refresh_orphan`, `app.py:1440` `_set_loop_pill`
 - `clear-status` — `cmux.py:152` `_clear_status`, `app.py:1451` `_set_loop_pill`
-- `workspace-action` — `cmux.py:171` `set_workspace_color`, only ever `--action set-color`
+- `workspace-action` — `cmux.py` `set_workspace_color`, only ever `--action set-color`
 
 **Sidebar folds** — stacks, reviews, snoozed.
 
