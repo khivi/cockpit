@@ -50,19 +50,14 @@ from cockpit.lib.git import (
     worktrees,
     worktrees_basic,
 )
-
-
-def _committer_env():
-    import os
-
-    return {
-        **os.environ,
-        "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t",
-    }
-
+from tests.fixtures import (
+    _behind_main,
+    _commit,
+    _committer_env,
+    _run,
+    _stack_repo,
+    _stop_mid_rebase,
+)
 
 # ── branch_label / Worktree.label ────────────────────────────────────────────
 
@@ -97,6 +92,7 @@ def _committer_env():
         ("khivi/v2-refactor", "khivi/", "v2-refactor"),
     ],
 )
+@pytest.mark.covers("git.label.ticket-stripped~1")
 def test_branch_label_transforms(branch, prefix, expected):
     assert branch_label(branch, prefix) == expected
 
@@ -717,6 +713,7 @@ def test_remove_worktree_force_logs_lock_reason(cockpit_repo, capsys) -> None:
 # ── worktrees(): is_primary tagging ────────────────────────────────────────
 
 
+@pytest.mark.covers("git.list.primary~1")
 def test_worktrees_primary_is_repo_dir(cockpit_repo) -> None:
     """The worktree whose path equals the repo dir passed to `worktrees()`
     is the trunk; any sibling added later must not be flagged primary."""
@@ -1016,6 +1013,7 @@ def test_checkout_branch_failure_on_missing(cockpit_repo) -> None:
     assert err != ""
 
 
+@pytest.mark.covers("git.prune.live-kept~1")
 def test_prune_worktrees_keeps_live_worktree(cockpit_repo) -> None:
     """Prune only removes entries whose dir is gone — never a live worktree."""
     repo = cockpit_repo.repo
@@ -1076,39 +1074,7 @@ def test_worktree_age_seconds_missing_path_fails_open(tmp_path):
 # ── count_unlanded: the commit guard behind `c`/`C` close ─────────────────────
 
 
-def _run(repo, *args):
-    """`git -C repo …` with a committer identity (CI runners have none)."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=_committer_env(),
-    ).stdout.strip()
-
-
-def _commit(repo, name, body="x\n"):
-    (repo / name).write_text(body)
-    _run(repo, "add", ".")
-    _run(repo, "commit", "-qm", f"add {name}")
-
-
-def _stack_repo(repo, base="khivi/fnox", top="khivi/stacked", base_n=3, top_n=2):
-    """Build `base` (pushed, NOT merged to main) with `top` stacked on it.
-
-    This is the shape that made every branch based on something other than the
-    default branch unclosable: the base's commits are equally "not in main", so
-    a `origin/<default>` baseline counted them as the top branch's own work.
-    Leaves `top` checked out, fully pushed, with `origin/HEAD` → main.
-    """
-    _run(repo, "remote", "set-head", "origin", "main")
-    for branch, n, start in ((base, base_n, "main"), (top, top_n, base)):
-        _run(repo, "checkout", "-q", "-b", branch, start)
-        for i in range(n):
-            _commit(repo, f"{branch.replace('/', '-')}-{i}.txt", f"{i}\n")
-        _run(repo, "push", "-q", "origin", branch)
-
-
+@pytest.mark.covers("git.unlanded.stacked~1")
 def test_count_unlanded_ignores_the_base_branchs_commits(cockpit_repo) -> None:
     """The regression: a branch stacked on a non-default base counts only its
     own commits, not the base's — otherwise it could never be closed."""
@@ -1118,6 +1084,7 @@ def test_count_unlanded_ignores_the_base_branchs_commits(cockpit_repo) -> None:
     assert gitlib.count_unlanded(repo, "khivi/stacked") == 2
 
 
+@pytest.mark.covers("git.unlanded.pushed-still-counts~1")
 def test_count_unlanded_still_blocks_when_pushed_but_unmerged(cockpit_repo) -> None:
     """Pushing does not clear the guard — the worktree is held until the work
     lands, which is the whole point of the check."""
@@ -1138,6 +1105,7 @@ def test_count_unlanded_clears_once_the_work_lands_on_main(cockpit_repo) -> None
     assert gitlib.count_unlanded(repo, "khivi/stacked") == 0
 
 
+@pytest.mark.covers("git.unlanded.cherry-picked~1")
 def test_count_unlanded_recognizes_a_cherry_picked_commit(cockpit_repo) -> None:
     """Patch-id half: work cherry-picked onto the default branch under a new sha
     is landed, even though sha-reachability alone cannot see it."""
@@ -1199,6 +1167,7 @@ def test_count_unlanded_no_origin_head_returns_zero(cockpit_repo) -> None:
     assert gitlib.count_unlanded(repo, "main") == 0
 
 
+@pytest.mark.covers("git.only-local.coworker~1")
 def test_commits_only_local_lets_a_reviewed_coworker_branch_close(
     cockpit_repo,
 ) -> None:
@@ -1212,6 +1181,7 @@ def test_commits_only_local_lets_a_reviewed_coworker_branch_close(
     assert gitlib.count_unlanded(repo, "alice/feat") == 3
 
 
+@pytest.mark.covers("git.only-local.coworker~1")
 def test_commits_only_local_still_blocks_our_local_review_fixup(cockpit_repo) -> None:
     repo = cockpit_repo.repo
     _stack_repo(repo, base="alice/base", top="alice/feat", base_n=2, top_n=3)
@@ -1223,15 +1193,6 @@ def test_commits_only_local_still_blocks_our_local_review_fixup(cockpit_repo) ->
 # ── ff_default_branch_worktrees ──────────────────────────────────────────────
 
 
-def _behind_main(cockpit_repo):
-    """Leave `cockpit_repo.repo` on `main`, one commit behind `origin/main`."""
-    repo = cockpit_repo.repo
-    _commit(repo, "ahead.txt")
-    _run(repo, "push", "-q", "origin", "main")
-    _run(repo, "reset", "-q", "--hard", "HEAD~1")
-    return Worktree(path=repo, branch="main")
-
-
 def test_ff_advances_a_clean_default_branch_worktree(cockpit_repo):
     wt = _behind_main(cockpit_repo)
 
@@ -1241,6 +1202,7 @@ def test_ff_advances_a_clean_default_branch_worktree(cockpit_repo):
     assert (cockpit_repo.repo / "ahead.txt").exists()
 
 
+@pytest.mark.covers("git.ff.dry-moves-nothing~1")
 def test_ff_dry_reports_without_moving_the_worktree(cockpit_repo):
     wt = _behind_main(cockpit_repo)
 
@@ -1260,6 +1222,7 @@ def test_ff_skips_a_dirty_or_off_default_worktree(cockpit_repo):
     )
 
 
+@pytest.mark.covers("git.ff.diverged-left-out~1")
 def test_a_diverged_worktree_is_not_reported_as_advanced(cockpit_repo):
     """`--ff-only` refuses a diverged history, so the worktree never moves —
     reporting it would make `log_ff_advances` claim an advance that didn't
@@ -1594,28 +1557,11 @@ def test_origin_host_reads_the_remote(tmp_path, url, expected):
 # ── mid-rebase / detached worktrees in worktrees_basic ───────────────────────
 
 
-def _stop_mid_rebase(repo, tmp_path, *rebase_args):
-    """Linked worktree on `feat` stopped on a conflicting `git rebase`."""
-    wt = tmp_path / "wt-feat"
-    _run(repo, "worktree", "add", "-b", "feat", str(wt))
-    (wt / "README.md").write_text("feat side\n")
-    _run(wt, "commit", "-qam", "feat change")
-    (repo / "README.md").write_text("main side\n")
-    _run(repo, "commit", "-qam", "main change")
-    res = subprocess.run(
-        ["git", "-C", str(wt), "rebase", *rebase_args, "main"],
-        capture_output=True,
-        text=True,
-        env=_committer_env(),
-    )
-    assert res.returncode != 0, "precondition: the rebase must stop on a conflict"
-    return wt
-
-
 @pytest.mark.parametrize(
     "rebase_args, state_dir",
     [((), "rebase-merge"), (("--apply",), "rebase-apply")],
 )
+@pytest.mark.covers("git.list.rebase-branch~1")
 def test_worktrees_basic_names_a_mid_rebase_worktree_by_its_branch(
     cockpit_repo, tmp_path, rebase_args, state_dir
 ) -> None:
@@ -1635,6 +1581,7 @@ def test_worktrees_basic_names_a_mid_rebase_worktree_by_its_branch(
         assert found[repo.resolve()].rebasing is False
 
 
+@pytest.mark.covers("git.list.detached-skipped~1")
 def test_worktrees_basic_skips_a_plain_detached_worktree(
     cockpit_repo, tmp_path
 ) -> None:
@@ -1655,6 +1602,7 @@ def test_rebase_head_name_ignores_a_non_branch_ref(tmp_path) -> None:
     assert gitlib._rebase_head_name(tmp_path) is None
 
 
+@pytest.mark.covers("git.list.merging~1")
 def test_worktrees_basic_flags_a_mid_merge_worktree(cockpit_repo, tmp_path) -> None:
     """A conflicted `git merge` leaves MERGE_HEAD in the gitdir → merging=True,
     with the branch still reported (a merge does not detach HEAD)."""
@@ -1679,6 +1627,7 @@ def test_worktrees_basic_flags_a_mid_merge_worktree(cockpit_repo, tmp_path) -> N
     assert got.rebasing is False
 
 
+@pytest.mark.covers("git.net-timeout~1")
 def test_hung_network_git_times_out_and_kills_its_ssh_grandchild(tmp_path, monkeypatch):
     """An ssh that never answers must not hold the slow tick: the grandchild
     keeps stdout open, so only a process-group kill lets `_git` return."""
@@ -1700,6 +1649,7 @@ def test_hung_network_git_times_out_and_kills_its_ssh_grandchild(tmp_path, monke
     assert "timed out" in res.stderr
 
 
+@pytest.mark.covers("git.dirty.strict-unknown~1")
 def test_count_dirty_git_failure_is_zero_by_default_none_when_strict(tmp_path) -> None:
     """Display callers keep 0; destructive guards (`strict=True`) get None."""
     notrepo = tmp_path / "not-a-repo"

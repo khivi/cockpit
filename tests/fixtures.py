@@ -7,6 +7,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+from cockpit.lib.git import Worktree
+
 
 def make_bin_on_path(tmp_path: Path, monkeypatch, *names: str) -> Path:
     bin_dir = tmp_path / "bin"
@@ -104,3 +106,78 @@ def setup_cockpit_config(tmp_path: Path, monkeypatch, cfg: dict):
 
     importlib.reload(cockpit_config)
     return cockpit_config
+
+
+# ── real-git helpers shared by test_git.py and test_git_spec.py ────────────
+
+
+def _committer_env():
+    import os
+
+    return {
+        **os.environ,
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+    }
+
+
+def _run(repo, *args):
+    """`git -C repo …` with a committer identity (CI runners have none)."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=_committer_env(),
+    ).stdout.strip()
+
+
+def _commit(repo, name, body="x\n"):
+    (repo / name).write_text(body)
+    _run(repo, "add", ".")
+    _run(repo, "commit", "-qm", f"add {name}")
+
+
+def _stack_repo(repo, base="khivi/fnox", top="khivi/stacked", base_n=3, top_n=2):
+    """Build `base` (pushed, NOT merged to main) with `top` stacked on it.
+
+    This is the shape that made every branch based on something other than the
+    default branch unclosable: the base's commits are equally "not in main", so
+    a `origin/<default>` baseline counted them as the top branch's own work.
+    Leaves `top` checked out, fully pushed, with `origin/HEAD` → main.
+    """
+    _run(repo, "remote", "set-head", "origin", "main")
+    for branch, n, start in ((base, base_n, "main"), (top, top_n, base)):
+        _run(repo, "checkout", "-q", "-b", branch, start)
+        for i in range(n):
+            _commit(repo, f"{branch.replace('/', '-')}-{i}.txt", f"{i}\n")
+        _run(repo, "push", "-q", "origin", branch)
+
+
+def _behind_main(cockpit_repo):
+    """Leave `cockpit_repo.repo` on `main`, one commit behind `origin/main`."""
+    repo = cockpit_repo.repo
+    _commit(repo, "ahead.txt")
+    _run(repo, "push", "-q", "origin", "main")
+    _run(repo, "reset", "-q", "--hard", "HEAD~1")
+    return Worktree(path=repo, branch="main")
+
+
+def _stop_mid_rebase(repo, tmp_path, *rebase_args):
+    """Linked worktree on `feat` stopped on a conflicting `git rebase`."""
+    wt = tmp_path / "wt-feat"
+    _run(repo, "worktree", "add", "-b", "feat", str(wt))
+    (wt / "README.md").write_text("feat side\n")
+    _run(wt, "commit", "-qam", "feat change")
+    (repo / "README.md").write_text("main side\n")
+    _run(repo, "commit", "-qam", "main change")
+    res = subprocess.run(
+        ["git", "-C", str(wt), "rebase", *rebase_args, "main"],
+        capture_output=True,
+        text=True,
+        env=_committer_env(),
+    )
+    assert res.returncode != 0, "precondition: the rebase must stop on a conflict"
+    return wt

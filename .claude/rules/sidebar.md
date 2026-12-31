@@ -81,7 +81,7 @@ Whatever destroys the folds is still unidentified. **Do not** treat it as solved
 
 ## Workspace names track repo + branch (`wt.workspace_name`), re-asserted on both ticks
 
-`wt.label` (`git.py::branch_label`) derives from the branch, not the dir basename, and is never `""`. The cmux name is `label` under an optional `<tag>` prefix. Every path that spawns, renames or matches by name uses `workspace_name`. Naming is cosmetic and never a `send`. To relabel, rename the branch. Any main-branch worktree (`wt.is_primary` or `wt.branch in MAIN_BRANCHES`) keeps its custom name; the branch half matters in a bare repo, where no sibling is `is_primary`.
+`wt.label` (`git.py::branch_label`) derives from the branch, not the dir basename. It is `""` for a detached HEAD or a branch with no ASCII alphanumerics, so callers fall back to `wt.short`. The cmux name is `label` under an optional `<tag>` prefix. Every path that spawns, renames or matches by name uses `workspace_name`. Naming is cosmetic and never a `send`. To relabel, rename the branch. Any main-branch worktree (`wt.is_primary` or `wt.branch in MAIN_BRANCHES`) keeps its custom name; the branch half matters in a bare repo, where no sibling is `is_primary`.
 
 `sidebar_tag` is opt-in per repo, applied by one function, `git.py::tag_workspace_name`.
 
