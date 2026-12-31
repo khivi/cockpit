@@ -327,7 +327,7 @@ FOLD_STALE_REMOVE = FleetSpec(
 @pytest.mark.covers("folds.dissolve-spares-user-workspace~1")
 @pytest.mark.covers("folds.remove-before-place~1")
 # Searched harder: at the profile's count it once missed the stale-remove bug.
-@settings(PROPERTY_SETTINGS, max_examples=settings.default.max_examples * 5 // 2)
+@settings(PROPERTY_SETTINGS, max_examples=settings().max_examples * 5 // 2)
 @given(fleet_specs(), st.booleans(), st.booleans())
 @example(spec=USER_ANCHOR, use_folds=False, refuse=False)
 @example(spec=STACK_STALE_REMOVE, use_folds=False, refuse=False)
