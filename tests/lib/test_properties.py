@@ -29,6 +29,7 @@ from cockpit.lib.git import (
 )
 from cockpit.lib.jira import parse_jira_footers
 from cockpit.lib.linear import parse_linear_footers
+from cockpit.lib.trello import parse_trello_footers
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
@@ -509,6 +510,38 @@ def test_only_line_anchored_footers_deliver_a_ticket(parse, prefix, lines, gap):
             text.append(value)
     delivered = [v.upper() for kind, v in lines if kind == "footer"]
     assert parse("\n".join(text)) == list(dict.fromkeys(delivered))
+
+
+_short_links = st.text(
+    alphabet=string.ascii_letters + string.digits, min_size=1, max_size=8
+)
+_trello_filler = _filler.filter(lambda t: not t.lstrip().lower().startswith("trello:"))
+
+
+@pytest.mark.covers("tickets.footer-anchored~1")
+@given(
+    st.lists(
+        st.one_of(
+            _trello_filler.map(lambda t: ("filler", t)),
+            _short_links.map(lambda i: ("footer", i)),
+            _short_links.map(lambda i: ("mention", i)),
+        ),
+        max_size=8,
+    ),
+    st.sampled_from(["", " ", "\t"]),
+)
+def test_only_line_anchored_trello_footers_deliver_a_card(lines, gap):
+    text = []
+    for kind, value in lines:
+        url = f"https://trello.com/c/{value}"
+        if kind == "footer":
+            text.append(f"Trello:{gap}[card]({url})")
+        elif kind == "mention":
+            text.append(f"see Trello: [card]({url}) and {url}")
+        else:
+            text.append(value)
+    delivered = [v for kind, v in lines if kind == "footer"]  # case kept
+    assert parse_trello_footers("\n".join(text)) == list(dict.fromkeys(delivered))
 
 
 # --- `{repo}` in a sidebar tag ---------------------------------------------------

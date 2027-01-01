@@ -25,9 +25,11 @@
 - [tickets.footer-parse-total~1] A PR-body footer the parsers cannot read is
   dropped, never raised. This covers a malformed link host, an issue number
   past the int digit limit, and a Linear id too large for a float.
-- [tickets.footer-anchored~1] Only a footer at the start of a line delivers a
-  ticket. A mention inside a sentence delivers nothing. Each ticket is
-  delivered once, in first-seen order.
+- [tickets.footer-anchored~1] Every ticket provider (Linear, Jira, Trello,
+  GitHub Issues) delivers a ticket only through its delivery line. A Linear,
+  Jira or Trello footer counts only at the start of a line. A GitHub closing
+  keyword counts anywhere in the body. A bare mention delivers nothing. Each
+  ticket is delivered once, in first-seen order.
 
 ## Credentials
 

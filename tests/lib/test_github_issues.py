@@ -48,11 +48,13 @@ def test_parse_cross_repo_url_keeps_nwo():
     assert gh.parse_github_issue_refs(body, "o/r") == ["other/repo#8"]
 
 
+@pytest.mark.covers("tickets.footer-anchored~1")
 def test_parse_bare_mention_without_keyword_ignored():
     # A `#123` not preceded by a closing keyword is NOT a delivery signal.
     assert gh.parse_github_issue_refs("see #123 for context", "o/r") == []
 
 
+@pytest.mark.covers("tickets.footer-anchored~1")
 def test_parse_dedup_and_order_preserved():
     body = "Closes #1\nFixes #2\nalso closes #1 again"
     assert gh.parse_github_issue_refs(body, "o/r") == ["#1", "#2"]

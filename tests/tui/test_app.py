@@ -3917,6 +3917,12 @@ async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
     # A real snooze, on disk, under the key the daemon's automatic nudge checks
     # for this PR (`cycle.py` passes `pref_key(<owner/name>, <number>)`).
     monkeypatch.setattr(nudges, "NUDGE_DIR", tmp_path / "nudges")
+    # The row carries PR #7 of `acme/alpha`, so the key the app itself derives
+    # for it is the key the snooze is saved under.
+    import cockpit.lib.cache as cache_mod
+
+    cache_mod.cwd_cache("pr-num", dozing.path).write_text("7")
+    monkeypatch.setattr(CockpitApp, "_cache_repo_name", lambda self, repo: "acme/alpha")
     key = nudges.pref_key("acme/alpha", 7)
     nudges.save_pref(key, nudges.NudgePref(snoozed=True, wake_on="1|"))
     assert nudges.load_pref(key).snoozed
