@@ -3902,10 +3902,9 @@ async def test_A_works_from_the_repo_header_too(monkeypatch, tmp_path):
 async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
     """A snooze silences the *automatic* nudge, never a line you typed.
 
-    Runs the real `nudge_if_idle` and the real `should_nudge` over a snoozed
-    pref: only the cmux transport beneath is stubbed. Were a `pref_key`
-    threaded through the send, the snooze would refuse it and nothing would be
-    sent."""
+    Runs the real `nudge_if_idle` and the real `should_nudge` over a snooze
+    saved under the PR's own key, with only the cmux transport stubbed. Were
+    that key threaded through the send, the snooze would refuse it."""
     import cockpit.lib.cmux as cmux_mod
     from cockpit.lib import nudges
 
@@ -3915,14 +3914,13 @@ async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
         "cockpit.tui.app.workspace_cwds",
         lambda *, include_self=False: {"ws-dozing": dozing.path},
     )
-    # A real snooze pref, on disk, answering for whatever key is asked.
+    # A real snooze, on disk, under the key the daemon's automatic nudge checks
+    # for this PR (`cycle.py` passes `pref_key(<owner/name>, <number>)`).
     monkeypatch.setattr(nudges, "NUDGE_DIR", tmp_path / "nudges")
-    snoozed = nudges.NudgePref(snoozed=True, wake_on="1|")
-    nudges.save_pref("anything", snoozed)
-    on_disk = nudges.load_pref("anything")
-    assert on_disk.snoozed and on_disk.quiet  # precondition: the gate would refuse
-    monkeypatch.setattr(nudges, "load_pref", lambda key, **k: on_disk)
-    assert not nudges.should_nudge("any-key")
+    key = nudges.pref_key("acme/alpha", 7)
+    nudges.save_pref(key, nudges.NudgePref(snoozed=True, wake_on="1|"))
+    assert nudges.load_pref(key).snoozed
+    assert not nudges.should_nudge(key)  # precondition: an auto nudge is refused
     monkeypatch.setattr(cmux_mod, "cmux", lambda *a, **k: "")
     monkeypatch.setattr(cmux_mod, "_idle_skip_reason", lambda lines: None)
     monkeypatch.setattr(cmux_mod, "_route", lambda ref: None)
@@ -3937,6 +3935,7 @@ async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
     await _press_A(monkeypatch, inv, 2, "wake up", toasts)
     assert [r for r, _ in typed] == ["ws-dozing"]
     assert typed[0][1].endswith("wake up")
+    assert nudges.load_pref(key).snoozed  # the ask left the snooze standing
 
 
 @pytest.mark.covers("broadcast.marker~2")
