@@ -165,6 +165,7 @@ Branch protection plus a repository ruleset guard `main`, so a plain `gh pr merg
 - **Never** add or reword a bullet to describe a test you just wrote. A bullet written from a test inherits the test's blind spots, and the gate then proves nothing. If a test asserts something no bullet says, stop and propose the bullet to the user.
 - **A test written for a spec id is written blind.** That task gets the bullet text and the public signatures it names, and nothing else. It does **not** read function bodies or existing tests, because a test that shares the implementation's assumptions cannot catch them. Writing the test and making it pass are separate agent runs: the first commits a red test, the second gets that test and may not edit it.
 - `(untested: <reason>)` waives a bullet nothing runnable can assert. Adding one is a deliberate edit to `WAIVED_PER_FILE`, which pins the count per spec file. A test claiming a waived bullet fails.
+- A test that claims no bullet is an orphan. `ORPHAN_COUNT` pins the orphans and only falls: tag or delete one, then lower it. **Never** raise it for a new test. **Do not** exempt a directory.
 - A claim proves a guard exists, not that it is strong. `spec-audit` is the advisory check: it proposes, never edits, and never gates a merge.
 - **Do not** generate the spec from the markers, because that reviews nothing.
 

@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 from cockpit.tui.widgets import tickets_screen, worktree_table
 
 
+@pytest.mark.covers("table.truncate~1")
 @pytest.mark.parametrize(
     "ellipsize", [worktree_table._ellipsize, tickets_screen._ellipsize]
 )

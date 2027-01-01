@@ -89,6 +89,12 @@
 - [ticket-routing.label-couldnt-ask~1] Given a failed label fetch, the board match
   survives whole. Given every repo claiming a label and none carried, the board
   match survives whole.
+- [ticket-start.route~1] Given a ticket that routes to one repo, the app starts
+  it with `--repo <name>`. Given several, it opens a repo picker and starts
+  nothing until a pick.
+- [ticket-start.github-url~1] Given a GitHub issue URL, the app starts it in the
+  configured repo for that host and `owner/name`. An unconfigured repo starts
+  nothing.
 
 ## devdone and the inbox
 
@@ -104,9 +110,15 @@
 - [ticket-inbox.screen~1] Opening the inbox reaches no network, however many
   tickets it holds. The app computes the routing markers and hands them in.
   Asserted structurally: `tickets_screen.py` never references `narrow_repos`.
-- [ticket-inbox.markers~1] (untested: design rationale) The three-way routing
-  answer is a one-cell marker in the handle's ellipsis budget, never a Repo
-  column.
+- [ticket-inbox.markers~1] The three-way routing answer is a one-cell marker in
+  the handle's ellipsis budget, never a Repo column.
+- [ticket-inbox.start~1] Enter on a ticket row starts it and keeps the inbox
+  open. A second Enter on a started row starts nothing. A refused or cancelled
+  start frees the row.
+- [ticket-inbox.rows~1] The inbox lists no ticket that already has a worktree.
+  Given one ticket under two orgs, the inbox lists it under each.
+- [ticket-inbox.neutralized~1] Given a ticket title with control characters, the
+  inbox row shows none of them.
 - [devdone.all-delivered~1] Given several delivered tickets, the pill rises only
   when every one equals `dev_done_value`, casefolded. One ticket in another
   state clears the pill.
@@ -164,6 +176,8 @@
   checks no later repo and returns no result.
 - [ticket-check.config-order~1] `check_bucket` walks a bucket's repos in config
   order and fires `on_repo` once per repo.
+- [ticket-inbox.check~1] `c` in the inbox checks the org under the cursor. Given
+  an empty inbox, `c` checks every org. Escape stops the check at the next repo.
 
 ## Orgs
 

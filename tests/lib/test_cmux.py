@@ -2950,6 +2950,28 @@ def test_close_gone_cwd_workspaces_uses_best_effort_not_raw_cmux(tmp_path):
     assert result == ["workspace:1"]
 
 
+@pytest.mark.covers("events.self-close~1")
+def test_close_gone_cwd_workspaces_records_the_self_close(tmp_path):
+    """End to end through the real funnel: only the cmux subprocess is faked,
+    so the close event for this workspace reads back as cockpit's own."""
+
+    def fake_cmux(*args, **_kwargs):
+        return _WS_LIST if args[:2] == ("rpc", "workspace.list") else ""
+
+    with (
+        patch(
+            "cockpit.lib.cmux.workspace_state",
+            return_value=({}, {"workspace:2": tmp_path / "gone"}),
+        ),
+        patch("cockpit.lib.cmux.cmux", side_effect=fake_cmux),
+        patch("cockpit.lib.cmux.tool.is_cmux", return_value=True),
+    ):
+        assert cmux_mod.close_gone_cwd_workspaces() == ["workspace:2"]
+
+    assert was_self_closed("UUID-2") is True
+    assert was_self_closed("UUID-1") is False
+
+
 def test_close_gone_cwd_workspaces_does_not_report_a_failed_close(tmp_path, capsys):
     missing = tmp_path / "gone"
     with (

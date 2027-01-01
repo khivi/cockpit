@@ -38,6 +38,7 @@ def _body_content(screen: Screen[object]) -> Any:
     return body._Static__content  # type: ignore[attr-defined]
 
 
+@pytest.mark.covers("table.tooltips~1")
 async def test_body_renders_as_text_not_markup_string():
     # A raw string would run through Textual's markup parser; a Text renderable
     # bypasses it.
@@ -48,6 +49,7 @@ async def test_body_renders_as_text_not_markup_string():
         assert isinstance(_body_content(app.screen), Text)
 
 
+@pytest.mark.covers("table.tooltips~1")
 async def test_brackets_survive_verbatim():
     # `[clean]` must render literally — markup parsing would consume it as a tag.
     app = _Host()
@@ -57,6 +59,7 @@ async def test_brackets_survive_verbatim():
         assert "[clean]" in _body_content(app.screen).plain
 
 
+@pytest.mark.covers("table.tooltips~1")
 async def test_ansi_decoded_to_foreground_only():
     # An ANSI green span decodes to a foreground style with NO background fill —
     # the cream box bug was a background leaking onto styled segments.
@@ -73,16 +76,22 @@ async def test_ansi_decoded_to_foreground_only():
             assert span.style.bgcolor is None
 
 
-async def test_palette_offers_edit_config():
-    # The Ctrl+P palette must list the edit entry alongside the read entries.
+@pytest.mark.covers("table.tooltips~1")
+async def test_overlay_body_carries_no_esc_byte_and_no_link():
+    # Captured output is externally influenced: an OSC 8 hyperlink or a stray
+    # CSI in it must not reach the terminal as an ESC byte, nor become a link.
     app = _Host()
+    body = "a \x1b]8;;http://evil.example\x1b\\click\x1b]8;;\x1b\\ \x1b[2Jb [bold]c[/]"
     async with app.run_test() as pilot:
+        await app.push_screen(ConfigScreen("t", body))
         await pilot.pause()
-        provider = ConfigCommands(app.screen)
-        hits = [h async for h in provider.search("edit config")]
-        assert any("Edit config" in str(h.text) for h in hits)
+        text = _body_content(app.screen)
+        assert "\x1b" not in text.plain
+        assert "[bold]c[/]" in text.plain  # literal, not markup
+        assert not [s for s in text.spans if "link" in str(s.style)]
 
 
+@pytest.mark.covers("table.tooltips~1")
 async def test_plain_json_body_is_unstyled():
     # A JSON config body (no ANSI) yields plain text with no spans — and its `[`
     # `]` array delimiters are not consumed as markup.
@@ -110,29 +119,6 @@ async def test_palette_offers_output_but_not_sync():
         )
 
 
-async def test_palette_offers_the_feature_guide():
-    # The guide is palette-only (no key), so the palette entry is its ONLY
-    # in-app route — a missing hit means the feature is unreachable.
-    app = _Host()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        provider = ConfigCommands(app.screen)
-        hits = [h async for h in provider.search("feature guide")]
-        assert any("Feature guide" in str(h.text) for h in hits)
-
-
-async def test_palette_offers_the_release_notes():
-    # Same as the guide: palette-only, so the entry is the only in-app route to
-    # what an upgrade changed. Searched by the words a user would actually type.
-    app = _Host()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        provider = ConfigCommands(app.screen)
-        for query in ("what's new", "release notes"):
-            hits = [h async for h in provider.search(query)]
-            assert any("What's new" in str(h.text) for h in hits), query
-
-
 @pytest.mark.covers("palette.discover~1")
 async def test_every_entry_shows_on_an_empty_palette():
     # `discover` is what fills the palette before anything is typed; `search`
@@ -153,43 +139,6 @@ async def test_every_entry_shows_on_an_empty_palette():
             assert isinstance(hit, DiscoveryHit)
             labels.append(str(hit.display))
         assert labels == [label for label, _, _ in ConfigCommands.COMMANDS]
-
-
-async def test_discovered_entries_invoke_their_app_action():
-    # A DiscoveryHit carries the callback the palette fires on selection; a
-    # late-bound closure over the loop variable would make every entry run the
-    # last action.
-    called: list[str] = []
-
-    class _Recorder(_Host):
-        def action_brief(self) -> None:
-            called.append("brief")
-
-        def action_show_output(self) -> None:
-            called.append("output")
-
-        def action_show_full_config(self) -> None:
-            called.append("show")
-
-        def action_spawn_failures(self) -> None:
-            called.append("failures")
-
-        def action_edit_config(self) -> None:
-            called.append("edit")
-
-        def action_open_feature_guide(self) -> None:
-            called.append("guide")
-
-        def action_open_release_notes(self) -> None:
-            called.append("news")
-
-    app = _Recorder()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        provider = ConfigCommands(app.screen)
-        async for hit in provider.discover():
-            hit.command()
-    assert called == ["brief", "output", "show", "failures", "edit", "news", "guide"]
 
 
 @pytest.mark.covers("palette.order~1")

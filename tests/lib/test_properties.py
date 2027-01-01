@@ -386,6 +386,7 @@ _branches = st.one_of(
 )
 
 
+@pytest.mark.covers("git.label.clean-slug~1")
 @given(_branches, _prefixes)
 # `!` is a legal git branch name with no letter or digit, the case that showed
 # sidebar.md overstating "never empty".
@@ -525,6 +526,7 @@ _tag_text = st.text(alphabet=string.ascii_letters + " ·-{}", max_size=8)
 _repo_names = st.text(alphabet=string.ascii_letters + "-_", min_size=1, max_size=8)
 
 
+@pytest.mark.covers("sidebar-tag.token~1")
 @given(
     st.lists(
         st.tuples(

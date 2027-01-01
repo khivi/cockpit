@@ -338,6 +338,27 @@ def test_tickets_screen_reaches_no_network_or_tracker() -> None:
     assert not (_referenced_names(tree) & _ROUTING_NAMES)
 
 
+@pytest.mark.covers("table.ticket-link~1")
+def test_worktree_table_never_reaches_the_ticket_url_resolver() -> None:
+    """The substring needle misses `from ... import ticket_url as t; t(...)`
+    and `provider.ticket_url` read without a call paren. A *call* of the name,
+    by any route, or an import of it, is the violation; the local variable the
+    renderer names `ticket_url` for the cached value is not."""
+    tree = _parse(COCKPIT_ROOT / "tui" / "widgets" / "worktree_table.py")
+    called = {
+        n.func.id if isinstance(n.func, ast.Name) else n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name | ast.Attribute)
+    }
+    imported = {
+        a.name.rsplit(".", 1)[-1]
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Import | ast.ImportFrom)
+        for a in n.names
+    }
+    assert "ticket_url" not in called | imported
+
+
 # ── cache.renderer-readonly ──────────────────────────────
 
 

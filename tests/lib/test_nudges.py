@@ -356,6 +356,20 @@ def test_owner_keyed_pref_adopts_a_bare_name_pref_without_removing_it(nudges):
     assert nudges.load_pref(key_a).muted is False
     assert nudges.load_pref(key_b).muted is True  # still adopts the old file
     assert bare.exists()
+    # Deleting an owner-qualified pref must not take the shared bare-name file.
+    assert nudges.delete_pref(key_a) is True
+    assert nudges.delete_pref(key_b) is False
+    assert bare.exists()
+
+
+@pytest.mark.covers("cache.repo-key-owner~1")
+def test_a_mute_on_one_owner_never_silences_the_same_named_repo(nudges):
+    key_a = nudges.pref_key("orgA/api", 12)
+    key_b = nudges.pref_key("orgB/api", 12)
+    nudges.save_pref(key_a, nudges.NudgePref(muted=True, reason="busy"))
+    assert nudges.load_pref(key_a).muted is True
+    assert nudges.load_pref(key_b).muted is False
+    assert nudges.load_pref(nudges.pref_key("orgB/api", 13)).muted is False
 
 
 def test_a_failed_save_leaves_the_old_pref_whole(nudges, monkeypatch):

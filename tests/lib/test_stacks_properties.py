@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -97,6 +98,7 @@ def test_stack_order_is_permutation_with_one_level(
         assert out[0][1] == 0
 
 
+@pytest.mark.covers("stacks.nesting~1")
 @given(st.integers(2, 6), st.randoms(use_true_random=False))
 def test_stack_order_line_is_tip_first_and_flat(k: int, rnd) -> None:
     perm = list(range(k))

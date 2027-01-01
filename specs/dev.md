@@ -48,6 +48,8 @@
   both values.
 - [lint.pinned-ruff~1] (untested: process rule) Lint and format run through
   the pinned pre-commit hook. They never run through a floating ruff.
+- [dry.read-keys~1] Given `watch --dry`, the ticket inbox and its `c` check
+  still run.
 
 ## Release
 

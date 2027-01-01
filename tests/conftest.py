@@ -527,6 +527,7 @@ def _isolate_cockpit_home():
     """
     import cockpit.lib.cache as cache_mod
     import cockpit.lib.config as config_mod
+    import cockpit.lib.nudges as nudges_mod
 
     # Its own temp dir rather than a child of `tmp_path`: a fixture that plants
     # a directory in `tmp_path` collides with the module fixtures that build
@@ -544,6 +545,9 @@ def _isolate_cockpit_home():
     # every payload writer there pointed at the real home.
     prev_cache_dir = cache_mod.CACHE_DIR
     cache_mod.CACHE_DIR = config_mod.CACHE_DIR
+    # Same by-name capture; `delete_pref` unlinks outside the write guard.
+    prev_nudge_dir = nudges_mod.NUDGE_DIR
+    nudges_mod.NUDGE_DIR = config_mod.CACHE_DIR / "nudges"
 
     real_write = config_mod._atomic_write_text
 
@@ -564,6 +568,7 @@ def _isolate_cockpit_home():
         shutil.rmtree(home, ignore_errors=True)
         config_mod._atomic_write_text = real_write
         cache_mod.CACHE_DIR = prev_cache_dir
+        nudges_mod.NUDGE_DIR = prev_nudge_dir
         (
             config_mod.COCKPIT_HOME,
             config_mod.CONFIG_PATH,

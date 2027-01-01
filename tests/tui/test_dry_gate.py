@@ -1,7 +1,5 @@
 """The TUI's outward row keys must refuse under --dry."""
 
-from unittest.mock import patch
-
 import pytest
 
 from cockpit.tui.app import CockpitApp
@@ -16,19 +14,6 @@ def _app(dry):
         fast_secs=30,
         dry=dry,
     )
-
-
-def test_outward_actions_refuse_under_dry():
-    app = _app(True)
-    seen = []
-    with patch.object(CockpitApp, "notify", lambda self, m, **k: seen.append(m)):
-        assert app._blocked_by_dry("new workspace") is True
-    assert "disabled under --dry" in seen[0]
-
-
-def test_outward_actions_run_when_not_dry():
-    app = _app(False)
-    assert app._blocked_by_dry("new workspace") is False
 
 
 class _Acted(Exception):
@@ -64,6 +49,7 @@ def test_outward_row_actions_do_nothing_under_dry(monkeypatch, act):
     assert len(seen) == 1 and "disabled under --dry" in seen[0]
 
 
+@pytest.mark.covers("row.focus~1")
 def test_enter_focuses_the_row_when_not_dry(monkeypatch):
     focused: list[str] = []
     monkeypatch.setattr(

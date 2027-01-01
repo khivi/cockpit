@@ -91,3 +91,59 @@ def test_writing_into_the_real_cockpit_home_raises():
 
     with pytest.raises(RuntimeError, match="blocked"):
         config._atomic_write_text(_REAL_COCKPIT_HOME / "config.json", "{}")
+
+
+@pytest.mark.covers("suite.isolation~1")
+def test_nudge_prefs_never_resolve_into_the_real_cockpit_home():
+    """`nudges.NUDGE_DIR` binds at import. `delete_pref` unlinks with no write
+    guard, so a real-home path here could delete the developer's prefs."""
+    from cockpit.lib import nudges
+
+    resolved = Path(nudges.NUDGE_DIR).resolve()
+    assert resolved != _REAL_COCKPIT_HOME
+    assert _REAL_COCKPIT_HOME not in resolved.parents
+
+
+@pytest.fixture
+def _fixture_that_execs_cmux():
+    """A test-local fixture doing what a careless helper would: exec cmux and
+    write the real home during setup. Both must still be blocked."""
+    from cockpit.lib import config
+
+    with pytest.raises(RuntimeError, match="blocked"):
+        subprocess.Popen(["cmux", "list-workspaces"])
+    with pytest.raises(RuntimeError, match="blocked"):
+        config._atomic_write_text(_REAL_COCKPIT_HOME / "config.json", "{}")
+    return True
+
+
+@pytest.mark.covers("suite.isolation~1")
+def test_the_guard_still_raises_inside_a_test_local_fixture(_fixture_that_execs_cmux):
+    assert _fixture_that_execs_cmux is True
+    with pytest.raises(RuntimeError, match="blocked"):
+        subprocess.Popen(["cmux", "list-workspaces"])
+
+
+@pytest.mark.covers("suite.isolation~1")
+def test_real_backend_is_the_only_opt_out():
+    """Structural: the guard's single early-exit reads the `real_backend`
+    marker and no other escape hatch (env var, other marker) exists."""
+    import ast
+    import inspect
+
+    import tests.conftest as conftest
+
+    fn = getattr(conftest._no_live_backend, "__wrapped__", conftest._no_live_backend)
+    tree = ast.parse(inspect.getsource(fn).lstrip())
+    markers = [
+        n.args[0].value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "get_closest_marker"
+        and n.args
+        and isinstance(n.args[0], ast.Constant)
+    ]
+    assert markers == ["real_backend"]
+    # Nothing consults the environment for another escape hatch.
+    assert "environ" not in ast.dump(tree) and "getenv" not in ast.dump(tree)

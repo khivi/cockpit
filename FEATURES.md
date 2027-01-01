@@ -160,7 +160,8 @@ the next `a`.
 - Ticket columns → the ticket.
 - `@author` → their GitHub profile.
 
-Hover any cell to see where it goes. Links need a terminal that supports them — iTerm2,
+Hover any cell to see where it goes. A cut-off title, label or ticket shows in full on
+hover. Links need a terminal that supports them — iTerm2,
 Ghostty, kitty and WezTerm do; Apple's Terminal.app doesn't. `p` and `t` work everywhere.
 
 ### Reviewing your agent's work with `cockpit diff`

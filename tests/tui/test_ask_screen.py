@@ -23,6 +23,7 @@ class _Host(App[None]):
         yield Static("host", id="host")
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_input_focused_on_mount():
     app = _Host()
     async with app.run_test() as pilot:
@@ -31,6 +32,7 @@ async def test_input_focused_on_mount():
         assert isinstance(app.focused, Input)
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_submit_dismisses_with_trimmed_text():
     app = _Host()
     result: list = []
@@ -43,6 +45,7 @@ async def test_submit_dismisses_with_trimmed_text():
     assert result == [("send", "rebase onto main")]
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_blank_submit_retracts_the_draft():
     app = _Host()
     result: list = []
@@ -56,6 +59,7 @@ async def test_blank_submit_retracts_the_draft():
     assert result == [("clear", "")]
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_whitespace_only_submit_retracts_the_draft():
     app = _Host()
     result: list = []
@@ -68,6 +72,7 @@ async def test_whitespace_only_submit_retracts_the_draft():
     assert result == [("clear", "")]  # whitespace-only is still a retraction
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_escape_reports_cancel():
     app = _Host()
     result: list = []
@@ -79,6 +84,7 @@ async def test_escape_reports_cancel():
     assert result == [("cancel", "")]
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_target_appears_in_title():
     app = _Host()
     async with app.run_test() as pilot:
@@ -88,6 +94,7 @@ async def test_target_appears_in_title():
         assert any("feat-x" in t for t in titles)
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_composer_is_single_line_never_a_textarea():
     r"""Structural regression guard. `cmux send` synthesizes keypresses rather
     than doing a bracketed paste, so a real newline AND the literal `\n` escape
@@ -102,6 +109,7 @@ async def test_composer_is_single_line_never_a_textarea():
         assert len(app.screen.query(Input)) == 1
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_escape_hands_back_what_was_typed():
     """Escape is "hold this thought" — stepping away to check something must
     not cost the text, so the app gets it back to stash."""
@@ -128,6 +136,7 @@ async def test_the_box_opens_empty():
         assert app.screen.query_one(Input).value == ""
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_a_restored_draft_is_offered():
     """The draft is what a previous send couldn't deliver — the stash exists to
     preserve exactly that text."""
@@ -138,6 +147,7 @@ async def test_a_restored_draft_is_offered():
         assert app.screen.query_one(Input).value == "rebase first"
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_emptying_a_restored_draft_retracts_it():
     """Clearing the box and pressing enter drops the draft rather than sending
     it — the one way to retract one."""
