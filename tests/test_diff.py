@@ -329,3 +329,27 @@ def test_comments_with_none_pending_says_so(monkeypatch, in_worktree, capsys):
 
     assert diff_cli.main(["--comments"]) == 0
     assert "no pending diff comments" in capsys.readouterr().out
+    # `--base` is accepted beside `--comments` and changes nothing.
+    assert diff_cli.main(["--comments", "--base", "dev"]) == 0
+    assert "no pending diff comments" in capsys.readouterr().out
+
+
+@pytest.mark.covers("diff.resolution~1")
+def test_comments_from_subdirectory_uses_worktree_root(
+    monkeypatch, in_worktree, capsys
+):
+    sub = in_worktree / "a" / "b"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+    monkeypatch.setattr(diff_cli, "main_worktree_path", lambda root: None)
+    seen: list[list[Path]] = []
+
+    def _record(roots):
+        seen.append(list(roots))
+        return []
+
+    monkeypatch.setattr(diff_cli.diff_comments, "pending", _record)
+
+    assert diff_cli.main(["--comments"]) == 0
+    assert seen == [[in_worktree, None]]
+    assert "no pending diff comments" in capsys.readouterr().out

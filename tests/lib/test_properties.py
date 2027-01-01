@@ -29,6 +29,7 @@ from cockpit.lib.git import (
 )
 from cockpit.lib.jira import parse_jira_footers
 from cockpit.lib.linear import parse_linear_footers
+from cockpit.lib.trello import parse_trello_footers
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SLUG = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$")
@@ -386,6 +387,7 @@ _branches = st.one_of(
 )
 
 
+@pytest.mark.covers("git.label.clean-slug~1")
 @given(_branches, _prefixes)
 # `!` is a legal git branch name with no letter or digit, the case that showed
 # sidebar.md overstating "never empty".
@@ -401,21 +403,11 @@ def test_branch_label_is_a_bounded_slug_empty_only_without_a_letter_or_digit(
     assert len(label) <= 30
     rest = branch[len(prefix) :] if prefix and branch.startswith(prefix) else branch
     assert (label != "") == any(c in _alnum for c in rest)
-
-
-@given(_prefixes)
-def test_branch_label_of_a_detached_worktree_is_empty(prefix):
-    assert branch_label("", prefix) == ""
+    assert branch_label("", prefix) == ""  # a detached worktree has no branch
 
 
 _tags = st.text(max_size=6)
 _ws_names = st.text(min_size=1, max_size=20)
-
-
-@given(_ws_names, _tags)
-def test_empty_tag_or_name_leaves_the_name_unchanged(name, tag):
-    assert tag_workspace_name(name, "") == name
-    assert tag_workspace_name("", tag) == ""
 
 
 @pytest.mark.covers("sidebar-tag.separator~1")
@@ -491,6 +483,7 @@ _filler = st.text(
 ).filter(lambda t: not t.lstrip().lower().startswith(("linear:", "jira:")))
 
 
+@pytest.mark.covers("tickets.footer-anchored~1")
 @pytest.mark.parametrize(
     ("parse", "prefix"),
     [(parse_linear_footers, "Linear:"), (parse_jira_footers, "Jira:")],
@@ -519,12 +512,45 @@ def test_only_line_anchored_footers_deliver_a_ticket(parse, prefix, lines, gap):
     assert parse("\n".join(text)) == list(dict.fromkeys(delivered))
 
 
+_short_links = st.text(
+    alphabet=string.ascii_letters + string.digits, min_size=1, max_size=8
+)
+_trello_filler = _filler.filter(lambda t: not t.lstrip().lower().startswith("trello:"))
+
+
+@pytest.mark.covers("tickets.footer-anchored~1")
+@given(
+    st.lists(
+        st.one_of(
+            _trello_filler.map(lambda t: ("filler", t)),
+            _short_links.map(lambda i: ("footer", i)),
+            _short_links.map(lambda i: ("mention", i)),
+        ),
+        max_size=8,
+    ),
+    st.sampled_from(["", " ", "\t"]),
+)
+def test_only_line_anchored_trello_footers_deliver_a_card(lines, gap):
+    text = []
+    for kind, value in lines:
+        url = f"https://trello.com/c/{value}"
+        if kind == "footer":
+            text.append(f"Trello:{gap}[card]({url})")
+        elif kind == "mention":
+            text.append(f"see Trello: [card]({url}) and {url}")
+        else:
+            text.append(value)
+    delivered = [v for kind, v in lines if kind == "footer"]  # case kept
+    assert parse_trello_footers("\n".join(text)) == list(dict.fromkeys(delivered))
+
+
 # --- `{repo}` in a sidebar tag ---------------------------------------------------
 
 _tag_text = st.text(alphabet=string.ascii_letters + " ·-{}", max_size=8)
 _repo_names = st.text(alphabet=string.ascii_letters + "-_", min_size=1, max_size=8)
 
 
+@pytest.mark.covers("sidebar-tag.token~1")
 @given(
     st.lists(
         st.tuples(

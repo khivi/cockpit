@@ -13,8 +13,9 @@
 - [tickets.provider-fields~1] (untested: design rationale) Provider behavior
   hangs off `TicketProvider` fields, never provider-name ternaries.
 - [tickets.no-preflight~1] A ticket spawn makes no `claude mcp list`
-  subprocess call. The availability-probe helper does not exist. Each provider
-  prompt carries its own retry-then-STOP step.
+  subprocess call. Each provider prompt carries its own retry-then-STOP step.
+  Asserted structurally: only the ticket check's own leaf shells it. No spawn,
+  tick or gate imports that leaf.
 - [tickets.url~1] Given a Linear issue URL from the clipboard, `detect_source`
   classifies it into the same mode as the bare id. It extracts the identifier.
   The worktree branch derives from the id, never the URL.
@@ -24,6 +25,11 @@
 - [tickets.footer-parse-total~1] A PR-body footer the parsers cannot read is
   dropped, never raised. This covers a malformed link host, an issue number
   past the int digit limit, and a Linear id too large for a float.
+- [tickets.footer-anchored~1] Every ticket provider (Linear, Jira, Trello,
+  GitHub Issues) delivers a ticket only through its delivery line. A Linear,
+  Jira or Trello footer counts only at the start of a line. A GitHub closing
+  keyword counts anywhere in the body. A bare mention delivers nothing. Each
+  ticket is delivered once, in first-seen order.
 
 ## Credentials
 
@@ -76,9 +82,9 @@
   on another group's answer. A group with an unset credential is skipped.
 - [ticket-routing.one-fetch~1] Given candidates that share one credential,
   narrowing costs one fetch.
-- [ticket-routing.provider-on-candidates~1] Given a provider declared only on a
-  repo block, key routing still returns that repo. The global block alone never
-  switches routing off.
+- [ticket-routing.provider-on-candidates~1] Given a provider declared only on
+  a repo block, key routing still returns that repo. The routing gate asks the
+  matched candidates about their provider, never the global block alone.
 - [ticket-routing.trello-opt-in~1] Given no repo that declares `tickets.board`, a
   Trello card has no candidates. Given one declarer, the route names it.
 - [ticket-routing.trello-label~1] Given a board tie where some repo claims a
@@ -89,6 +95,12 @@
 - [ticket-routing.label-couldnt-ask~1] Given a failed label fetch, the board match
   survives whole. Given every repo claiming a label and none carried, the board
   match survives whole.
+- [ticket-start.route~1] Given a ticket that routes to one repo, the app starts
+  it with `--repo <name>`. Given several, it opens a repo picker and starts
+  nothing until a pick.
+- [ticket-start.github-url~1] Given a GitHub issue URL, the app starts it in the
+  configured repo for that host and `owner/name`. An unconfigured repo starts
+  nothing.
 
 ## devdone and the inbox
 
@@ -104,9 +116,15 @@
 - [ticket-inbox.screen~1] Opening the inbox reaches no network, however many
   tickets it holds. The app computes the routing markers and hands them in.
   Asserted structurally: `tickets_screen.py` never references `narrow_repos`.
-- [ticket-inbox.markers~1] (untested: design rationale) The three-way routing
-  answer is a one-cell marker in the handle's ellipsis budget, never a Repo
-  column.
+- [ticket-inbox.markers~1] The three-way routing answer is a one-cell marker in
+  the handle's ellipsis budget, never a Repo column.
+- [ticket-inbox.start~1] Enter on a ticket row starts it and keeps the inbox
+  open. A second Enter on a started row starts nothing. A refused or cancelled
+  start frees the row.
+- [ticket-inbox.rows~1] The inbox lists no ticket that already has a worktree.
+  Given one ticket under two orgs, the inbox lists it under each.
+- [ticket-inbox.neutralized~1] Given a ticket title with control characters, the
+  inbox row shows none of them.
 - [devdone.all-delivered~1] Given several delivered tickets, the pill rises only
   when every one equals `dev_done_value`, casefolded. One ticket in another
   state clears the pill.
@@ -164,6 +182,8 @@
   checks no later repo and returns no result.
 - [ticket-check.config-order~1] `check_bucket` walks a bucket's repos in config
   order and fires `on_repo` once per repo.
+- [ticket-inbox.check~1] `c` in the inbox checks the org under the cursor. Given
+  an empty inbox, `c` checks every org. Escape stops the check at the next repo.
 
 ## Orgs
 

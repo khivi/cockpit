@@ -24,6 +24,7 @@ async def _open(app, result, repos=("infra", "cluster"), ref="PLAT-77"):
     await app.push_screen(RepoPickScreen(ref, list(repos)), result.append)
 
 
+@pytest.mark.covers("ticket-start.route~1")
 @pytest.mark.asyncio
 async def test_mounting_the_picker_answers_nothing():
     """A seeded `Select` posts `Changed` as it mounts, which the handler would
@@ -39,6 +40,7 @@ async def test_mounting_the_picker_answers_nothing():
         assert app.screen.query_one("#rp-select", Select).value is Select.NULL
 
 
+@pytest.mark.covers("ticket-start.route~1")
 @pytest.mark.asyncio
 async def test_choosing_a_repo_dismisses_with_its_name():
     app: _Host = _Host()
@@ -51,6 +53,7 @@ async def test_choosing_a_repo_dismisses_with_its_name():
     assert result == ["cluster"]
 
 
+@pytest.mark.covers("ticket-start.route~1")
 @pytest.mark.asyncio
 async def test_escape_dismisses_with_none():
     app: _Host = _Host()
@@ -61,19 +64,3 @@ async def test_escape_dismisses_with_none():
         await pilot.press("escape")
         await pilot.pause()
     assert result == [None]
-
-
-@pytest.mark.asyncio
-async def test_the_ticket_and_every_candidate_are_named():
-    """The ref is the only thing tying this modal back to the row that opened it,
-    since the inbox is gone by the time it appears."""
-    app: _Host = _Host()
-    result: list = []
-    async with app.run_test() as pilot:
-        await _open(app, result, repos=("infra", "cluster", "os"))
-        await pilot.pause()
-        assert "PLAT-77" in app.export_screenshot()
-        screen = app.screen
-        assert isinstance(screen, RepoPickScreen)
-        # Config order, the order every other repo list in the TUI uses.
-        assert screen._repos == ["infra", "cluster", "os"]

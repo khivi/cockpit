@@ -329,6 +329,7 @@ _LABEL_MAX = 22
 # trailing Title column off a normal-width terminal. The full value stays on the
 # hover tooltip.
 _TICKET_MAX = 18
+_TITLE_MAX = 48
 
 
 def _ellipsize(text: str, limit: int) -> str:
@@ -1040,7 +1041,7 @@ def worktree_cells(
         # review) PRs — blank for my own, so the column reads "whose PR is this
         # that isn't mine". Rarely populated → parked just before Title.
         Text(f"@{author}", style="cyan") if author else Text(""),
-        Text(_ellipsize(title, 48), style="grey62"),
+        Text(_ellipsize(title, _TITLE_MAX), style="grey62"),
     ]
     if show_cost:
         cells += [_cost_cell(wt)]
@@ -1179,7 +1180,7 @@ def row_tooltips(
     """Per-cell hover hints for one worktree row, aligned to `column_labels`
     order. Three jobs: decode the cryptic value columns (workspace glyph, PR
     state, CI, comments, ticket state, dirty); give back whatever the column caps
-    truncated (`_LABEL_MAX` / `_TICKET_MAX`) — a clipped cell has to stay
+    truncated (`_LABEL_MAX` / `_TICKET_MAX` / `_TITLE_MAX`) — a clipped cell has to stay
     readable *somewhere*; and name the **destination** of every cell that carries
     a hyperlink (`_cell_links`). That last one is what makes the links
     discoverable at all: an OSC 8 link is invisible until the pointer is over it
@@ -1241,7 +1242,8 @@ def row_tooltips(
             if tickets_provider != "none"
             else None,
         ]
-    tips += [None, None]  # Author, Title
+    title = cell("pr-title")
+    tips += [None, title if _ellipsize(title, _TITLE_MAX) != title else None]
     if show_cost:
         # The cell rounds whole dollars away; the hint is where the exact
         # figure lives. Blank cell → no hint, so hovering falls back to the

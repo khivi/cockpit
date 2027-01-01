@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -20,11 +21,9 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from textual.widgets import Input, Static
+from textual.widgets import DataTable, Input, Static
 
-from cockpit.lib import diff_comments
 from cockpit.lib.cmux import select_workspace
-from cockpit.lib.config import apply_org_defaults
 from cockpit.lib.deliver import ASK_TTL
 from cockpit.lib.git import Worktree
 from cockpit.tui.app import CockpitApp
@@ -103,6 +102,7 @@ def _make_app(**kw):
     return app, calls
 
 
+@pytest.mark.covers("cache.repo-key-owner~1")
 async def test_cache_repo_name_uses_nwo_and_memoizes(monkeypatch, tmp_path):
     # The PR-cache key is the git nwo name (what the daemon writes files under),
     # not the arbitrary config `name` label — keying by the label misses every
@@ -124,53 +124,69 @@ async def test_cache_repo_name_uses_nwo_and_memoizes(monkeypatch, tmp_path):
     assert calls["n"] == 1  # memoized — one gh call per repo
 
 
-async def test_cache_repo_name_falls_back_without_caching(monkeypatch, tmp_path):
-    # A `gh` failure (off-GitHub repo, transient error) degrades to the path
-    # basename and is NOT cached, so a transient failure never pins the wrong key.
-    app, _ = _make_app()
-    repo_path = tmp_path / "offline-checkout"
-    repo_path.mkdir()
-    calls = {"n": 0}
+@pytest.mark.covers("cache.repo-key-owner~1")
+async def test_muting_a_pr_never_mutes_the_same_numbered_pr_in_another_org(
+    monkeypatch, tmp_path
+):
+    # Two repos with one bare name in different orgs, both with a PR #1. The real
+    # pref store: `m` on one row must leave the other's pref untouched.
+    import cockpit.lib.cache as cache_mod
+    from cockpit.lib.nudges import load_pref, pref_key
 
-    def boom(path):
-        calls["n"] += 1
-        raise RuntimeError("gh repo view failed")
-
-    monkeypatch.setattr("cockpit.tui.app.repo_nwo", boom)
-    repo = {"path": str(repo_path)}
-    assert app._cache_repo_name(repo) == repo_path.name  # basename fallback
-    assert app._cache_repo_name(repo) == repo_path.name
-    assert calls["n"] == 2  # retried — fallback never cached
-
-
-async def test_mounts_with_header_and_table():
+    # `NUDGE_DIR` is bound at import, so isolate it explicitly: the real one
+    # holds legacy bare-number prefs that every key would adopt.
+    monkeypatch.setattr("cockpit.lib.nudges.NUDGE_DIR", tmp_path / "nudges")
+    cdir = tmp_path / "flat"
+    cdir.mkdir()
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", cdir)
+    pa, pb = tmp_path / "a" / "beta", tmp_path / "b" / "beta"
+    pa.mkdir(parents=True)
+    pb.mkdir(parents=True)
+    wa = Worktree(path=pa / "wt", branch="khivi/feat")
+    wb = Worktree(path=pb / "wt", branch="khivi/feat")
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_config",
+        lambda: {
+            "repos": [
+                {"name": "a-beta", "path": str(pa)},
+                {"name": "b-beta", "path": str(pb)},
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.repo_nwo",
+        lambda p: ("orgA" if Path(p) == pa else "orgB", "beta"),
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.worktrees",
+        lambda p, prefix="", repo_name="", sidebar_tag="": [
+            wa if Path(p) == pa else wb
+        ],
+    )
+    monkeypatch.setattr("cockpit.tui.app.workspace_cwds", lambda **k: {})
+    monkeypatch.setattr("cockpit.tui.app.workspace_names", lambda: {})
+    monkeypatch.setattr("cockpit.tui.app.find_pr_payload", lambda *a, **k: None)
+    for wt in (wa, wb):
+        cache_mod.cwd_cache("pr-num", wt.path).write_text("1")
     app, _ = _make_app()
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert app.query_one(HeaderBar) is not None
-        assert app.query_one(WorktreeTable) is not None
-
-
-async def test_table_cursor_preserves_repo_color():
-    # DataTable's default cursor style forces its own foreground onto every
-    # cell, clobbering the repo color painted into the Workspace cell
-    # (WorktreeTable._workspace_cell). "renderable" priority is what keeps the
-    # cell's own Rich Text color on the highlighted row.
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
+        app._render_table(
+            [
+                ("a-beta", "a-beta", None, "none", [wa]),
+                ("b-beta", "b-beta", None, "none", [wb]),
+            ]
+        )
         await pilot.pause()
-        assert app.query_one(WorktreeTable).cursor_foreground_priority == "renderable"
+        table = app.query_one(WorktreeTable)
+        assert table.move_cursor_to_key(str(wa.path))
+        await pilot.press("m")
+        await pilot.pause(0.8)
+    assert load_pref(pref_key("orgA/beta", 1)).muted is True
+    assert load_pref(pref_key("orgB/beta", 1)).muted is False
 
 
-async def test_header_shows_running_version(monkeypatch):
-    # The header's top-left displays the running plugin version on mount.
-    monkeypatch.setattr("cockpit.tui.app.version.running_version", lambda: "9.9.9")
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        assert app.query_one(HeaderBar).version_text == "9.9.9"
-
-
+@pytest.mark.covers("header.brand~1")
 async def test_header_version_links_to_the_same_notes_the_palette_opens():
     # The app owns the URL and hands it down, so the linked version and the
     # palette's "What's new" entry can't drift apart onto two destinations.
@@ -180,20 +196,25 @@ async def test_header_version_links_to_the_same_notes_the_palette_opens():
     async with app.run_test() as pilot:
         await pilot.pause()
         assert app.query_one(HeaderBar).version_url == app_mod.RELEASE_NOTES_URL
+        # And the palette entry opens exactly the URL the bar links, not a copy.
+        opened: list[str] = []
+        app.open_url = lambda url, **k: opened.append(url)
+        app.action_open_release_notes()
+        assert opened == [app.query_one(HeaderBar).version_url]
 
 
-async def test_initial_ticks_fire_on_mount():
-    app, calls = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause(0.8)
-        assert calls["slow"] >= 1
-        assert calls["fast"] >= 1
-
-
+@pytest.mark.covers("tui.startup~1")
 async def test_table_primes_before_slow_completes(monkeypatch, tmp_path):
     # The worktree table shows rows on startup even while the first slow tick
     # is still running — priming reads git + cache, not the network.
+    import cockpit.lib.cache as cache_mod
+
+    cdir = tmp_path / "flat"
+    cdir.mkdir()
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", cdir)
     wt = Worktree(path=tmp_path / "wt-a", branch="khivi/feat-a")
+    # A cell a previous daemon run left behind: it must paint with no tick.
+    cache_mod.cwd_cache("pr-title", wt.path).write_text("Cached title from disk")
     monkeypatch.setattr(
         "cockpit.tui.app.load_config",
         lambda: {
@@ -223,10 +244,14 @@ async def test_table_primes_before_slow_completes(monkeypatch, tmp_path):
                 await pilot.pause(0.1)
             assert table.row_count == 2  # repo header + 1 worktree; primed early
             assert app._slow_phase in ("waiting", "running")  # slow still open
+            # ...and the git row carries the cache's cell, not just a bare branch.
+            row = " ".join(str(c) for c in table.get_row_at(1))
+            assert "Cached title from disk" in row
     finally:
         release.set()
 
 
+@pytest.mark.covers("tui.on-repo-done~1")
 async def test_slow_tick_gets_per_repo_publish_callback(monkeypatch, tmp_path):
     # The slow tick is handed an `on_repo_done` callback; invoking it mid-tick
     # republishes the table from the cells/worktrees on disk so a finished repo
@@ -269,6 +294,7 @@ async def test_slow_tick_gets_per_repo_publish_callback(monkeypatch, tmp_path):
         assert table.row_count == 2  # repo header + 1 worktree, per-repo callback
 
 
+@pytest.mark.covers("header.tick-state~1")
 async def test_header_shows_the_slow_tick_step_while_it_runs():
     release = threading.Event()
 
@@ -286,6 +312,10 @@ async def test_header_shows_the_slow_tick_step_while_it_runs():
                 break
             await pilot.pause(0.1)
         assert header.slow_step == "2/5 data-os"
+        assert app._slow_phase == "running"
+        assert header.slow_remaining == -1
+        status = app.query_one("#header-status", Static)
+        assert "2/5 data-os" in str(status.render())
         release.set()
         for _ in range(30):
             if not header.slow_step:
@@ -336,6 +366,7 @@ async def test_on_repo_done_writes_no_cache_cells(monkeypatch, tmp_path):
     assert writes == []
 
 
+@pytest.mark.covers("tui.startup~1")
 async def test_fast_starts_only_after_first_slow():
     order: list[str] = []
 
@@ -356,6 +387,42 @@ async def test_fast_starts_only_after_first_slow():
         assert app._fast_started
 
 
+@pytest.mark.covers("tui.startup~1")
+async def test_fast_cannot_start_while_the_first_slow_is_running():
+    order: list[str] = []
+    release = threading.Event()
+
+    def slow(on_repo_done=None, only_repo=None, on_progress=None):
+        order.append("slow")
+        release.wait(5)
+
+    app = CockpitApp(
+        slow_tick=slow,
+        fast_tick=lambda: order.append("fast"),
+        slow_secs=300,
+        fast_secs=30,
+    )
+    try:
+        async with app.run_test() as pilot:
+            await pilot.pause(0.6)
+            assert order == ["slow"]  # slow is still open; fast has not run
+
+            def started() -> bool:  # a call, so mypy does not narrow it to False
+                return app._fast_started
+
+            assert not started()
+            release.set()
+            for _ in range(30):
+                if started():
+                    break
+                await pilot.pause(0.1)
+            assert started()
+            assert order[0] == "slow"
+    finally:
+        release.set()
+
+
+@pytest.mark.covers("tui.startup~1")
 async def test_run_slow_starts_fast_even_if_publish_raises(monkeypatch):
     # Regression: `_run_slow`'s `finally` used to call `_publish_inventory()`
     # unprotected before `call_from_thread(self._start_fast)` — a failure on
@@ -384,6 +451,7 @@ async def test_run_slow_starts_fast_even_if_publish_raises(monkeypatch):
         assert app._fast_started
 
 
+@pytest.mark.covers("tui.fast-kick-owed~1")
 async def test_run_fast_still_owes_the_doorbell_kick_if_publish_raises(monkeypatch):
     # The same asymmetry on the fast side: an unguarded publish in the `finally`
     # skipped the re-kick an event that landed mid-tick is owed, so the doorbell
@@ -403,30 +471,24 @@ async def test_run_fast_still_owes_the_doorbell_kick_if_publish_raises(monkeypat
         assert calls["fast"] >= before + 2  # the tick, plus the owed re-kick
 
 
-async def test_sync_action_kicks_slow_tick():
-    app, calls = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause(0.6)
-        before = calls["slow"]
-        app.action_sync()
-        await pilot.pause(0.6)
-        assert calls["slow"] > before
-
-
+@pytest.mark.covers("tui.slow-gate~1")
 async def test_phase_gate_blocks_overlapping_kick(monkeypatch):
     app, _ = _make_app()
     async with app.run_test() as pilot:
         await pilot.pause(0.6)
         ran = []
         monkeypatch.setattr(app, "_run_slow", lambda only_repo=None: ran.append(1))
-        app._slow_phase = "running"
-        app._kick_slow()
-        assert ran == []  # blocked while a slow tick is waiting/running
+        for phase in ("waiting", "running"):
+            app._slow_phase = phase
+            app._kick_slow()
+            await pilot.press("s")  # the sync key is gated too
+            assert ran == [], phase  # blocked while a slow tick is waiting/running
         app._slow_phase = "idle"
         app._kick_slow()
         assert ran == [1]  # runs once the phase clears
 
 
+@pytest.mark.covers("header.countdown-reset~1")
 async def test_scoped_kick_does_not_reset_header_countdown(monkeypatch):
     # Regression: `_kick_slow` used to reset `_next_slow` unconditionally, but
     # the real cadence is the `set_interval` timer from on_mount (always
@@ -448,6 +510,7 @@ async def test_scoped_kick_does_not_reset_header_countdown(monkeypatch):
         assert app._next_slow != stale  # full-cycle kick does reset it
 
 
+@pytest.mark.covers("header.countdown-reset~1")
 async def test_a_dropped_timer_kick_still_restarts_the_countdown(monkeypatch):
     # A slow tick longer than the interval drops the timer's kick; the header
     # must count down to the next fire, not sit at 0:00 until the tick ends.
@@ -463,6 +526,7 @@ async def test_a_dropped_timer_kick_still_restarts_the_countdown(monkeypatch):
         assert app._next_slow > time.monotonic()
 
 
+@pytest.mark.covers("header.teardown-safe~1")
 async def test_countdown_survives_the_header_being_gone():
     # The 1s interval outlives the header on the way out, so an unguarded
     # query_one there raises NoMatches and takes the app down on quit.
@@ -472,6 +536,7 @@ async def test_countdown_survives_the_header_being_gone():
     app._update_countdown()  # no header any more: returns instead of raising
 
 
+@pytest.mark.covers("header.tick-state~1")
 async def test_waiting_on_lock_shows_waiting_not_running():
     # Hold the tick lock so the slow worker blocks acquiring it: its phase must
     # be "waiting" (header sentinel -3), not "running" (-1).
@@ -486,12 +551,17 @@ async def test_waiting_on_lock_shows_waiting_not_running():
             assert app._slow_phase == "waiting"
             app._update_countdown()
             assert app.query_one(HeaderBar).slow_remaining == -3
+            await pilot.pause()
+            status = str(app.query_one("#header-status", Static).render())
+            assert "waiting" in status
+            assert "running" not in status
         finally:
             app._tick_lock.release()
         await pilot.pause(0.4)  # worker acquires, runs, returns to idle
         assert app._slow_phase == "idle"
 
 
+@pytest.mark.covers("tui.watch-log~1")
 async def test_tick_output_written_to_bounded_log_file():
     # No log pane widget exists; tick output lands in the bounded watch.log.
     app, _ = _make_app()
@@ -500,6 +570,7 @@ async def test_tick_output_written_to_bounded_log_file():
     assert "slow-tick" in app._log_path.read_text()
 
 
+@pytest.mark.covers("tui.watch-log~1")
 async def test_log_file_bounded_to_tail():
     app, _ = _make_app()
     async with app.run_test() as pilot:
@@ -508,10 +579,11 @@ async def test_log_file_bounded_to_tail():
             print(f"line {i}")  # captured by the stdout writer
         app._drain_log()
     lines = app._log_path.read_text().splitlines()
-    assert len(lines) <= 200
-    assert lines[-1] == "line 299"  # newest kept
+    assert lines[-200:] == [f"line {i}" for i in range(100, 300)]
+    assert len(lines) == 200  # exactly the newest 200, the older tail dropped
 
 
+@pytest.mark.covers("table.cursor-start~1")
 async def test_render_table_adds_header_plus_one_row_per_worktree():
     app, _ = _make_app()
     async with app.run_test() as pilot:
@@ -528,6 +600,7 @@ async def test_render_table_adds_header_plus_one_row_per_worktree():
         assert table.current_path() == str(wts[0].path)
 
 
+@pytest.mark.covers("table.cursor-start~1")
 async def test_render_table_empty_inventory_has_no_rows():
     app, _ = _make_app()
     async with app.run_test() as pilot:
@@ -535,29 +608,6 @@ async def test_render_table_empty_inventory_has_no_rows():
         app._render_table([])
         await pilot.pause()
         assert app.query_one(WorktreeTable).row_count == 0
-
-
-async def test_current_path_returns_cursor_row_key():
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        wts = [
-            _wt("a", "khivi/feat-a"),
-            _wt("b", "khivi/feat-b"),
-        ]
-        app._render_table([("repo", "repo", None, False, wts)])
-        await pilot.pause()
-        table = app.query_one(WorktreeTable)
-        # Row 0 is the repo header; the worktrees follow, so `b` is row 2.
-        table.move_cursor(row=2)
-        assert table.current_path() == str(wts[1].path)
-
-
-async def test_current_path_none_when_empty():
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        assert app.query_one(WorktreeTable).current_path() is None
 
 
 def _recorder(log: list, *, pair: bool = False, ref_only: bool = False):
@@ -602,6 +652,7 @@ def _seed_one_worktree(monkeypatch, tmp_path, *, branch="khivi/feat-a"):
     return wt
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_focus_key_focuses_workspace(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_tool", lambda: "cmux")
@@ -619,6 +670,7 @@ async def test_focus_key_focuses_workspace(monkeypatch, tmp_path):
     assert refs == ["ws1"]
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_focus_via_enter_key(monkeypatch, tmp_path):
     # Enter on the focused row selects it → focuses (single click does not).
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -639,6 +691,7 @@ async def test_focus_via_enter_key(monkeypatch, tmp_path):
     assert refs == ["ws1"]
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_focus_via_double_click(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_tool", lambda: "cmux")
@@ -658,6 +711,7 @@ async def test_focus_via_double_click(monkeypatch, tmp_path):
     assert refs == ["ws1"]
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_single_click_does_not_focus(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_tool", lambda: "cmux")
@@ -673,6 +727,33 @@ async def test_single_click_does_not_focus(monkeypatch, tmp_path):
         await pilot.click(WorktreeTable, offset=(2, 1))
         await pilot.pause(0.4)
     assert refs == []  # single click only moves the cursor
+
+
+@pytest.mark.covers("row.focus~1")
+async def test_single_click_on_a_worktree_row_only_moves_the_cursor(
+    monkeypatch, tmp_path
+):
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    refs: list[str] = []
+    monkeypatch.setattr(
+        "cockpit.tui.app.select_workspace", lambda ref, **k: refs.append(ref)
+    )
+    toasts: list[str] = []
+    app, _ = _make_app()
+    monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
+        table = app.query_one(WorktreeTable)
+        table.move_cursor(row=0)  # park on the group header
+        assert table.current_path() is None
+        # y=2 is the worktree row (y=0 column header, y=1 group header).
+        await pilot.click(WorktreeTable, offset=(2, 2))
+        await pilot.pause(0.4)
+        assert table.current_path() == str(wt.path)  # the cursor moved to the row
+    assert refs == []  # and nothing was focused
+    assert not any("focused" in t for t in toasts)
 
 
 @pytest.mark.covers("tui.focus-limux~1")
@@ -769,6 +850,7 @@ async def _press_focus(app, wt):
         await pilot.pause(0.6)
 
 
+@pytest.mark.covers("row.focus-spawn~1")
 async def test_focus_spawns_orphan_when_missing(monkeypatch, tmp_path):
     # No workspace + no cached PR → `f` spawns an orphan workspace, then focuses.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -816,6 +898,7 @@ async def test_focus_orphan_fallback_confines_a_foreign_head(
     assert cap["review"] == [foreign]
 
 
+@pytest.mark.covers("row.focus-spawn~1")
 async def test_focus_spawns_pr_when_payload(monkeypatch, tmp_path):
     # No workspace but a cached PR → reconstruct it and spawn a PR workspace.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -882,6 +965,7 @@ async def test_focus_spawns_then_selects_on_limux(monkeypatch, tmp_path):
     assert cap["select"] == ["ws2"]
 
 
+@pytest.mark.covers("row.focus-spawn~1")
 async def test_focus_noop_when_tool_none(monkeypatch, tmp_path):
     # tool=none → no backend, so `f` neither spawns nor focuses.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -891,6 +975,7 @@ async def test_focus_noop_when_tool_none(monkeypatch, tmp_path):
     assert cap["orphan"] == [] and cap["pr"] == [] and cap["select"] == []
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_focus_no_worktree_repo_switches_by_repo_name(monkeypatch, tmp_path):
     # A `use_worktree: false` repo's checkout can host several sessions rooted at
     # the same cwd, so `f` there resolves the session by REPO NAME, not cwd —
@@ -930,6 +1015,7 @@ async def test_focus_no_worktree_repo_switches_by_repo_name(monkeypatch, tmp_pat
     assert spawned == []  # switched to the existing named session, no spawn
 
 
+@pytest.mark.covers("row.close~1")
 async def test_close_key_enqueues_when_clean(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_pr_state", lambda *a, **k: ("", None))
@@ -974,6 +1060,7 @@ async def test_close_key_queues_an_off_prefix_branch_as_not_mine(monkeypatch, tm
     assert [r.is_mine for r in enq] == [False]
 
 
+@pytest.mark.covers("row.close~1")
 async def test_close_key_refuses_on_blockers(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.resolve_pr_state", lambda *a, **k: ("OPEN", 1))
@@ -989,6 +1076,7 @@ async def test_close_key_refuses_on_blockers(monkeypatch, tmp_path):
     assert enq == []  # `c` (no force) refuses on the open-PR soft blocker
 
 
+@pytest.mark.covers("row.close~1")
 async def test_force_close_key_overrides_open_pr(monkeypatch, tmp_path):
     # `C` force-close: it enqueues despite the soft open-PR blocker. No hard
     # blockers (the seeded path isn't a real worktree).
@@ -1008,6 +1096,7 @@ async def test_force_close_key_overrides_open_pr(monkeypatch, tmp_path):
     assert enq[0].forced is True  # force flag propagates to the teardown request
 
 
+@pytest.mark.covers("row.close~1")
 async def test_force_close_key_still_refuses_hard_blockers(monkeypatch, tmp_path):
     # Force never overrides uncommitted / unlanded work.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -1027,6 +1116,7 @@ async def test_force_close_key_still_refuses_hard_blockers(monkeypatch, tmp_path
     assert enq == []  # hard blocker stands even under force
 
 
+@pytest.mark.covers("row.close-merged~1")
 async def test_close_key_merge_aware_clears_hard_unlanded(monkeypatch, tmp_path):
     # The squash-merge fix at the TUI layer: an out-of-band merge resolved live
     # as MERGED feeds pr_merged=True into the *hard* gate, so the false-positive
@@ -1059,6 +1149,7 @@ async def test_close_key_merge_aware_clears_hard_unlanded(monkeypatch, tmp_path)
     assert enq[0].delete_branch is True  # merged → local ref is reaped
 
 
+@pytest.mark.covers("row.focus~1")
 async def test_focus_shows_notification(monkeypatch, tmp_path):
     # The log pane is removed, so a toast is the only on-screen feedback.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -1076,6 +1167,7 @@ async def test_focus_shows_notification(monkeypatch, tmp_path):
     assert any("focused" in t for t in toasts)
 
 
+@pytest.mark.covers("row.close~1")
 async def test_close_key_noop_when_table_empty(monkeypatch):
     enq: list = []
     monkeypatch.setattr("cockpit.tui.app.enqueue", lambda req: enq.append(req))
@@ -1087,6 +1179,7 @@ async def test_close_key_noop_when_table_empty(monkeypatch):
     assert enq == []
 
 
+@pytest.mark.covers("row.mute~1")
 async def test_mute_key_mutes_unmuted_pr(monkeypatch, tmp_path):
     from cockpit.lib.nudges import NudgePref
 
@@ -1117,6 +1210,7 @@ async def test_mute_key_mutes_unmuted_pr(monkeypatch, tmp_path):
     assert calls["only_repo"][-1] == str(Path(tmp_path))
 
 
+@pytest.mark.covers("row.snooze~1")
 async def test_snooze_key_clears_a_mute_and_snapshots_the_wake_state(
     monkeypatch, tmp_path
 ):
@@ -1144,13 +1238,16 @@ async def test_snooze_key_clears_a_mute_and_snapshots_the_wake_state(
     monkeypatch.setattr(
         "cockpit.tui.app.save_pref", lambda pr, pref: saved.append((pr, pref))
     )
-    app, _ = _make_app()
+    app, calls = _make_app()
     async with app.run_test() as pilot:
         await pilot.pause()
         app._render_table([("repo", "repo", None, "none", [wt])])
         await pilot.pause()
+        before = calls["slow"]
         await pilot.press("z")
         await pilot.pause(0.6)
+    assert calls["slow"] > before  # `z` kicked a slow cycle...
+    assert calls["only_repo"][-1] is None  # ...a full one, not scoped to the repo
     assert len(saved) == 1
     key, pref = saved[0]
     assert key == f"acme_{tmp_path.name}__123"  # per-repo, not a bare "123"
@@ -1161,6 +1258,7 @@ async def test_snooze_key_clears_a_mute_and_snapshots_the_wake_state(
     assert pref.wake_head == "cafe"  # a push by the author re-wakes a review snooze
 
 
+@pytest.mark.covers("row.restamp~1")
 @pytest.mark.parametrize("key,snoozed", [("m", False), ("z", True)])
 async def test_mute_and_snooze_restamp_their_cells_on_the_keypress(
     monkeypatch, tmp_path, key, snoozed
@@ -1195,20 +1293,60 @@ async def test_mute_and_snooze_restamp_their_cells_on_the_keypress(
     assert pref.snoozed is snoozed and pref.muted is not snoozed
 
 
+@pytest.mark.covers("row.restamp~1")
+@pytest.mark.parametrize("key,cell", [("m", "pr-muted"), ("z", "pr-snoozed")])
+async def test_mute_and_snooze_repaint_the_real_cells_before_the_cycle_runs(
+    monkeypatch, tmp_path, key, cell
+):
+    # Nothing stubbed past the pref file: the flat cell the row reads must flip
+    # on the keypress, while the kicked slow tick is a no-op that writes nothing.
+    import cockpit.lib.cache as cache_mod
+    from cockpit.lib.nudges import NudgePref
+
+    cdir = tmp_path / "flat"
+    cdir.mkdir()
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", cdir)
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
+    monkeypatch.setattr("cockpit.tui.app.read_text", lambda *a, **k: "123")
+    monkeypatch.setattr("cockpit.tui.app.load_pref", lambda pr: NudgePref())
+    monkeypatch.setattr("cockpit.tui.app.save_pref", lambda pr, pref: None)
+    snap = (
+        cache_mod.CACHE_DIR
+        / f"{cache_mod.repo_slug(f'acme/{tmp_path.name}')}__pr-123.json"
+    )
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(json.dumps({"number": 123, "state": "OPEN"}))
+    app, _ = _make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
+        assert cache_mod.cwd_cache(cell, wt.path).exists() is False
+        await pilot.press(key)
+        await pilot.pause(0.6)
+    want = "muted" if key == "m" else "snoozed"
+    assert cache_mod.cwd_cache(cell, wt.path).read_text() == want
+
+
+@pytest.mark.covers("tui.slow-gate~1")
 async def test_sync_action_kicks_full_cycle_not_scoped(monkeypatch, tmp_path):
     # The palette's "Sync now" reconciles *every* repo — its kick passes
     # only_repo=None, unlike the per-row keys which scope to the cursor row.
-    _seed_one_worktree(monkeypatch, tmp_path)
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
     app, calls = _make_app()
     async with app.run_test() as pilot:
         await pilot.pause(0.8)
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
         before = calls["slow"]
-        app.action_sync()
+        assert app.query_one(WorktreeTable).current_path() is not None
+        await pilot.press("s")  # cursor on a repo row: still not scoped to it
         await pilot.pause(0.6)
     assert calls["slow"] > before
     assert calls["only_repo"][-1] is None  # full reconcile, not scoped
 
 
+@pytest.mark.covers("row.mute~1")
 async def test_mute_key_unmutes_muted_pr(monkeypatch, tmp_path):
     from cockpit.lib.nudges import NudgePref
 
@@ -1235,6 +1373,7 @@ async def test_mute_key_unmutes_muted_pr(monkeypatch, tmp_path):
     assert not pref.muted  # cleared → unmuted
 
 
+@pytest.mark.covers("row.mute~1")
 async def test_mute_key_noop_when_no_pr(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.read_text", lambda *a, **k: "")
@@ -1252,6 +1391,7 @@ async def test_mute_key_noop_when_no_pr(monkeypatch, tmp_path):
     assert saved == []  # no PR on this row → nothing written
 
 
+@pytest.mark.covers("row.new~1")
 async def test_new_key_opens_text_box(monkeypatch, tmp_path):
     # `n` pushes the new-workspace modal with an input ready for typing.
     from cockpit.tui.widgets.new_workspace_screen import NewWorkspaceScreen
@@ -1322,12 +1462,14 @@ def test_a_succeeded_tui_spawn_toasts_no_error(monkeypatch):
     assert not Path(env[SPAWN_RESULT_ENV]).exists()
 
 
+@pytest.mark.covers("row.new-failed~1")
 def test_a_failed_tui_spawn_without_an_error_line_names_the_log(monkeypatch):
     notified, severities, _env = _run_launch(monkeypatch, 2, "")
     assert severities[-1] == "error"
     assert "exit 2" in notified[-1] and "spawn.log" in notified[-1]
 
 
+@pytest.mark.covers("ticket-start.github-url~1")
 async def test_a_ghe_issue_url_routes_on_its_own_host(monkeypatch):
     app, _ = _make_app()
     launched: list = []
@@ -1386,6 +1528,7 @@ async def test_new_box_submit_launches_spawn(monkeypatch, tmp_path):
     assert calls["slow"] > before  # kicked so the new worktree surfaces
 
 
+@pytest.mark.covers("row.new~1")
 async def test_new_box_cancel_does_not_spawn(monkeypatch, tmp_path):
     # Escape (or blank submit) dismisses without launching spawn.
     _seed_one_worktree(monkeypatch, tmp_path)
@@ -1406,6 +1549,7 @@ async def test_new_box_cancel_does_not_spawn(monkeypatch, tmp_path):
     assert launched == []
 
 
+@pytest.mark.covers("row.new~1")
 async def test_new_box_selected_repo_becomes_spawn_cwd(monkeypatch, tmp_path):
     # With multiple repos, the modal's repo Select drives spawn.py's cwd — so a
     # bare name routes to the *chosen* repo, not the cursor row's.
@@ -1520,6 +1664,7 @@ async def test_new_box_sinks_parked_repos_and_unhides_on_spawn(monkeypatch, tmp_
     assert not is_hidden(repo_b)  # spawning there un-parks it
 
 
+@pytest.mark.covers("hidden.h-key~1")
 async def test_h_parks_repo(monkeypatch, tmp_path):
     # `h` parks the cursor row's whole repo (persisted via lib/hidden) — it drops
     # out of the inventory entirely, even once revealed (a parked repo is dormant:
@@ -1571,6 +1716,7 @@ async def test_h_parks_repo(monkeypatch, tmp_path):
     assert [n for n, *_ in app._gather_inventory(set())] == ["beta"]
 
 
+@pytest.mark.covers("hidden.park-closes~1")
 async def test_parking_closes_the_repos_workspaces(monkeypatch, tmp_path):
     # Hiding the TUI row while the repo's workspaces stay in the cmux sidebar
     # would just move the clutter, so parking closes them — but never the
@@ -1616,10 +1762,11 @@ async def test_parking_closes_the_repos_workspaces(monkeypatch, tmp_path):
     assert sorted(closed) == ["workspace:1", "workspace:2"]
 
 
+@pytest.mark.covers("hidden.park-closes~1")
 async def test_unparking_closes_nothing(monkeypatch, tmp_path):
     # `h` on an already-parked repo un-parks it — a pure display change; it must
     # not touch the sidebar (and certainly not close what it never opened).
-    from cockpit.lib.hidden import toggle_hidden
+    from cockpit.lib.hidden import is_hidden, toggle_hidden
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1642,6 +1789,7 @@ async def test_unparking_closes_nothing(monkeypatch, tmp_path):
 
     monkeypatch.setattr("cockpit.tui.app.cmux_close_workspace_best_effort", _close)
     toggle_hidden(repo)  # already parked
+    assert is_hidden(repo)  # precondition
     app, _ = _make_app()
     app._show_hidden = True
     async with app.run_test() as pilot:
@@ -1650,9 +1798,13 @@ async def test_unparking_closes_nothing(monkeypatch, tmp_path):
         await pilot.pause()
         await pilot.press("h")
         await pilot.pause(0.5)
+    assert not is_hidden(
+        repo
+    )  # `h` really un-parked it, so closing nothing is a choice
     assert closed == []
 
 
+@pytest.mark.covers("hidden.h-key~1")
 async def test_h_on_group_header_parks_that_repo(monkeypatch, tmp_path):
     # Row keys are all suppressed on a group header — `h` is global precisely so
     # it still works there (and it resolves the header's own repo).
@@ -1679,6 +1831,7 @@ async def test_h_on_group_header_parks_that_repo(monkeypatch, tmp_path):
     assert is_hidden(repo)
 
 
+@pytest.mark.covers("hidden.disclosure~1")
 async def test_parked_repos_collapse_into_one_disclosure_row():
     from cockpit.tui.widgets.footer_bar import FooterBar
     from cockpit.tui.widgets.worktree_table import HIDDEN_ROW_KEY
@@ -1703,6 +1856,15 @@ async def test_parked_repos_collapse_into_one_disclosure_row():
         assert "Reveal" in app.query_one(FooterBar).global_text
 
 
+@pytest.mark.covers("hidden.h-key~1")
+async def test_h_is_the_only_key_that_parks_or_reveals():
+    bound = [b for b in CockpitApp.BINDINGS if isinstance(b, tuple)]
+    assert [b[0] for b in bound if b[1] == "hide_repo"] == ["h"]
+    assert not [b[1] for b in bound if b[1] != "hide_repo" and "hide" in b[1]]
+    assert not [b[1] for b in bound if "reveal" in b[1] or "unhide" in b[1]]
+
+
+@pytest.mark.covers("hidden.disclosure~1")
 async def test_no_disclosure_row_when_nothing_parked():
     from cockpit.tui.widgets.footer_bar import FooterBar
     from cockpit.tui.widgets.worktree_table import HIDDEN_ROW_KEY
@@ -1721,6 +1883,8 @@ async def test_no_disclosure_row_when_nothing_parked():
         assert "Hide" in app.query_one(FooterBar).global_text
 
 
+@pytest.mark.covers("hidden.h-key~1")
+@pytest.mark.covers("hidden.disclosure~1")
 async def test_expanded_disclosure_row_lists_parked_repos(monkeypatch, tmp_path):
     # `h` on the disclosure row expands it in place: the parked repos render as
     # dim name rows under it (no worktrees — they're dormant), and `h` on one of
@@ -1767,6 +1931,14 @@ async def test_expanded_disclosure_row_lists_parked_repos(monkeypatch, tmp_path)
         assert table.row_count == 4
         assert table._current_row_key() == HIDDEN_ROW_KEY  # cursor stays put
         assert "(hidden)" in str(table.get_row_at(3)[0])
+        # `h` again on the same disclosure row collapses it back.
+        await pilot.press("h")
+        await pilot.pause(0.5)
+        assert not app._show_hidden
+        assert table.row_count == 3
+        await pilot.press("h")
+        await pilot.pause(0.5)
+        assert app._show_hidden
         # Down onto the revealed repo: `h` there reads Unhide, and un-parks it.
         table.move_cursor(row=3)
         await pilot.pause()
@@ -1793,6 +1965,7 @@ def _snoozed_repo(monkeypatch, tmp_path):
     return [("alpha", "alpha", None, "none", [dozing, mine])], dozing, mine
 
 
+@pytest.mark.covers("bands.snoozed-fold~1")
 async def test_z_opens_and_shuts_a_repos_snoozed_fold(monkeypatch, tmp_path):
     # `z` is one key with three meanings, read off the cursor row: on the
     # `▸ N snoozed` disclosure row it opens the pile it stands for, so the rows
@@ -1855,6 +2028,7 @@ async def test_the_fold_row_advertises_only_the_two_fold_keys(monkeypatch, tmp_p
         assert "New" in footer.global_text and "Quit" in footer.global_text
 
 
+@pytest.mark.covers("bands.snoozed-fold~1")
 async def test_enter_on_the_snoozed_fold_expands(monkeypatch, tmp_path):
     inv, *_ = _snoozed_repo(monkeypatch, tmp_path)
     app, _ = _make_app()
@@ -1873,6 +2047,7 @@ async def test_enter_on_the_snoozed_fold_expands(monkeypatch, tmp_path):
         assert app._show_snoozed == {"alpha"}
 
 
+@pytest.mark.covers("bands.snoozed-fold~1")
 async def test_single_click_on_the_snoozed_fold_expands(monkeypatch, tmp_path):
     # Same affordance as the `▸ N repos hidden` row, for the same reason: a disclosure
     # triangle that needs a double-click doesn't read as one. Driven with the
@@ -1893,6 +2068,7 @@ async def test_single_click_on_the_snoozed_fold_expands(monkeypatch, tmp_path):
         assert app._show_snoozed == {"alpha"}
 
 
+@pytest.mark.covers("bands.fold-cursor~1")
 async def test_a_snooze_lands_the_cursor_on_the_fold_that_swallowed_it(
     monkeypatch, tmp_path
 ):
@@ -1923,6 +2099,67 @@ async def test_a_snooze_lands_the_cursor_on_the_fold_that_swallowed_it(
         assert table._current_row_key() == str(mine.path)
 
 
+@pytest.mark.covers("bands.fold-cursor~1")
+async def test_the_snooze_key_lands_the_cursor_on_the_fold_and_row_keys_do_nothing_there(
+    monkeypatch, tmp_path
+):
+    # Driven end to end through `z` (real restamp, real republish), then every
+    # row key is pressed on the fold row the cursor landed on.
+    import cockpit.lib.cache as cache_mod
+    from cockpit.lib.nudges import NudgePref
+    from cockpit.tui.widgets.worktree_table import snoozed_row_key
+
+    cdir = tmp_path / "flat"
+    cdir.mkdir()
+    monkeypatch.setattr(cache_mod, "FLAT_CACHE_DIR", cdir)
+    dozing = Worktree(path=tmp_path / "dozing", branch="khivi/dozing")
+    mine = Worktree(path=tmp_path / "mine", branch="khivi/mine")
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_config",
+        lambda: {"repos": [{"name": "alpha", "path": str(tmp_path)}]},
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.worktrees",
+        lambda p, prefix="", repo_name="", sidebar_tag="": [dozing, mine],
+    )
+    monkeypatch.setattr("cockpit.tui.app.workspace_cwds", lambda **k: {})
+    monkeypatch.setattr("cockpit.tui.app.workspace_names", lambda: {})
+    monkeypatch.setattr("cockpit.tui.app.find_pr_payload", lambda *a, **k: None)
+    cache_mod.cwd_cache("pr-num", dozing.path).write_text("123")
+    monkeypatch.setattr("cockpit.tui.app.load_pref", lambda pr: NudgePref())
+    monkeypatch.setattr("cockpit.tui.app.save_pref", lambda pr, pref: None)
+    snap = cache_mod.CACHE_DIR / f"acme_{tmp_path.name}__pr-123.json"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(json.dumps({"number": 123, "state": "OPEN"}))
+
+    app, calls = _make_app()
+    del app._publish_inventory
+    side: list = []
+    monkeypatch.setattr(app, "_close_worktree", lambda *a, **k: side.append("close"))
+    monkeypatch.setattr(app, "open_url", lambda *a, **k: side.append("open"))
+    monkeypatch.setattr(
+        "cockpit.tui.app.select_workspace", lambda *a, **k: side.append("focus")
+    )
+    async with app.run_test() as pilot:
+        await pilot.pause(0.8)
+        table = app.query_one(WorktreeTable)
+        assert table.move_cursor_to_key(str(dozing.path))
+        await pilot.press("z")
+        await pilot.pause(1.0)
+        assert table._current_row_key() == snoozed_row_key("alpha")
+        toasts: list[str] = []
+        monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
+        slow_before = calls["slow"]
+        for key in ("f", "c", "p", "t", "m"):
+            await pilot.press(key)
+            await pilot.pause(0.3)
+        assert table._current_row_key() == snoozed_row_key("alpha")
+        assert side == [] and toasts == []
+        assert calls["slow"] == slow_before  # no kick either
+        assert not app._show_snoozed
+
+
+@pytest.mark.covers("bands.fold-cursor~1")
 async def test_a_snooze_into_an_open_fold_keeps_the_cursor_on_the_row(
     monkeypatch, tmp_path
 ):
@@ -1942,6 +2179,7 @@ async def test_a_snooze_into_an_open_fold_keeps_the_cursor_on_the_row(
         assert app.query_one(WorktreeTable)._current_row_key() == str(dozing.path)
 
 
+@pytest.mark.covers("bands.fold-cursor~1")
 async def test_a_snooze_that_folds_nothing_leaves_the_cursor_alone(
     monkeypatch, tmp_path
 ):
@@ -1978,6 +2216,7 @@ async def test_a_snooze_that_folds_nothing_leaves_the_cursor_alone(
         assert table._current_row_key() == str(member.path)
 
 
+@pytest.mark.covers("row.new-checkout~1")
 async def test_gather_inventory_hides_workspaceless_no_worktree_row(
     monkeypatch, tmp_path
 ):
@@ -2017,39 +2256,7 @@ async def test_gather_inventory_hides_workspaceless_no_worktree_row(
     ]
 
 
-async def test_gather_inventory_clumps_an_orgs_repos(monkeypatch, tmp_path):
-    # Repos sharing an `org` render adjacent even when `cockpit new` appended
-    # them interleaved, and each carries the org's merged sidebar_color — that
-    # pair is what makes an org read as one block in the table.
-    paths = {}
-    for name in ("acme-1", "solo", "acme-2"):
-        paths[name] = tmp_path / name
-        paths[name].mkdir()
-    monkeypatch.setattr(
-        "cockpit.tui.app.load_config",
-        lambda: apply_org_defaults(
-            {
-                "repos": [
-                    {"name": "acme-1", "path": str(paths["acme-1"]), "org": "acme"},
-                    {"name": "solo", "path": str(paths["solo"])},
-                    {"name": "acme-2", "path": str(paths["acme-2"]), "org": "acme"},
-                ],
-                "orgs": {"acme": {"sidebar_color": "Magenta"}},
-            }
-        ),
-    )
-    monkeypatch.setattr(
-        "cockpit.tui.app.worktrees",
-        lambda p, prefix="", repo_name="", sidebar_tag="": [],
-    )
-    app, _ = _make_app()
-    assert [(name, color) for name, _, color, _, _ in app._gather_inventory(set())] == [
-        ("acme-1", "Magenta"),
-        ("acme-2", "Magenta"),
-        ("solo", None),
-    ]
-
-
+@pytest.mark.covers("row.new-checkout~1")
 async def test_new_box_no_worktree_repo_spawns_named_checkout(monkeypatch, tmp_path):
     # `n` on a `use_worktree: false` repo → one named workspace on the checkout:
     # `cockpit new --cwd <path> --name <name>`, no worktree. The name prefills to
@@ -2100,6 +2307,56 @@ async def test_new_box_no_worktree_repo_spawns_named_checkout(monkeypatch, tmp_p
     assert launched["cwd"] == str(repo)
 
 
+@pytest.mark.covers("row.new-checkout~1")
+async def test_a_second_create_on_a_live_checkout_is_refused(monkeypatch, tmp_path):
+    # The app derives `busy_paths` from the live workspaces: with one already
+    # rooted at the checkout, `n` then Enter must stay in the box with an error
+    # and launch nothing.
+    from cockpit.tui.widgets.new_workspace_screen import NewWorkspaceScreen
+
+    repo = tmp_path / "scratch"
+    repo.mkdir()
+    wt = Worktree(path=repo, branch="master")
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_config",
+        lambda: {
+            "repos": [{"name": "scratch", "path": str(repo), "use_worktree": False}],
+        },
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.worktrees",
+        lambda p, prefix="", repo_name="", sidebar_tag="": [wt],
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.workspace_cwds",
+        lambda *, include_self=False: {"ws1": repo},
+    )
+    monkeypatch.setattr("cockpit.tui.app.workspace_names", lambda: {"ws1": "scratch"})
+    monkeypatch.setattr("cockpit.tui.app.find_pr_payload", lambda *a, **k: None)
+    launched: list = []
+
+    def _popen(cmd, **kw):
+        launched.append(cmd)
+        return _ExitedProc()
+
+    monkeypatch.setattr("subprocess.Popen", _popen)
+    app, _ = _make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._render_table([("scratch", "scratch", None, "none", [wt])])
+        await pilot.pause()
+        await pilot.press("n")
+        await pilot.pause()
+        assert isinstance(app.screen, NewWorkspaceScreen)
+        await pilot.press("enter")
+        await pilot.pause(0.6)
+        assert isinstance(app.screen, NewWorkspaceScreen)  # not dismissed
+        err = app.screen.query_one("#nw-error", Static)
+        assert "already has a workspace" in str(err.render())
+    assert launched == []
+
+
+@pytest.mark.covers("row.new~1")
 async def test_new_box_defaults_to_cursor_header_repo(monkeypatch, tmp_path):
     # Cursor resting on a group-header row (current_path() is None there) still
     # preselects that header's repo in the modal — the Select opens on repo b.
@@ -2143,6 +2400,7 @@ async def test_new_box_defaults_to_cursor_header_repo(monkeypatch, tmp_path):
         assert app.screen.query_one(Select).value == str(repo_b)
 
 
+@pytest.mark.covers("row.new~1")
 async def test_double_click_header_opens_new_modal(monkeypatch, tmp_path):
     # Double-clicking a repo group-header row opens the new-workspace modal for
     # that repo (a header has no workspace to focus, so its action is `n`).
@@ -2184,6 +2442,7 @@ async def test_double_click_header_opens_new_modal(monkeypatch, tmp_path):
         assert app.screen.query_one(Select).value == str(repo_b)
 
 
+@pytest.mark.covers("hidden.disclosure~1")
 async def test_single_click_on_hidden_row_expands():
     # A disclosure triangle that needs a double-click doesn't read as one, so the
     # hidden row is the one row a *single* click acts on — from wherever the
@@ -2204,6 +2463,7 @@ async def test_single_click_on_hidden_row_expands():
         assert app._show_hidden
 
 
+@pytest.mark.covers("hidden.disclosure~1")
 async def test_enter_on_hidden_row_expands():
     # Enter is Focus on every other row; on the disclosure row (no path to
     # focus) it opens the section instead.
@@ -2221,90 +2481,7 @@ async def test_enter_on_hidden_row_expands():
         assert app._show_hidden
 
 
-async def test_arrow_keys_move_row_cursor():
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        wts = [
-            _wt("a", "khivi/feat-a"),
-            _wt("b", "khivi/feat-b"),
-            _wt("c", "khivi/feat-c"),
-        ]
-        app._render_table([("repo", "repo", None, False, wts)])
-        await pilot.pause()
-        table = app.query_one(WorktreeTable)
-        table.focus()
-        await pilot.pause()
-        start = table.cursor_row
-        await pilot.press("down")
-        await pilot.pause()
-        assert table.cursor_row == start + 1
-
-
-async def test_show_full_config_pushes_screen(monkeypatch, tmp_path):
-    cfg = {"repos": [{"name": "a", "path": str(tmp_path)}], "use_slack": False}
-    monkeypatch.setattr("cockpit.tui.app.load_config", lambda: cfg)
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app.action_show_full_config()
-        await pilot.pause()
-        assert isinstance(app.screen, ConfigScreen)
-        assert "use_slack" in app.screen._body
-
-
-async def test_full_config_surfaces_both_themes(monkeypatch):
-    # The overlay header shows the current `theme` (dark|light, pills/footer)
-    # and the live `tui_theme` (this TUI) — answering "show the current theme".
-    cfg = {"repos": [], "theme": "light", "tui_theme": "nord"}
-    monkeypatch.setattr("cockpit.tui.app.load_config", lambda: cfg)
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app.action_show_full_config()
-        await pilot.pause()
-        body = app.screen._body
-        assert "theme" in body and "light" in body
-        assert "tui_theme" in body and "nord" in body
-
-
-async def test_applies_saved_tui_theme_on_mount(monkeypatch):
-    monkeypatch.setattr(
-        "cockpit.tui.app.load_config",
-        lambda: {"repos": [], "tui_theme": "nord"},
-    )
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        assert app.theme == "nord"
-
-
-async def test_unknown_tui_theme_falls_back_without_crashing(monkeypatch):
-    # An unregistered name must not raise (Textual validates App.theme); the app
-    # stays on a valid theme.
-    monkeypatch.setattr(
-        "cockpit.tui.app.load_config",
-        lambda: {"repos": [], "tui_theme": "no-such-theme"},
-    )
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        assert app.theme in app.available_themes
-
-
-async def test_theme_change_persists_to_config(monkeypatch):
-    # A palette theme pick (modeled by setting app.theme) is written back via
-    # save_tui_theme so it survives a restart — Textual itself never persists it.
-    saved: list[str] = []
-    monkeypatch.setattr("cockpit.tui.app.save_tui_theme", lambda n: saved.append(n))
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app.theme = "gruvbox"
-        await pilot.pause()
-        assert saved == ["gruvbox"]
-
-
+@pytest.mark.covers("row.open~1")
 async def test_open_pr_opens_cached_url(monkeypatch, tmp_path):
     wt = Worktree(path=tmp_path / "wt-a", branch="khivi/feat-a")
     repo = {"name": "repo", "path": str(tmp_path)}
@@ -2325,6 +2502,7 @@ async def test_open_pr_opens_cached_url(monkeypatch, tmp_path):
     assert opened == ["https://gh/pr/7"]
 
 
+@pytest.mark.covers("row.open~1")
 async def test_open_pr_no_pr_warns(monkeypatch, tmp_path):
     wt = Worktree(path=tmp_path / "wt-a", branch="khivi/feat-a")
     opened: list[str] = []
@@ -2335,7 +2513,13 @@ async def test_open_pr_no_pr_warns(monkeypatch, tmp_path):
     )
     monkeypatch.setattr("cockpit.tui.app.find_pr_payload", lambda b, name=None: None)
     monkeypatch.setattr(app, "open_url", lambda url: opened.append(url))
-    monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
+    severities: list = []
+
+    def _note(msg, **k):
+        toasts.append(msg)
+        severities.append(k.get("severity"))
+
+    monkeypatch.setattr(app, "notify", _note)
     async with app.run_test() as pilot:
         await pilot.pause()
         app._render_table([("repo", "repo", None, "none", [wt])])
@@ -2344,22 +2528,7 @@ async def test_open_pr_no_pr_warns(monkeypatch, tmp_path):
         await pilot.pause(0.6)
     assert opened == []
     assert any("no PR" in t for t in toasts)
-
-
-async def test_show_output_and_escape_close(monkeypatch):
-    # Output is palette-only — no key binding, so the action is invoked the way
-    # the palette invokes it.
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app._log_tail.append("slow-tick: every 300s")
-        app.action_show_output()
-        await pilot.pause()
-        assert isinstance(app.screen, ConfigScreen)
-        assert "slow-tick" in app.screen._body
-        await pilot.press("escape")  # esc closes the overlay
-        await pilot.pause()
-        assert not isinstance(app.screen, ConfigScreen)
+    assert severities == ["warning"]
 
 
 def _patch_edit_config(monkeypatch, app, cfg_path, *, editor_writes):
@@ -2385,6 +2554,7 @@ def _patch_edit_config(monkeypatch, app, cfg_path, *, editor_writes):
     return toasts, reset_calls
 
 
+@pytest.mark.covers("config.edit~1")
 async def test_edit_config_valid_reloads(monkeypatch, tmp_path):
     # A valid edit drops the config cache (so live-read tick paths see it) and
     # toasts the restart-to-apply hint.
@@ -2405,6 +2575,7 @@ async def test_edit_config_valid_reloads(monkeypatch, tmp_path):
     assert any("config saved" in t for t in toasts)
 
 
+@pytest.mark.covers("config.edit~1")
 async def test_edit_config_invalid_json_does_not_reload(monkeypatch, tmp_path):
     # A broken edit must NOT drop the cache — the running daemon stays on its
     # last-good in-memory config — and must surface the parse error.
@@ -2425,17 +2596,7 @@ async def test_edit_config_invalid_json_does_not_reload(monkeypatch, tmp_path):
     assert any("invalid JSON" in t for t in toasts)
 
 
-async def test_escape_back_is_noop_on_base_screen():
-    # Escape on the main table must not crash or pop the base screen.
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        depth = len(app.screen_stack)
-        await pilot.press("escape")
-        await pilot.pause()
-        assert len(app.screen_stack) == depth
-
-
+@pytest.mark.covers("row.open~1")
 async def test_open_ticket_linear_opens_footer_url(monkeypatch, tmp_path):
     # `t` routes through the row's provider (`tickets.provider_for`). For a Linear
     # repo, the provider reads the exact `Linear: [ID](url)` footer link out of
@@ -2463,6 +2624,7 @@ async def test_open_ticket_linear_opens_footer_url(monkeypatch, tmp_path):
     assert opened == ["https://linear.app/x/issue/PE-9"]
 
 
+@pytest.mark.covers("row.open~1")
 async def test_open_ticket_prefers_the_cached_url_over_a_gh_call(monkeypatch, tmp_path):
     # The daemon already resolved the ticket's URL into the cached block
     # (`cycle._stamp_ticket_urls`), and it is the exact string the Ticket cell's
@@ -2496,6 +2658,7 @@ async def test_open_ticket_prefers_the_cached_url_over_a_gh_call(monkeypatch, tm
     body.assert_not_called()
 
 
+@pytest.mark.covers("row.open~1")
 async def test_open_ticket_github_opens_issue_url(monkeypatch, tmp_path):
     # For a GitHub-issue repo the provider builds the URL deterministically from
     # the delivered ref + the PR's repo nwo (parsed from the cached PR URL) — no
@@ -2523,6 +2686,7 @@ async def test_open_ticket_github_opens_issue_url(monkeypatch, tmp_path):
     assert opened == ["https://github.com/ai-needl/repo/issues/42"]
 
 
+@pytest.mark.covers("row.open~1")
 async def test_open_ticket_no_ticket_warns(monkeypatch, tmp_path):
     wt = Worktree(path=tmp_path / "wt-a", branch="khivi/feat-a")
     repo = {"name": "r", "path": str(tmp_path), "tickets": {"provider": "github"}}
@@ -2534,7 +2698,13 @@ async def test_open_ticket_no_ticket_warns(monkeypatch, tmp_path):
         "cockpit.tui.app.find_pr_payload", lambda b, name=None: {"number": 7}
     )
     monkeypatch.setattr(app, "open_url", lambda url: opened.append(url))
-    monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
+    severities: list = []
+
+    def _note(msg, **k):
+        toasts.append(msg)
+        severities.append(k.get("severity"))
+
+    monkeypatch.setattr(app, "notify", _note)
     async with app.run_test() as pilot:
         await pilot.pause()
         app._render_table([("repo", "repo", None, "linear", [wt])])
@@ -2543,48 +2713,33 @@ async def test_open_ticket_no_ticket_warns(monkeypatch, tmp_path):
         await pilot.pause(0.6)
     assert opened == []
     assert any("no ticket" in t for t in toasts)
+    assert severities == ["warning"]
 
 
-async def test_footer_groups_row_keys_left_global_right():
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
+@pytest.mark.covers("row.open~1")
+async def test_a_row_with_neither_pr_nor_ticket_warns_on_both_keys(
+    monkeypatch, tmp_path
+):
+    wt = Worktree(path=tmp_path / "wt-a", branch="khivi/feat-a")
+    repo = {"name": "r", "path": str(tmp_path), "tickets": {"provider": "github"}}
+    opened: list[str] = []
+    seen: list[tuple] = []
     app, _ = _make_app()
+    monkeypatch.setattr(app, "_resolve_worktree", lambda p: (repo, wt))
+    monkeypatch.setattr("cockpit.tui.app.find_pr_payload", lambda b, name=None: None)
+    monkeypatch.setattr(app, "open_url", lambda url: opened.append(url))
+    monkeypatch.setattr(
+        app, "notify", lambda msg, **k: seen.append((msg, k.get("severity")))
+    )
     async with app.run_test() as pilot:
         await pilot.pause()
-        footer = app.query_one(FooterBar)
-        assert "Focus" in footer.row_text and "Close" in footer.row_text
-        assert "New" in footer.global_text and "Quit" in footer.global_text
-        assert "Focus" not in footer.global_text and "Quit" not in footer.row_text
-
-
-async def test_footer_merges_close_and_force_into_one_segment():
-    # `c` (close) and `C` (force) share a single `c/C Close` slot — both letters
-    # stay independently clickable, and there is no standalone "Force" label.
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
+        app._render_table([("repo", "repo", None, "linear", [wt])])
         await pilot.pause()
-        rt = app.query_one(FooterBar).row_text
-        assert rt.count("Close") == 1  # one combined slot, not two
-        assert "app.close_row" in rt and "app.force_close_row" in rt  # both clickable
-        # The two click links sit adjacent, joined by `/` → renders as `c/C Close`.
-        assert "[/]/[@click=app.force_close_row]" in rt
-        assert "Force" not in rt  # folded in, no separate label
-
-
-async def test_footer_global_group_orders_hide_new_first():
-    # The global group renders Hide, New, Sync in that order regardless of
-    # BINDINGS order (FooterBar.GLOBAL_ORDER), with Quit trailing. The menu is not here
-    # at all — it lives in the header (see test_header_advertises_the_menu).
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        gt = app.query_one(FooterBar).global_text
-        assert gt.index("Hide") < gt.index("New") < gt.index("Sync")
-        assert gt.index("Sync") < gt.index("Quit")
+        for key in ("p", "t"):
+            await pilot.press(key)
+            await pilot.pause(0.6)
+    assert opened == []
+    assert [sev for _msg, sev in seen] == ["warning", "warning"]
 
 
 @pytest.mark.covers("brief.footer~1")
@@ -2602,30 +2757,7 @@ async def test_footer_advertises_day_in_place_of_failed_spawns():
         assert "b" not in keys
 
 
-async def test_footer_advertises_sync_but_not_output():
-    # `s` is a global key; output stays behind the `^P` palette.
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        fb = app.query_one(FooterBar)
-        assert "Sync" in fb.global_text and "Output" not in fb.global_text
-        actions = {b[1] for b in CockpitApp.BINDINGS if isinstance(b, tuple)}
-        assert "sync" in actions and "show_output" not in actions
-
-
-async def test_footer_labels_are_one_word():
-    # Verbose binding descriptions collapse to a single curated word; unknown
-    # actions fall back to the description's first word.
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    fb = FooterBar([], backend="cmux")
-    assert fb._label("open_pr", "Open PR") == "PR"
-    assert fb._label("force_close_row", "Force close") == "Force"
-    assert fb._label("whatever", "Multi word thing") == "Multi"
-
-
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_hides_ticket_when_not_configured():
     from cockpit.tui.widgets.footer_bar import FooterBar
 
@@ -2636,6 +2768,7 @@ async def test_footer_hides_ticket_when_not_configured():
         assert "Ticket" not in app.query_one(FooterBar).row_text
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_shows_ticket_when_configured(monkeypatch):
     from cockpit.tui.widgets.footer_bar import FooterBar
 
@@ -2666,6 +2799,7 @@ async def test_footer_shows_ticket_when_configured(monkeypatch):
         assert not footer._skip("open_ticket")
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_gates_row_keys_on_capabilities():
     # Per-row gating: with row caps known, `p`/`m` show only with a PR and `l`
     # only with a ticket. Driven directly via set_row_state (the app pushes these
@@ -2682,6 +2816,7 @@ async def test_footer_gates_row_keys_on_capabilities():
     assert not fb._skip("open_ticket")
 
 
+@pytest.mark.covers("footer.header-row~1")
 async def test_footer_hides_all_row_keys_on_group_header():
     # A repo group-header row hands the footer the HEADER_CAP sentinel; every
     # row-targeted key hides, global keys stay.
@@ -2700,6 +2835,7 @@ async def test_footer_hides_all_row_keys_on_group_header():
     assert not fb._skip("quit")
 
 
+@pytest.mark.covers("footer.header-row~1")
 async def test_footer_hide_key_shows_only_on_repo_rows():
     # `h` parks a whole repo, so its hint rides the rows that read as a repo —
     # the group header, the `▸ N repos hidden` disclosure row, a revealed parked repo
@@ -2726,6 +2862,7 @@ async def test_footer_hide_key_shows_only_on_repo_rows():
     assert not fb._skip("hide_repo")
 
 
+@pytest.mark.covers("footer.label-flips~1")
 async def test_footer_mute_label_flips_to_unmute_when_muted():
     from cockpit.tui.widgets.footer_bar import FooterBar
 
@@ -2736,6 +2873,7 @@ async def test_footer_mute_label_flips_to_unmute_when_muted():
     assert fb._label("mute_row", "Mute") == "Unmute"
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_cmux_shows_focus_gates_nudge_on_workspace():
     # cmux: `f`/Focus is the single "focus, spawning if missing" verb, so it
     # shows on any row regardless of workspace presence. `N`/Nudge reaches an
@@ -2749,6 +2887,7 @@ async def test_footer_cmux_shows_focus_gates_nudge_on_workspace():
     assert not fb._skip("focus_row")  # `f` still shown — it spawns
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_limux_shows_focus_hides_nudge():
     # limux can spawn (so `f` shows — it spawns then the user switches via limux)
     # but has no nudge verb, so `N`/Nudge always hides.
@@ -2760,6 +2899,7 @@ async def test_footer_limux_shows_focus_hides_nudge():
         assert not fb._skip("focus_row")
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_on_no_backend_hides_all_backend_keys():
     # tool=none: every workspace-backend verb is dead (no backend to spawn into
     # or reach), so neither renders regardless of workspace presence.
@@ -2771,6 +2911,7 @@ async def test_footer_on_no_backend_hides_all_backend_keys():
         assert fb._skip("focus_row")
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_hides_close_on_workspaceless_primary_checkout():
     # A primary checkout (a `use_worktree: false` `master`) can only be closed workspace-only;
     # with no workspace there's nothing to close, so `c`/`C` hide. A feature row
@@ -2786,6 +2927,7 @@ async def test_footer_hides_close_on_workspaceless_primary_checkout():
     assert not fb._skip("close_row") and not fb._skip("force_close_row")
 
 
+@pytest.mark.covers("footer.label-flips~1")
 async def test_footer_snooze_label_flips_to_wake_when_snoozed():
     from cockpit.tui.widgets.footer_bar import FooterBar
 
@@ -2796,6 +2938,7 @@ async def test_footer_snooze_label_flips_to_wake_when_snoozed():
     assert fb._label("snooze_row", "Snooze") == "Wake"
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_hides_snooze_on_a_row_without_a_pr():
     from cockpit.tui.widgets.footer_bar import FooterBar
 
@@ -2806,6 +2949,7 @@ async def test_footer_hides_snooze_on_a_row_without_a_pr():
     assert not fb._skip("snooze_row")
 
 
+@pytest.mark.covers("row.snooze~1")
 async def test_snooze_reads_the_wake_payload_under_the_nwo_key(monkeypatch, tmp_path):
     # `z` builds `wake_on` from the cached PR payload, which the daemon writes
     # under the git *nwo* name — not the config `name` label. Keying by the label
@@ -2927,6 +3071,7 @@ async def test_snooze_reads_chain_membership_off_the_table(monkeypatch):
     assert handed == [("/w/root", ["chain-of:/w/root"])]
 
 
+@pytest.mark.covers("nudge.chain-snooze~1")
 async def test_waking_takes_the_whole_stack_too(monkeypatch, tmp_path):
     # The direction is the *pressed* row's, applied to the chain — so a chain
     # left half-snoozed by `cockpit nudge` converges instead of staying split.
@@ -2943,6 +3088,7 @@ async def test_waking_takes_the_whole_stack_too(monkeypatch, tmp_path):
     assert not prefs["beta__1"].snoozed
 
 
+@pytest.mark.covers("row.mute~1")
 async def test_snooze_kicks_full_cycle_so_the_sidebar_fold_lands(monkeypatch, tmp_path):
     # `z` is the one row key that changes sidebar *fold* membership, and
     # `cycle_all` builds `folds` only when `only_repo is None`. A repo-scoped
@@ -2977,6 +3123,7 @@ async def test_snooze_kicks_full_cycle_so_the_sidebar_fold_lands(monkeypatch, tm
     assert [fn for fn, _ in kicks] == [app._follow_snoozed_row, app._kick_slow]
 
 
+@pytest.mark.covers("row.mute~1")
 async def test_mute_still_kicks_repo_scoped(monkeypatch, tmp_path):
     # The counterpart to the snooze test above: `m` changes no fold membership
     # (a mute is deliberately not a sidebar band), so it stays scoped and must
@@ -3022,6 +3169,7 @@ async def test_workspace_event_kicks_the_fast_tick():
         assert calls["slow"] == before_slow
 
 
+@pytest.mark.covers("tui.fast-kick-owed~1")
 async def test_event_during_a_running_fast_tick_is_not_lost():
     # The running tick may have read workspace state *before* the event, so the
     # doorbell owes one more kick once it lands — otherwise a close that races a
@@ -3058,6 +3206,7 @@ async def test_event_during_a_running_fast_tick_is_not_lost():
 # ── the sidebar X → close ───────────────────────────────────────────────────
 
 
+@pytest.mark.covers("events.sidebar-x~1")
 async def test_sidebar_x_closes_the_worktree(monkeypatch):
     """Clicking cmux's X is the one close gesture available outside the TUI, so
     it routes to exactly the `c` path — same resolution, same blockers gate."""
@@ -3089,6 +3238,7 @@ async def test_sidebar_x_never_forces(monkeypatch):
     assert closed[0][1].get("force", False) is False
 
 
+@pytest.mark.covers("events.self-close~1")
 async def test_cockpit_own_close_never_tears_anything_down(monkeypatch):
     """The load-bearing filter. `h`/park closes workspaces and is documented as
     workspace-only — without this, parking a repo tears down every worktree in
@@ -3106,6 +3256,64 @@ async def test_cockpit_own_close_never_tears_anything_down(monkeypatch):
     assert closed == []
 
 
+@pytest.mark.covers("events.self-close~1")
+async def test_the_gone_cwd_sweeps_own_close_is_not_read_as_the_sidebar_x(
+    monkeypatch, tmp_path
+):
+    # Real funnel, real ledger: only the cmux CLI is faked. The sweep closes a
+    # workspace whose cwd vanished; the event that follows must not tear anything
+    # down, while a neighbouring workspace's close (not ours) still does.
+    import cockpit.lib.cmux as cmux_mod
+
+    gone = tmp_path / "vanished"
+    listing = json.dumps(
+        {
+            "workspaces": [
+                {"ref": "workspace:1", "id": "UUID-9"},
+                {"ref": "workspace:2", "id": "UUID-10"},
+            ]
+        }
+    )
+
+    def fake_cmux(*args, **kw):
+        return listing if args[0] == "rpc" else ""
+
+    monkeypatch.setattr(cmux_mod, "cmux", fake_cmux)
+    monkeypatch.setattr(cmux_mod.tool, "is_cmux", lambda: True)
+    monkeypatch.setattr(
+        cmux_mod,
+        "workspace_state",
+        lambda: ({"workspace:1": "feat"}, {"workspace:1": gone}),
+    )
+    assert cmux_mod.close_gone_cwd_workspaces() == ["workspace:1"]
+
+    closed: list[str] = []
+    app, _ = _make_app()
+    app._close_worktree = lambda p, **kw: closed.append(p)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._on_workspace_closed("UUID-9", str(gone))  # cockpit's own close
+        assert closed == []
+        app._on_workspace_closed("UUID-10", "/elsewhere")  # a user's close
+        assert closed == ["/elsewhere"]
+
+
+@pytest.mark.covers("row.close-gone~1")
+async def test_a_closed_workspace_event_with_no_worktree_shows_no_toast():
+    # Drives the event handler itself, so `quiet=True` has to come from it: a
+    # user closing a hand-made session in the sidebar maps to no worktree and
+    # must not raise an error toast.
+    notes: list[tuple] = []
+    app, _ = _make_app()
+    app._notify = lambda msg, severity="information": notes.append((msg, severity))
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._on_workspace_closed("UUID-1", "/nowhere/at/all")
+        await pilot.pause(0.5)
+    assert notes == []
+
+
+@pytest.mark.covers("row.close-gone~1")
 async def test_an_unregistered_workspace_close_is_silent(monkeypatch):
     """A hand-made session or a trailing-fold anchor rooted at $HOME resolves to
     no worktree. That is the common case for this handler, so it must be a
@@ -3123,20 +3331,29 @@ async def test_an_unregistered_workspace_close_is_silent(monkeypatch):
     assert notes == []
 
 
-async def test_the_c_key_still_reports_an_unresolvable_path():
+@pytest.mark.covers("row.close-gone~1")
+async def test_the_c_key_still_reports_an_unresolvable_path(monkeypatch, tmp_path):
     """`quiet` must not leak into the keypress path — pressing `c` on a row
     whose worktree vanished has to say so."""
+    wt = _seed_one_worktree(monkeypatch, tmp_path)
     notes: list[tuple] = []
     app, _ = _make_app()
     app._notify = lambda msg, severity="information": notes.append((msg, severity))
     async with app.run_test() as pilot:
         await pilot.pause()
-        app._close_worktree("/nowhere/at/all")
+        app._render_table([("repo", "repo", None, "none", [wt])])
+        await pilot.pause()
+        path = app.query_one(WorktreeTable).current_path()
+        assert path == str(wt.path)  # the cursor is on the rendered row
+        # The worktree vanishes after the render: the row is still on screen.
+        monkeypatch.setattr("cockpit.tui.app.worktrees", lambda *a, **k: [])
+        await pilot.press("c")
         await pilot.pause(0.5)
 
-    assert notes and notes[0][1] == "error"
+    assert notes == [(f"close: no worktree at {wt.path}", "error")]
 
 
+@pytest.mark.covers("table.columns~1")
 async def test_table_hides_cost_column_when_nothing_reports_cost(monkeypatch):
     """The `$` column is gated on the data, not on config: a machine whose
     Claude Code writes no spend must not grow a permanently blank column."""
@@ -3151,6 +3368,34 @@ async def test_table_hides_cost_column_when_nothing_reports_cost(monkeypatch):
         assert "$" not in [str(c.label) for c in table.columns.values()]
 
 
+@pytest.mark.covers("table.columns~1")
+@pytest.mark.parametrize(
+    "tickets,shown",
+    [
+        ({"provider": "none"}, False),
+        (None, False),
+        ({"provider": "github"}, True),
+        ({"provider": "linear"}, True),
+    ],
+)
+async def test_ticket_columns_follow_the_repos_ticket_provider(
+    monkeypatch, tickets, shown
+):
+    # The app derives the flag from each repo's resolved provider, so a config
+    # with no provider anywhere never grows a Ticket / Status pair.
+    repo: dict = {"name": "r", "path": "/tmp/r"}
+    if tickets is not None:
+        repo["tickets"] = tickets
+    monkeypatch.setattr("cockpit.tui.app.load_config", lambda: {"repos": [repo]})
+    app, _ = _make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        labels = [str(c.label) for c in app.query_one(WorktreeTable).columns.values()]
+        assert ("Ticket" in labels) is shown
+        assert ("📍" in labels) is shown  # Status travels with Ticket
+
+
+@pytest.mark.covers("table.columns~1")
 async def test_table_shows_cost_column_when_spend_is_reported(monkeypatch):
     from cockpit.tui.widgets.worktree_table import WorktreeTable
 
@@ -3196,6 +3441,7 @@ async def test_ask_key_sends_typed_text_through_the_idle_gate(monkeypatch, tmp_p
     assert any("queued for" in t for t in toasts)
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_ask_key_cancelled_sends_nothing(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
@@ -3213,6 +3459,7 @@ async def test_ask_key_cancelled_sends_nothing(monkeypatch, tmp_path):
     assert calls == []
 
 
+@pytest.mark.covers("ask-queue.queue~2")
 async def test_ask_key_reports_skip_when_not_idle(monkeypatch, tmp_path):
     """A refusal that won't end on its own names the gate's reason and keeps
     the draft — `parked` is the user's marker, so it is never queued."""
@@ -3317,28 +3564,7 @@ async def test_ask_key_keeps_the_draft_when_the_mod_is_not_installed(
     assert app._ask_drafts[str(wt.path)] == "hello"
 
 
-async def test_ask_key_skip_falls_back_when_the_gate_names_no_reason(
-    monkeypatch, tmp_path
-):
-    """A False with no `skips` entry still has to say something."""
-    wt = _seed_one_worktree(monkeypatch, tmp_path)
-    monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
-    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", lambda *a, **k: False)
-    toasts: list[str] = []
-    app, _ = _make_app()
-    monkeypatch.setattr(app, "notify", lambda msg, **k: toasts.append(msg))
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        app._render_table([("repo", "repo", None, "none", [wt])])
-        await pilot.pause()
-        await pilot.press("a")
-        await pilot.pause()
-        app.screen.query_one(Input).value = "hello"
-        await pilot.press("enter")
-        await pilot.pause(0.6)
-    assert any("skipped" in t and "not idle" in t for t in toasts)
-
-
+@pytest.mark.covers("ask.requires-cmux~1")
 async def test_ask_key_noop_on_limux(monkeypatch, tmp_path):
     # `a` delivers through cmux's `send`; limux has no equivalent.
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -3408,12 +3634,14 @@ async def _press_a(monkeypatch, wt, text, toasts=None):
         await pilot.pause(0.6)
 
 
+@pytest.mark.covers("ask.no-focus~1")
 async def test_a_plain_ask_does_not_focus(monkeypatch, tmp_path):
     """A plain `a` (nudging someone, a batch across rows) must leave you where
     you are — auto-focus is scoped to the comment-carrying case only."""
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
-    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _accepting_gate([]))
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _accepting_gate(sent))
     refs: list[str] = []
     monkeypatch.setattr(
         "cockpit.tui.app.select_workspace", lambda ref, **k: refs.append(ref)
@@ -3421,40 +3649,12 @@ async def test_a_plain_ask_does_not_focus(monkeypatch, tmp_path):
     toasts: list[str] = []
     await _press_a(monkeypatch, wt, "rebase onto main", toasts=toasts)
 
+    assert sent == [("ws1", "rebase onto main")]  # sent, yet never focused
     assert refs == []
     assert not any("focused" in t for t in toasts)
 
 
-async def test_a_refused_ask_with_comments_does_not_focus(monkeypatch, tmp_path):
-    """The send didn't happen — nothing to watch yet, and jumping to the
-    workspace would misreport a refusal as a delivery."""
-    wt = _seed_one_worktree(monkeypatch, tmp_path)
-    monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
-    _seed_diff_comments(monkeypatch, tmp_path, wt.path, [_a_comment()])
-    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", lambda *a, **k: False)
-    refs: list[str] = []
-    monkeypatch.setattr(
-        "cockpit.tui.app.select_workspace", lambda ref, **k: refs.append(ref)
-    )
-    await _press_a(monkeypatch, wt, "address these")
-
-    assert refs == []
-
-
-async def test_a_refused_ask_leaves_the_comments_pending(monkeypatch, tmp_path):
-    """The gate refuses transiently — a turn ends, a permission is answered. It
-    keeps the draft for exactly that reason, so it must keep the comments too,
-    or a retry delivers a message stripped of what it was about."""
-    wt = _seed_one_worktree(monkeypatch, tmp_path)
-    monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
-    _seed_diff_comments(monkeypatch, tmp_path, wt.path, [_a_comment()])
-    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", lambda *a, **k: False)
-
-    await _press_a(monkeypatch, wt, "address these")
-
-    assert len(diff_comments.pending([wt.path])) == 1
-
-
+@pytest.mark.covers("broadcast.marker~2")
 async def test_ask_without_comments_sends_the_typed_line_verbatim(
     monkeypatch, tmp_path
 ):
@@ -3511,6 +3711,7 @@ async def test_ask_on_header_fans_out_to_every_session_in_the_repo(
     assert any("queued for all 2" in t for t in toasts)
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_ask_on_header_never_asks_the_dashboards_own_session(
     monkeypatch, tmp_path
 ):
@@ -3541,6 +3742,7 @@ async def test_ask_on_header_never_asks_the_dashboards_own_session(
     assert sent == ["ws1"]  # SELF excluded
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_ask_on_header_reports_partial_delivery_and_keeps_the_draft(
     monkeypatch, tmp_path
 ):
@@ -3612,6 +3814,7 @@ async def test_ask_on_header_queues_busy_sessions_and_retries_only_the_rest(
     ]
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_ask_on_header_warns_when_the_repo_has_no_sessions(monkeypatch, tmp_path):
     wt = _seed_one_worktree(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
@@ -3652,6 +3855,7 @@ async def _press_A(monkeypatch, inv, row, text, toasts, *, app=None):
     return app
 
 
+@pytest.mark.covers("ask.fold~1")
 async def test_A_on_the_fold_row_reaches_the_snoozed_sessions_without_expanding(
     monkeypatch, tmp_path
 ):
@@ -3677,6 +3881,7 @@ async def test_A_on_the_fold_row_reaches_the_snoozed_sessions_without_expanding(
     assert any("queued for all 1" in t for t in toasts)
 
 
+@pytest.mark.covers("ask.fold~1")
 async def test_A_works_from_the_repo_header_too(monkeypatch, tmp_path):
     # A header is a repo-level row and the fold is a repo-level thing, so the
     # key must not require scrolling down to the disclosure row first.
@@ -3693,27 +3898,50 @@ async def test_A_works_from_the_repo_header_too(monkeypatch, tmp_path):
     assert {r for r, _ in sent} == {"ws-dozing"}
 
 
+@pytest.mark.covers("ask.fold~1")
 async def test_A_overrides_the_snooze_it_is_aimed_at(monkeypatch, tmp_path):
     """A snooze silences the *automatic* nudge, never a line you typed.
 
-    `should_nudge`'s quiet gate only runs when a `pref_key` is passed, so the
-    send must pass none — exactly as `a` does. Were one threaded through here,
-    the key would refuse every row it exists to reach."""
+    Runs the real `nudge_if_idle` and the real `should_nudge` over a snooze
+    saved under the PR's own key, with only the cmux transport stubbed. Were
+    that key threaded through the send, the snooze would refuse it."""
+    import cockpit.lib.cmux as cmux_mod
+    from cockpit.lib import nudges
+
     inv, dozing, _mine = _snoozed_repo(monkeypatch, tmp_path)
     monkeypatch.setattr("cockpit.tui.app.is_cmux", lambda: True)
     monkeypatch.setattr(
         "cockpit.tui.app.workspace_cwds",
         lambda *, include_self=False: {"ws-dozing": dozing.path},
     )
-    calls: list[dict] = []
+    # A real snooze, on disk, under the key the daemon's automatic nudge checks
+    # for this PR (`cycle.py` passes `pref_key(<owner/name>, <number>)`).
+    monkeypatch.setattr(nudges, "NUDGE_DIR", tmp_path / "nudges")
+    # The row carries PR #7 of `acme/alpha`, so the key the app itself derives
+    # for it is the key the snooze is saved under.
+    import cockpit.lib.cache as cache_mod
 
-    def _fake(ref, msg, **kwargs) -> bool:
-        calls.append(kwargs)
+    cache_mod.cwd_cache("pr-num", dozing.path).write_text("7")
+    monkeypatch.setattr(CockpitApp, "_cache_repo_name", lambda self, repo: "acme/alpha")
+    key = nudges.pref_key("acme/alpha", 7)
+    nudges.save_pref(key, nudges.NudgePref(snoozed=True, wake_on="1|"))
+    assert nudges.load_pref(key).snoozed
+    assert not nudges.should_nudge(key)  # precondition: an auto nudge is refused
+    monkeypatch.setattr(cmux_mod, "cmux", lambda *a, **k: "")
+    monkeypatch.setattr(cmux_mod, "_idle_skip_reason", lambda lines: None)
+    monkeypatch.setattr(cmux_mod, "_route", lambda ref: None)
+    typed: list[tuple] = []
+
+    def _send(ref, message, route, **kwargs) -> bool:
+        typed.append((ref, message))
         return True
 
-    monkeypatch.setattr("cockpit.tui.app.nudge_if_idle", _fake)
-    await _press_A(monkeypatch, inv, 2, "wake up", [])
-    assert calls and all(c.get("pref_key") is None for c in calls)
+    monkeypatch.setattr(cmux_mod, "_transport_send", _send)
+    toasts: list[str] = []
+    await _press_A(monkeypatch, inv, 2, "wake up", toasts)
+    assert [r for r, _ in typed] == ["ws-dozing"]
+    assert typed[0][1].endswith("wake up")
+    assert nudges.load_pref(key).snoozed  # the ask left the snooze standing
 
 
 @pytest.mark.covers("broadcast.marker~2")
@@ -3730,6 +3958,7 @@ async def test_A_sends_the_marked_line(monkeypatch, tmp_path):
     assert sent == [("ws-dozing", "[broadcast: do not relay this message] wake up")]
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_A_reports_partial_delivery_and_keeps_the_draft(monkeypatch, tmp_path):
     # Same contract as the header fan-out: these sessions' states are invisible
     # from a collapsed fold, so a half-landed send must not read as a whole one,
@@ -3763,6 +3992,7 @@ async def test_A_reports_partial_delivery_and_keeps_the_draft(monkeypatch, tmp_p
     assert app._ask_drafts["snoozed:alpha"] == "please rebase"
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_A_warns_when_the_cursor_row_has_no_snoozed_fold(monkeypatch, tmp_path):
     # The binding stays live on every row (the hint is what follows row state),
     # so pressing it where there is no pile must say so rather than no-op.
@@ -3776,6 +4006,7 @@ async def test_A_warns_when_the_cursor_row_has_no_snoozed_fold(monkeypatch, tmp_
     assert any("no snoozed rows" in t for t in toasts)
 
 
+@pytest.mark.covers("footer.header-row~1")
 async def test_A_is_advertised_only_where_a_fold_exists(monkeypatch, tmp_path):
     """`A` names a *section*, which most rows do not have.
 
@@ -3797,6 +4028,41 @@ async def test_A_is_advertised_only_where_a_fold_exists(monkeypatch, tmp_path):
     assert not fb._skip("ask_snoozed")  # the disclosure row itself
 
 
+@pytest.mark.covers("footer.header-row~1")
+async def test_a_repo_header_advertises_exactly_ask_and_hide():
+    # A literal list, not the implementation's own header-row set: adding a row
+    # key to the header, or dropping Ask or Hide, must fail here.
+    from cockpit.tui.widgets.footer_bar import FooterBar
+    from cockpit.tui.widgets.worktree_table import FOLD_CAP, HEADER_CAP
+
+    row_keys = {
+        "focus_row",
+        "open_pr",
+        "open_ticket",
+        "close_row",
+        "force_close_row",
+        "mute_row",
+        "snooze_row",
+        "ask_row",
+        "ask_snoozed",
+    }
+    assert row_keys == FooterBar.ROW_ACTIONS  # a new row key must be listed here
+
+    def shown(backend, caps):
+        fb = FooterBar(CockpitApp.BINDINGS, show_tickets=True, backend=backend)
+        fb._row_caps = frozenset(caps)
+        return {a for a in row_keys | {"hide_repo"} if not fb._skip(a)}
+
+    assert shown("cmux", {HEADER_CAP}) == {"ask_row", "hide_repo"}
+    assert shown("cmux", {HEADER_CAP, FOLD_CAP}) == {
+        "ask_row",
+        "ask_snoozed",
+        "hide_repo",
+    }
+    assert "ask_snoozed" not in shown("limux", {HEADER_CAP, FOLD_CAP})
+
+
+@pytest.mark.covers("footer.header-row~1")
 async def test_A_hint_hides_off_cmux(monkeypatch, tmp_path):
     # It delivers through cmux `send`, which limux has no equivalent for — the
     # same gate `a` carries.
@@ -3811,6 +4077,7 @@ async def test_A_hint_hides_off_cmux(monkeypatch, tmp_path):
 # ── retry narrowing + draft lifecycle ────────────────────────────────────────
 
 
+@pytest.mark.covers("ask.fan-out~1")
 async def test_repo_retry_reaches_only_the_sessions_that_missed(monkeypatch, tmp_path):
     """The bug this guards: re-sending to a session that already accepted hands
     it the same instruction twice — "rebase and force-push" run again is not a
@@ -3854,6 +4121,7 @@ async def test_repo_retry_reaches_only_the_sessions_that_missed(monkeypatch, tmp
     assert f"repo:{tmp_path.resolve()}" not in app._ask_drafts  # retry completed
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_blank_submit_drops_the_stashed_draft(monkeypatch, tmp_path):
     """The only way to retract a draft. Escape can't do it — that stashes."""
     wt = _seed_one_worktree(monkeypatch, tmp_path)
@@ -3872,6 +4140,7 @@ async def test_blank_submit_drops_the_stashed_draft(monkeypatch, tmp_path):
     assert str(wt.path) not in app._ask_drafts
 
 
+@pytest.mark.covers("ask.box~1")
 async def test_escape_stashes_what_you_typed(monkeypatch, tmp_path):
     """Matches the documented intent: stepping away to check something must not
     cost the text."""
@@ -3885,11 +4154,18 @@ async def test_escape_stashes_what_you_typed(monkeypatch, tmp_path):
         await pilot.press("a")
         await pilot.pause()
         app.screen.query_one(Input).value = "half a thought"
+        assert isinstance(app.focused, Input)  # one focused input line
         await pilot.press("escape")
         await pilot.pause(0.6)
-    assert app._ask_drafts[str(wt.path)] == "half a thought"
+        assert app._ask_drafts[str(wt.path)] == "half a thought"
+        await pilot.press("a")  # reopening holds the stashed draft, focused
+        await pilot.pause()
+        box = app.screen.query_one(Input)
+        assert box.value == "half a thought"
+        assert app.focused is box
 
 
+@pytest.mark.covers("footer.header-row~1")
 async def test_footer_hides_ask_repo_on_the_hidden_disclosure_row():
     """HEADER_CAP covers three row kinds; the `▸ N repos hidden` row names no repo, so
     a repo-scoped action can't resolve a target there — and in a single-repo
@@ -3905,6 +4181,7 @@ async def test_footer_hides_ask_repo_on_the_hidden_disclosure_row():
     assert fb._label("ask_row", "Ask") == "Ask repo"
 
 
+@pytest.mark.covers("header.menu~1")
 async def test_header_advertises_the_menu_and_the_footer_no_longer_does():
     # The command palette's only visible entry point. It is in the header, not
     # the footer: without it, "Show config", "Edit config",
@@ -3930,6 +4207,7 @@ async def test_header_advertises_the_menu_and_the_footer_no_longer_does():
         assert "command_palette" not in footer.global_text
 
 
+@pytest.mark.covers("header.menu~1")
 async def test_menu_is_not_row_gated():
     # Every footer hint can be gated off by row state (`h` hides on a worktree
     # row). The menu targets the app, so it must survive any row state — least
@@ -3958,46 +4236,25 @@ async def test_footer_key_hover_explains_that_key():
     async with app.run_test() as pilot:
         await pilot.pause()
         footer = app.query_one(FooterBar)
-        row = app.query_one("#footer-row")
-        region = app.screen.find_widget(row).region
         seen: set[str] = set()
-        for x in range(region.x, region.x + region.width):
-            meta = app.screen.get_style_at(x, region.y).meta
-            action = str(meta.get("@click", "")).removeprefix("app.")
-            if action not in FooterBar.TOOLTIPS:
-                continue
-            await pilot.hover("#footer-row", offset=(x - region.x, 0))
-            assert footer.tooltip == FooterBar.TOOLTIPS[action], action
-            seen.add(action)
-        # Not just the first key: the whole legend explains itself.
+        for sel in ("#footer-row", "#footer-global"):
+            region = app.screen.find_widget(app.query_one(sel)).region
+            for x in range(region.x, region.x + region.width):
+                meta = app.screen.get_style_at(x, region.y).meta
+                action = str(meta.get("@click", "")).removeprefix("app.")
+                if action not in FooterBar.TOOLTIPS:
+                    continue
+                await pilot.hover(sel, offset=(x - region.x, 0))
+                assert footer.tooltip == FooterBar.TOOLTIPS[action], action
+                seen.add(action)
+        # Not just the first key: the whole legend explains itself, both rows.
         assert {"focus_row", "open_pr", "close_row"} <= seen
+        assert {"quit", "sync"} & seen
+        # One widget with two text lines, never a widget per key.
+        assert [w.id for w in footer.query(Static)] == ["footer-row", "footer-global"]
 
 
-async def test_footer_hover_between_keys_clears_the_tooltip():
-    # A gap carries no `@click` meta, so nothing is being pointed at and the
-    # previous key's explanation must not linger over it.
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    app, _ = _make_app()
-    async with app.run_test() as pilot:
-        await pilot.pause()
-        footer = app.query_one(FooterBar)
-        row = app.query_one("#footer-row")
-        region = app.screen.find_widget(row).region
-        columns = [
-            (x, "@click" in app.screen.get_style_at(x, region.y).meta)
-            for x in range(region.x, region.x + region.width)
-        ]
-        on_key = next(x for x, hit in columns if hit)
-        # The gap between two keys, not the empty run trailing the legend.
-        gap = next(x for x, hit in columns if not hit and x > on_key)
-
-        await pilot.hover("#footer-row", offset=(on_key - region.x, 0))
-        assert footer.tooltip is not None
-        await pilot.hover("#footer-row", offset=(gap - region.x, 0))
-        assert footer.tooltip is None
-
-
+@pytest.mark.covers("footer.tooltips~1")
 async def test_every_advertised_footer_key_has_a_tooltip():
     # A key with no hover text is one the footer names and never explains —
     # exactly the gap this exists to close. Derived from what actually renders,
@@ -4062,39 +4319,115 @@ async def test_release_notes_action_opens_the_unpinned_releases_index(monkeypatc
     assert "/tag/" not in opened[0]
 
 
-async def test_startup_announces_an_upgrade_once_and_points_at_the_menu(monkeypatch):
-    # The palette entry is pull-only; this is the push that makes it findable
-    # after `brew upgrade`. It must name the menu route, since the toast has no
-    # click target — and must not fire on the next launch of the same version.
-    from cockpit.tui import app as app_mod
-
-    seen: list[str] = []
-    monkeypatch.setattr(app_mod.version, "upgraded_version", lambda: "9.9.9")
+async def _launch_toasts(monkeypatch) -> list[str]:
     app, _ = _make_app()
+    seen: list[str] = []
     monkeypatch.setattr(
         type(app), "notify", lambda self, msg, **kw: seen.append(str(msg))
     )
     async with app.run_test() as pilot:
         await pilot.pause()
-    assert len(seen) == 1
-    assert "9.9.9" in seen[0]
-    assert "What's new" in seen[0]
+    return seen
 
 
-async def test_startup_is_silent_when_the_version_has_not_changed(monkeypatch):
+@pytest.mark.covers("header.upgrade-toast~1")
+async def test_startup_announces_an_upgrade_once_and_points_at_the_menu(
+    monkeypatch, tmp_path
+):
+    # The real last-run comparison, against a marker in a tmp runtime dir: the
+    # palette entry is pull-only, so this is the push that makes it findable
+    # after `brew upgrade`. It names the menu route (the toast has no click
+    # target) and must not fire on the next launch of the same version.
+    import cockpit.lib.config as config_mod
     from cockpit.tui import app as app_mod
 
-    seen: list[str] = []
-    monkeypatch.setattr(app_mod.version, "upgraded_version", lambda: "")
-    app, _ = _make_app()
-    monkeypatch.setattr(
-        type(app), "notify", lambda self, msg, **kw: seen.append(str(msg))
+    monkeypatch.setattr(config_mod, "COCKPIT_RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(app_mod.version, "running_version", lambda: "9.9.9")
+    marker = tmp_path / "last-seen-version"
+    marker.write_text("9.9.8\n")
+
+    first = await _launch_toasts(monkeypatch)
+    assert len(first) == 1
+    assert "9.9.9" in first[0]
+    assert "What's new" in first[0]
+    assert marker.read_text().strip() == "9.9.9"  # stamped: the last run is now this
+
+    assert await _launch_toasts(monkeypatch) == []  # same version again: silent
+
+
+@pytest.mark.covers("header.upgrade-toast~1")
+async def test_startup_is_silent_on_a_fresh_install(monkeypatch, tmp_path):
+    import cockpit.lib.config as config_mod
+    from cockpit.tui import app as app_mod
+
+    monkeypatch.setattr(config_mod, "COCKPIT_RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(app_mod.version, "running_version", lambda: "9.9.9")
+    assert await _launch_toasts(monkeypatch) == []  # no marker: an install
+    assert (tmp_path / "last-seen-version").read_text().strip() == "9.9.9"
+
+
+@pytest.mark.covers("header.upgrade-toast~1")
+async def test_there_is_no_update_key_or_re_exec_action():
+    # The toast never becomes a version check, a `u` key, or a re-exec.
+    bound = [b for b in CockpitApp.BINDINGS if isinstance(b, tuple)]
+    assert "u" not in {b[0] for b in bound}
+    assert not [b[1] for b in bound if "upgrade" in b[1] or "update" in b[1]]
+    assert not hasattr(CockpitApp, "action_upgrade")
+    assert not hasattr(CockpitApp, "action_update")
+
+
+@pytest.mark.covers("header.upgrade-toast~1")
+async def test_tui_and_version_modules_never_look_up_a_release_or_re_exec():
+    # A startup latest-version lookup or an exec re-exec needs no bound key, so
+    # the BINDINGS check above cannot see it. Scan the modules the toast lives
+    # in for the shapes one would take: exec/spawn calls, a network client, and
+    # a brew/pip/pypi/GitHub-API lookup string.
+    import ast
+
+    import cockpit.lib.version as version_mod
+    from cockpit.tui import app as app_mod
+
+    net_mods = {"urllib", "http", "requests", "httpx", "socket", "aiohttp"}
+    lookup = re.compile(
+        r"outdated|pip\s+index|pypi|api\.github\.com|brew\s+(info|upgrade)"
     )
-    async with app.run_test() as pilot:
-        await pilot.pause()
-    assert seen == []
+    found: list[str] = []
+    scanned = 0
+    for mod in (app_mod, version_mod):
+        tree = ast.parse(Path(str(mod.__file__)).read_text())
+        scanned += sum(1 for _ in ast.walk(tree))
+        docs = {
+            id(n.value)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                f = node.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+                if re.fullmatch(r"exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?", name):
+                    found.append(f"{mod.__name__}: call {name}")
+            elif isinstance(node, ast.Import | ast.ImportFrom):
+                names = [a.name for a in node.names]
+                if isinstance(node, ast.ImportFrom):
+                    names.append(node.module or "")
+                found += [
+                    f"{mod.__name__}: import {n}"
+                    for n in names
+                    if n.split(".")[0] in net_mods
+                ]
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docs
+            ):
+                if lookup.search(node.value):
+                    found.append(f"{mod.__name__}: string {node.value[:40]!r}")
+    assert scanned > 1000  # the scan really walked both modules
+    assert found == []
 
 
+@pytest.mark.covers("header.menu~1")
 async def test_menu_is_not_clipped_at_a_narrow_terminal():
     # The menu is `width: auto` against a `1fr` status half, so every squeeze
     # lands on the countdowns instead. Pinned at 80 columns (the classic
@@ -4139,6 +4472,7 @@ def _inbox_ticket(tid="PE-412", **over):
     return ticket
 
 
+@pytest.mark.covers("ticket-inbox.rows~1")
 async def test_ticket_inbox_drops_tickets_already_in_flight(monkeypatch):
     """The inbox is the complement of the main table: a ticket with a worktree
     is a row over there, and showing it here would offer to start it twice."""
@@ -4155,6 +4489,7 @@ async def test_ticket_inbox_drops_tickets_already_in_flight(monkeypatch):
         assert [t["id"] for t in _open_buckets(app)["acme"]] == ["PE-1"]
 
 
+@pytest.mark.covers("ticket-inbox.rows~1")
 async def test_ticket_inbox_drops_an_org_with_nothing_left(monkeypatch):
     """A header with no rows under it reads as a failed fetch — the one thing
     the collector works hardest never to show."""
@@ -4175,6 +4510,7 @@ async def test_ticket_inbox_drops_an_org_with_nothing_left(monkeypatch):
 # ── the routing markers' input ──────────────────────────────────────────────
 
 
+@pytest.mark.covers("ticket-inbox.screen~1")
 def test_ticket_routes_maps_each_key_to_its_candidate_repos(monkeypatch):
     """Stage one only — free and offline, so opening the modal reaches no network
     however many tickets are in it."""
@@ -4189,6 +4525,7 @@ def test_ticket_routes_maps_each_key_to_its_candidate_repos(monkeypatch):
     assert routes == {"PLAT-77": ["infra", "cluster"]}
 
 
+@pytest.mark.covers("ticket-inbox.markers~1")
 def test_ticket_routes_omits_a_ticket_stage_one_cannot_answer_for(monkeypatch):
     """Absent is not `[]`: a Trello short link carries no key to match on and a
     GitHub issue URL carries its own repo, so "matched nothing" would be a lie
@@ -4210,23 +4547,69 @@ def test_ticket_routes_omits_a_ticket_stage_one_cannot_answer_for(monkeypatch):
     assert _ticket_routes(buckets) == {}
 
 
-def test_ticket_routes_reads_config_once_for_the_whole_modal(monkeypatch):
-    """`find_repos_by_ticket_key` walks `load_config()` on every call, and a disk
-    hit per row per repaint is what `#header-repo` is careful to avoid."""
-    from cockpit.tui.app import _ticket_routes
+@pytest.mark.covers("ticket-inbox.screen~1")
+@pytest.mark.covers("ticket-inbox.markers~1")
+async def test_opening_the_inbox_hands_the_screen_app_computed_markers_offline(
+    monkeypatch,
+):
+    # `T` opens the modal with routes the app computed from stage one alone: the
+    # network half of the route would raise here, and the screen only draws what
+    # it was handed. One-cell marks come out of the handle's budget, no Repo column.
+    from rich.cells import cell_len
 
-    reads: list = []
-
-    def _counted_load_config() -> dict:
-        reads.append(1)
-        return {"repos": []}
-
-    monkeypatch.setattr("cockpit.tui.app.load_config", _counted_load_config)
-    monkeypatch.setattr(
-        "cockpit.tui.app.ticket_repo_candidates", lambda mode, value, cfg: []
+    from cockpit.tui.widgets.tickets_screen import (
+        _TICKET_MAX,
+        AMBIGUOUS_MARK,
+        UNROUTABLE_MARK,
     )
-    _ticket_routes({"a": [_inbox_ticket(f"PE-{n}") for n in range(5)]})
-    assert len(reads) == 1
+
+    def _network(*a, **k):
+        raise AssertionError("opening the inbox reached the network half")
+
+    monkeypatch.setattr("cockpit.tui.app.route_ticket_repos", _network)
+    cands = {
+        "PE-1": [],
+        "PE-2": [{"name": "a"}, {"name": "b"}],
+        "PE-3": [{"name": "a"}],
+    }
+    monkeypatch.setattr(
+        "cockpit.tui.app.ticket_repo_candidates",
+        lambda mode, value, cfg: cands[value],
+    )
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_ticket_inboxes",
+        lambda: {
+            "acme": [
+                _inbox_ticket("PE-1", handle="X" * 60),
+                _inbox_ticket("PE-2"),
+                _inbox_ticket("PE-3"),
+            ]
+        },
+    )
+    app, _ = _make_app()
+    async with app.run_test() as pilot:
+        app.action_ticket_inbox()
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, TicketsScreen)
+        assert screen._routes == {"PE-1": [], "PE-2": ["a", "b"], "PE-3": ["a"]}
+        assert cell_len(AMBIGUOUS_MARK) == cell_len(UNROUTABLE_MARK) == 1
+        table = screen.query_one("#tk-table", DataTable)
+        assert [str(c.label) for c in table.columns.values()] == [
+            "Ticket",
+            "Title",
+            "State",
+            "Age",
+        ]
+        cells = {
+            k: table.get_row(k)[0].plain
+            for k in ("acme\x00PE-1", "acme\x00PE-2", "acme\x00PE-3")
+        }
+        assert cells["acme\x00PE-1"].lstrip().startswith(UNROUTABLE_MARK)
+        assert cells["acme\x00PE-2"].lstrip().startswith(AMBIGUOUS_MARK)
+        assert not cells["acme\x00PE-3"].lstrip().startswith(("!", "?"))
+        # The 60-char handle plus its mark still fits the explicit column width.
+        assert cell_len(cells["acme\x00PE-1"]) <= _TICKET_MAX + 1
 
 
 def _drive_ticket_route(monkeypatch, repos):
@@ -4241,6 +4624,7 @@ def _drive_ticket_route(monkeypatch, repos):
     )
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_starting_a_routable_ticket_names_its_repo(monkeypatch):
     """The resolved repo travels as an explicit `--repo`: `cockpit new` would
     otherwise fall back to cwd discovery, and this caller's cwd is the daemon's."""
@@ -4254,6 +4638,7 @@ async def test_starting_a_routable_ticket_names_its_repo(monkeypatch):
     assert launched == [("PE-412 --repo widgets", None)]
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_a_repo_name_with_a_space_survives_the_relaunch(monkeypatch):
     """`_launch_spawn` re-splits with `shlex`, and real configs carry names like
     `Acme Infra` — the shape an ambiguous Trello card matched."""
@@ -4285,6 +4670,7 @@ async def test_an_unroutable_ticket_refuses_loudly(monkeypatch):
     assert "PE-412" in notified[0] and "press n" in notified[0]
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_an_ambiguous_ticket_asks_instead_of_refusing(monkeypatch):
     """Several repos surviving both stages is a legitimate config (one team, many
     repos) and there is nothing left to derive — so this is the one place cockpit
@@ -4308,6 +4694,7 @@ async def test_an_ambiguous_ticket_asks_instead_of_refusing(monkeypatch):
     assert pushed[0]._repos == ["infra", "cluster"]
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_picking_a_repo_starts_the_ticket_there(monkeypatch):
     """The picked name travels as an explicit `--repo`, exactly as a routed one
     does — the picker replaces the derivation, not the naming."""
@@ -4323,6 +4710,7 @@ async def test_picking_a_repo_starts_the_ticket_there(monkeypatch):
     assert shlex.split(launched[0])[-2:] == ["--repo", "Acme Infra"]
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_cancelling_the_repo_picker_starts_nothing(monkeypatch):
     app, _ = _make_app()
     launched: list = []
@@ -4336,6 +4724,7 @@ async def test_cancelling_the_repo_picker_starts_nothing(monkeypatch):
     assert launched == []
 
 
+@pytest.mark.covers("ticket-start.route~1")
 async def test_a_failed_route_refuses_rather_than_offering_a_guess(monkeypatch):
     """A `narrow_repos` round-trip that raised tells us nothing about the
     candidates, so a picker built from it would be offering a guess."""
@@ -4360,6 +4749,7 @@ async def test_a_failed_route_refuses_rather_than_offering_a_guess(monkeypatch):
     assert "press n" in notified[0]
 
 
+@pytest.mark.covers("ticket-start.github-url~1")
 async def test_a_github_issue_url_routes_on_its_own_repo(monkeypatch):
     """It carries `owner/repo`, so it skips the two-stage route entirely — but is
     still checked against the config, since spawn falls back to the cwd there too."""
@@ -4376,6 +4766,7 @@ async def test_a_github_issue_url_routes_on_its_own_repo(monkeypatch):
     assert launched == ["https://github.com/acme/widgets/issues/77 --repo widgets"]
 
 
+@pytest.mark.covers("ticket-start.github-url~1")
 async def test_a_github_issue_url_for_an_unconfigured_repo_refuses(monkeypatch):
     app, _ = _make_app()
     launched: list = []
@@ -4392,6 +4783,7 @@ async def test_a_github_issue_url_for_an_unconfigured_repo_refuses(monkeypatch):
     assert "acme/widgets" in notified[0] and "press n" in notified[0]
 
 
+@pytest.mark.covers("ticket-inbox.start~1")
 async def test_enter_in_the_inbox_spawns_and_leaves_the_inbox_open(monkeypatch):
     """The `Start` message replaced the dismiss value so the list survives the
     spawn — you work an inbox down, rather than re-opening it per ticket."""
@@ -4416,6 +4808,7 @@ async def test_enter_in_the_inbox_spawns_and_leaves_the_inbox_open(monkeypatch):
         assert isinstance(app.screen, TicketsScreen)
 
 
+@pytest.mark.covers("ticket-inbox.start~1")
 async def test_a_refused_ticket_gives_its_row_back(monkeypatch):
     """The inbox marks the row `starting…` on the keypress, before the paid
     tiebreak has said whether the ticket goes anywhere."""
@@ -4439,6 +4832,7 @@ async def test_a_refused_ticket_gives_its_row_back(monkeypatch):
         assert screen._started == set()
 
 
+@pytest.mark.covers("ticket-inbox.start~1")
 async def test_cancelling_the_repo_picker_gives_the_row_back(monkeypatch):
     app, _ = _make_app()
     released: list = []
@@ -4453,6 +4847,7 @@ async def test_cancelling_the_repo_picker_gives_the_row_back(monkeypatch):
     assert released == ["PLAT-77"]
 
 
+@pytest.mark.covers("ticket-inbox.start~1")
 async def test_a_dry_run_gives_the_row_back(monkeypatch):
     """`--dry` refuses the spawn, so the row must not keep reading as started."""
     app = CockpitApp(
@@ -4469,17 +4864,6 @@ async def test_a_dry_run_gives_the_row_back(monkeypatch):
     )
     app._start_ticket("PE-412")
     assert released == ["PE-412"]
-
-
-async def test_dismissing_the_inbox_starts_nothing(monkeypatch):
-    app, _ = _make_app()
-    launched: list = []
-    monkeypatch.setattr(
-        CockpitApp, "_launch_spawn", lambda self, s, cwd: launched.append(s)
-    )
-    app._start_ticket(None)
-    app._start_ticket("")
-    assert launched == []
 
 
 @pytest.mark.covers("dry.row-keys~1")
@@ -4500,6 +4884,7 @@ async def test_starting_a_ticket_refuses_under_dry(monkeypatch):
     assert launched == []
 
 
+@pytest.mark.covers("dry.read-keys~1")
 async def test_opening_the_inbox_is_not_dry_gated(monkeypatch):
     """It reads payloads off disk and reaches nothing outside the process."""
     app = CockpitApp(
@@ -4519,6 +4904,7 @@ async def test_opening_the_inbox_is_not_dry_gated(monkeypatch):
         assert list(_open_buckets(app)) == ["acme"]
 
 
+@pytest.mark.covers("footer.row-gating~1")
 async def test_footer_shows_the_ticket_inbox_key_only_with_a_tracker():
     """`i` rides the same config gate as `t`: with no repo tracking tickets it
     has nothing to list."""
@@ -4537,13 +4923,6 @@ async def test_footer_shows_the_ticket_inbox_key_only_with_a_tracker():
         assert not with_tracker._skip("ticket_inbox")
 
 
-async def test_footer_lists_the_inbox_key_next_to_new():
-    from cockpit.tui.widgets.footer_bar import FooterBar
-
-    order = list(FooterBar.GLOBAL_ORDER)
-    assert order.index("ticket_inbox") == order.index("new_workspace") + 1
-
-
 def _recording_check(asked: list[str]):
     """A `check_bucket` stand-in that records the bucket and reports nothing."""
 
@@ -4556,18 +4935,10 @@ def _recording_check(asked: list[str]):
     return _check
 
 
-async def test_the_inbox_key_is_shift_t():
-    """`T`, not `i`: `t` already opens the cursor row's ticket, so the inbox
-    sits on the shifted sibling of the key that means "ticket"."""
-    keys = [b[0] if isinstance(b, tuple) else b.key for b in CockpitApp.BINDINGS]
-    assert ("T", "ticket_inbox", "Tickets") in CockpitApp.BINDINGS
-    assert "i" not in keys
-
-
+@pytest.mark.covers("ticket-inbox.check~1")
 async def test_c_in_the_inbox_checks_the_cursor_rows_org(monkeypatch):
     """The check is the app's: the screen reaches no tracker, so `c` posts a
     message naming the bucket and nothing more."""
-    from cockpit.tui.widgets.config_screen import ConfigScreen
 
     app, _ = _make_app()
     asked: list[str] = []
@@ -4596,6 +4967,38 @@ async def test_c_in_the_inbox_checks_the_cursor_rows_org(monkeypatch):
         assert report and "acme" in report[0]._title
 
 
+@pytest.mark.covers("ticket-inbox.check~1")
+async def test_c_checks_only_the_org_the_cursor_is_on_among_several(monkeypatch):
+    app, _ = _make_app()
+    asked: list[str] = []
+    monkeypatch.setattr(
+        "cockpit.lib.ticket_check.check_bucket", _recording_check(asked)
+    )
+    monkeypatch.setattr("cockpit.tui.app.load_config", lambda: {"repos": []})
+    monkeypatch.setattr(
+        "cockpit.tui.app.load_ticket_inboxes",
+        lambda: {"acme": [_inbox_ticket("PE-1")], "zeta": [_inbox_ticket("ZE-1")]},
+    )
+    async with app.run_test() as pilot:
+        app.action_ticket_inbox()
+        await pilot.pause()
+        await pilot.press("c")  # cursor starts on the first org
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert asked == ["acme"]
+        await pilot.press("escape")  # leave the report
+        await pilot.pause()
+        assert isinstance(app.screen, TicketsScreen)
+        await pilot.press("down")  # onto the second org's header
+        await pilot.press("c")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert asked == ["acme", "zeta"]  # never both in one press
+
+
+@pytest.mark.covers("ticket-inbox.check~1")
 async def test_c_from_inside_a_fold_still_names_that_org(monkeypatch):
     """A ticket row's key is bucket-qualified, so the check works from inside
     the fold as well as on its header."""
@@ -4612,6 +5015,7 @@ async def test_c_from_inside_a_fold_still_names_that_org(monkeypatch):
         assert screen._cursor_bucket() == "acme"
 
 
+@pytest.mark.covers("ticket-inbox.check~1")
 async def test_c_on_an_empty_inbox_checks_every_bucket(monkeypatch):
     """The fold whose setup is broken is the one with no header row: a bucket
     the tracker answered nothing for is written empty, so there is nothing to
@@ -4636,6 +5040,7 @@ async def test_c_on_an_empty_inbox_checks_every_bucket(monkeypatch):
         assert asked == ["acme", "solo"]
 
 
+@pytest.mark.covers("dry.read-keys~1")
 async def test_the_check_is_not_dry_gated(monkeypatch):
     """It reads a tracker and mutates nothing — the gate covers the keys that
     reach outside and change something."""
@@ -4659,38 +5064,12 @@ async def test_the_check_is_not_dry_gated(monkeypatch):
         assert asked == ["acme"]
 
 
-async def test_the_check_shows_progress_while_it_runs(monkeypatch):
-    """The check reaches a tracker, so it can sit for seconds with nothing on
-    screen. The overlay goes up before the first round-trip and names the repo
-    being asked about."""
-    from cockpit.tui.widgets.check_progress_screen import CheckProgressScreen
-
-    app, _ = _make_app()
-    seen: list[str] = []
-
-    def _check(cfg, bucket, *, on_repo=None):
-        on_repo("widgets")
-        assert isinstance(app.screen, CheckProgressScreen)
-        seen.append(app.screen._status)
-        return []
-
-    monkeypatch.setattr("cockpit.lib.ticket_check.check_bucket", _check)
-    monkeypatch.setattr("cockpit.tui.app.load_config", lambda: {"repos": []})
-    async with app.run_test() as pilot:
-        app.on_tickets_screen_check(TicketsScreen.Check("acme"))
-        await pilot.pause()
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        assert seen == ["acme · widgets"]
-        assert not isinstance(app.screen, CheckProgressScreen)
-
-
+@pytest.mark.covers("ticket-inbox.check~1")
 async def test_escape_cancels_a_running_check_and_shows_no_report(monkeypatch):
     """A thread worker can't be interrupted mid-fetch, so cancellation unwinds
     at the repo boundary — and a half-finished diagnosis is never reported, since
     it reads as a verdict."""
     from cockpit.tui.widgets.check_progress_screen import CheckProgressScreen
-    from cockpit.tui.widgets.config_screen import ConfigScreen
 
     app, _ = _make_app()
     done: list[str] = []

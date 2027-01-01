@@ -16,8 +16,10 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
+import subprocess
 from collections import defaultdict
 from pathlib import Path
+from typing import TypeGuard
 
 import pytest
 
@@ -35,15 +37,20 @@ _MARKER_RE = re.compile(r"^([a-z0-9.-]+)~(\d+)$")
 # here is pinned at zero.
 WAIVED_PER_FILE = {
     "cache.md": 1,
-    "dev.md": 13,
     "github.md": 1,
     "sends.md": 2,
     "sidebar.md": 5,
     "spawn.md": 1,
     "teardown.md": 1,
-    "tickets.md": 3,
-    "tui.md": 5,
+    "tickets.md": 2,
+    "tui.md": 2,
 }
+
+# A test that claims no bullet is an orphan: once its specs are written, it is
+# volume, and deleting it is the gate working. The pin only falls — tag or
+# delete an orphan and lower it; a new test claims a bullet instead of raising
+# it. At 0 the rule is repo-wide.
+ORPHAN_COUNT = 2058
 
 
 def _spec_bullets() -> tuple[dict[str, int], dict[str, str]]:
@@ -66,6 +73,16 @@ def _spec_bullets() -> tuple[dict[str, int], dict[str, str]]:
     return revs, waived
 
 
+def _is_covers(node: ast.AST) -> TypeGuard[ast.Call]:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "covers"
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "mark"
+    )
+
+
 def _claimed() -> dict[str, list[str]]:
     """Every `id~rev` claimed by a `covers()` marker, mapped to `path:line`
     sites. Decorator and `pytestmark` list forms alike — both are a Call."""
@@ -73,13 +90,7 @@ def _claimed() -> dict[str, list[str]]:
     for path in sorted(TESTS_DIR.rglob("test_*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for call in ast.walk(tree):
-            if not (
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "covers"
-                and isinstance(call.func.value, ast.Attribute)
-                and call.func.value.attr == "mark"
-            ):
+            if not _is_covers(call):
                 continue
             where = f"{path.relative_to(REPO_ROOT)}:{call.lineno}"
             for arg in call.args:
@@ -88,6 +99,36 @@ def _claimed() -> dict[str, list[str]]:
                 else:
                     pytest.fail(f"{where}: covers() takes string literals only")
     return dict(out)
+
+
+def _orphans() -> list[str]:
+    """`path::name` of every collected test with no `covers()` marker on
+    itself, its `Test*` class, or the module's `pytestmark`."""
+    out: list[str] = []
+
+    def walk(path: Path, body: list[ast.stmt], prefix: str, claimed: bool) -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                marked = any(_is_covers(d) for d in node.decorator_list)
+                walk(path, node.body, f"{prefix}{node.name}::", claimed or marked)
+            elif isinstance(
+                node, ast.FunctionDef | ast.AsyncFunctionDef
+            ) and node.name.startswith("test"):
+                if not (claimed or any(_is_covers(d) for d in node.decorator_list)):
+                    out.append(f"{path.relative_to(REPO_ROOT)}::{prefix}{node.name}")
+
+    for path in sorted(TESTS_DIR.rglob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        module_marked = any(
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets
+            )
+            and any(_is_covers(c) for c in ast.walk(node.value))
+            for node in tree.body
+        )
+        walk(path, tree.body, "", module_marked)
+    return out
 
 
 def test_every_marker_claims_a_live_bullet_at_its_current_revision():
@@ -173,6 +214,51 @@ def test_waiver_drift_flags_growth_in_one_file_offset_by_another():
     assert shrunk == {"b.md": (1, 2)}
     grown, _ = _waiver_drift({"c.one": "new.md"}, {})
     assert grown == {"new.md": (1, 0)}
+
+
+def _added_test_defs() -> set[tuple[str, str]]:
+    """`(path, name)` of each test whose `def` line this branch adds, against
+    `origin/main` when the ref exists, plus uncommitted and untracked files.
+    Empty when git cannot answer."""
+    added: set[tuple[str, str]] = set()
+
+    def git(*args: str) -> str:
+        r = subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True
+        )
+        return r.stdout if r.returncode == 0 else ""
+
+    def_re = re.compile(r"^\+\s*(?:async\s+)?def\s+(test\w*)")
+    for diff in (git("diff", "-U0", "origin/main...HEAD"), git("diff", "-U0", "HEAD")):
+        path = ""
+        for line in diff.splitlines():
+            if line.startswith("+++ "):
+                path = line[6:] if line.startswith("+++ b/") else ""
+            elif path and (m := def_re.match(line)):
+                added.add((path, m.group(1)))
+    for path in git("ls-files", "--others", "--exclude-standard", "tests").split():
+        for line in (REPO_ROOT / path).read_text(encoding="utf-8").splitlines():
+            if m := def_re.match("+" + line):
+                added.add((path, m.group(1)))
+    return added
+
+
+def test_orphan_tests_only_shrink():
+    orphans = _orphans()
+    if len(orphans) > ORPHAN_COUNT:
+        added = _added_test_defs()
+        suspects = [
+            o for o in orphans if (o.split("::")[0], o.split("::")[-1]) in added
+        ]
+        pytest.fail(
+            f"{len(orphans) - ORPHAN_COUNT} new test(s) claim no spec bullet. "
+            "Add the bullet to specs/ and mark the test covers('<id>~<rev>'); "
+            "do not raise ORPHAN_COUNT. Unmarked tests this branch adds:\n  "
+            + "\n  ".join(suspects or ["(none found)"])
+        )
+    assert (
+        len(orphans) == ORPHAN_COUNT
+    ), f"orphans fell to {len(orphans)}: lower ORPHAN_COUNT to match"
 
 
 def _scope_module():

@@ -19,7 +19,7 @@
   nothing.
 - [gh.reap-prefix-per-host~1] The orphan reaper tests the branch ref of a
   stranded workspace against the login of the host of its own repo. An
-  enterprise-login ref stays recognised as mine. Given a host that cannot
+  enterprise-login ref stays recognised as the user's. Given a host that cannot
   answer, the reaper falls back to the process-wide login. That fallback
   deletes no ref rather than the wrong one.
 
@@ -29,6 +29,8 @@
   duplicate that is closed, `_one_pr_per_branch` resolves the branch to
   exactly one PR. That PR is the OPEN one, in either input order. OPEN wins
   before `updated_at` and number.
+- [gh.pr-rank-twin~1] The live PR rank and the cached snapshot rank order any
+  two PRs the same way.
 - [pr-list.one-per-branch~2] Given a merged snapshot and a live snapshot that
   share one branch in one repo, the on-disk prune drops the superseded loser.
   It keeps the winner. A snapshot under the same branch name in another repo
@@ -95,7 +97,7 @@
   stays blocked. The GraphQL field alone never opens the gate.
 - [update-stale.fail-closed~1] Given a ruleset lookup that answers None
   ("couldn't ask"), the update skips an approved PR. Unreadable reads as
-  dismisses. A snoozed PR never pays the lookup.
+  dismisses. A snoozed PR skips the lookup.
 - [update-stale.resync~1] Given a local commit made after the fetch of the
   cycle, `resync_to_origin` refuses and the commit survives. The reset requires
   a clean tree and a HEAD still equal to the pre-update sha. A dirty-check

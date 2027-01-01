@@ -440,6 +440,41 @@ def test_flat_cells_keyed_by_worktree_not_branch(cache_dir, tmp_path):
     assert _cells(repo_b) == {"pr-num": "22", "pr-snoozed": "", "base-distance": "7"}
 
 
+@pytest.mark.covers("cache.flat-cells~2")
+def test_same_branch_in_two_repos_republishes_each_its_own_cells(json_cache, tmp_path):
+    """Two repos, one branch label, two worktrees: the daemon's own writers and
+    the fast tick's `republish_pr_caches_from_disk` each give a worktree its
+    own PR and base-distance values, and neither lands on the other's key."""
+    branch = "khivi/ci-gatekeeper"
+    wt_a = Worktree(path=tmp_path / "a" / "wt", branch=branch)
+    wt_b = Worktree(path=tmp_path / "b" / "wt", branch=branch)
+    cache_mod.write_pr_cache("orgA/api", _pr(number=11, branch=branch), wt_a)
+    cache_mod.write_pr_cache("orgB/api", _pr(number=22, branch=branch), wt_b)
+    for wt, n, dist in ((wt_a, 11, 3), (wt_b, 22, 7)):
+        cache_mod.write_worktree_pr_cache(
+            wt.path,
+            state="OPEN",
+            is_draft=False,
+            review_decision="",
+            number=n,
+            title=f"PR {n}",
+        )
+        cache_mod.write_base_distance(wt.path, dist)
+    # Flat cells live in the OS tmpdir and can vanish; the JSON is the source.
+    for wt in (wt_a, wt_b):
+        cache_mod.clear_pr_flat_cells(wt.path)
+
+    cache_mod.republish_pr_caches_from_disk(
+        {str(wt_a.path): branch, str(wt_b.path): branch}
+    )
+
+    def read(stem, wt):
+        return cache_mod.read_text(cache_mod.cwd_cache(stem, wt.path))
+
+    assert (read("pr-num", wt_a), read("pr-num", wt_b)) == ("11", "22")
+    assert (read("base-distance", wt_a), read("base-distance", wt_b)) == ("3", "7")
+
+
 def test_write_git_state_cache_in_real_repo(_clean_git_env, cache_dir, tmp_path):
     from tests.fixtures import make_git_repo
 
@@ -1546,7 +1581,10 @@ def test_same_named_repos_in_two_orgs_keep_separate_snapshots(json_cache):
     found_b = cache_mod.find_pr_payload("feat", "orgB/api")
     assert found_a is not None and found_a["state"] == "MERGED"
     assert found_b is not None and found_b["state"] == "OPEN"
-    cache_mod.prune_closed_pr_caches("orgA/api", set(), set())
+    # A real prune: orgA's snapshot is neither fetched nor on a branch, so it
+    # goes; orgB's identically-named file must survive it.
+    cache_mod.prune_closed_pr_caches("orgA/api", {99}, {"other"})
+    assert cache_mod.find_pr_payload("feat", "orgA/api") is None
     assert cache_mod.find_pr_payload("feat", "orgB/api") is not None
 
 

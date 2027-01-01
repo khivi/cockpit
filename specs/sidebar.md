@@ -28,7 +28,7 @@
   loop. Re-park, rename and re-member still run.
 - [folds.pending-spawn~1] Given a review or snoozed PR whose worktree exists
   but whose workspace is not live yet, the repo pass sets
-  `ReviewFolds.partial`. My own unsnoozed PR without a workspace does not.
+  `ReviewFolds.partial`. The user's own unsnoozed PR without a workspace does not.
 - [folds.anchor-title~1] Every slow pass re-titles a matched group's anchor
   workspace to the group name. This holds for stacks and trailing folds. It
   holds when the group name is already right.
@@ -38,6 +38,8 @@
 - [folds.restore-reads~1] Given a failed group read (`None`), the restore gives
   up. It never flattens the failure to an empty list. It never duplicates a
   group that is still on screen.
+- [folds.restore-idle~1] Given no fold records, the fast-tick restore makes no
+  cmux call and leaves the sidebar unchanged.
 - [folds.snoozed-toggle~2] The snoozed fold row advertises exactly two keys
   that act on the fold itself: `z` and `A`. It also advertises the global set.
   It hides workspace-targeted row keys and `h`.
@@ -57,6 +59,9 @@
 
 - [stacks.anchor~1] `create_workspace_group` returns the swapped-in keepalive
   anchor. It never returns the husk that `create` returned.
+- [stacks.anchor-dir~1] Given a fold-anchor directory that cannot be created,
+  `create_workspace_group` returns no group and makes no cmux call. It warns
+  on stderr.
 - [stacks.header~1] A chain of three renders as one group named `<tip> (N)`.
   The tip leads the member list. The member order matches the order the table
   renders the chain in.
@@ -66,6 +71,14 @@
 - [stacks.nesting~1] Four PRs stacked in a line render with the tip at the
   head. The three PRs below render at one shared indent. The render never
   cascades one indent per level.
+- [stacks.chains~1] `find_stacks` puts each PR in at most one chain. Every
+  chain holds at least two PRs. A linear stack comes back base first, in any
+  input order.
+- [stacks.order~1] The stack order keeps every row exactly once and indents
+  at most one level. Rows outside any stack keep their input order and render
+  unindented.
+- [stacks.cycle~1] Given PR bases that form a cycle, the stack order renders
+  those rows flat, in input order.
 - [stacks.derived~1] (untested: design rationale) The daemon derives chains
   from `PR.base` every cycle. It never runs `gh stack view`. It never
   persists a stack.

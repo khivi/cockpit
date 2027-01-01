@@ -12,14 +12,14 @@
   and the unlanded guard applies. A local merge commit from pulling main does
   not count. Given a gone worktree, a cached MERGED verdict holds and no live
   PR lookup runs.
-- [teardown.unlanded~1] Given my own branch with unlanded commits, the commit
+- [teardown.unlanded~1] Given the user's own branch with unlanded commits, the commit
   guard blocks via `count_unlanded`. It never consults the coworker baseline.
   Given a coworker's branch whose commits exist only locally, the guard blocks
   via `commits_only_local`. Pushing clears neither block.
 - [teardown.drain-ownership~1] A close queued for a coworker's branch is
   re-checked at drain time with the coworker guard, as it was when queued. The
   drain never applies the own-branch guard to it. A request queued by an older
-  build reads as my own branch.
+  build reads as the user's own branch.
 - [teardown.close-verdict~1] With a daemon running, `cockpit close` waits for
   the drain's verdict. A refusal prints its blockers and exits 1. A request
   still queued after the wait exits 0 and names watch.log.
@@ -30,8 +30,8 @@
   the local repo, the slow tick fetches it from origin by SHA. A worktree at
   or behind that head then autocloses.
 - [teardown.prefs-do-not-hold~1] Given a clean worktree whose PR merged, autoclose
-  tears it down whether the PR is muted, snoozed or has no pref. Only
-  `git worktree lock` holds it.
+  tears it down whether the PR is muted, snoozed or has no pref. Nudge prefs
+  never hold autoclose.
 - [teardown.busy-defers~1] Given a clean worktree whose PR merged, autoclose
   defers while its workspace's session is mid-turn or awaiting permission, and
   logs the deferral. Any other session state, including no Claude session,
@@ -62,7 +62,7 @@
   `--last-turn`, the flag goes over as cmux's own `--source` with no patch.
   The command never reaches `gh`.
 - [diff.viewer~1] (untested: design rationale) There is no second in-overlay
-  renderer. There is no `delta` dependency. Both were tried and removed.
+  renderer. There is no `delta` dependency.
 - [diff.resolution~1] `cockpit diff` works in any git repo, registered or not.
   Resolution is `git.worktree_root` alone. Asserted structurally: `diff.py`
   names neither `load_config` nor `_resolve_target`.

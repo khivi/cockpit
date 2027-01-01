@@ -175,3 +175,9 @@ def test_diff_passes_rest(monkeypatch):
     monkeypatch.setattr("cockpit.diff.main", fake)
     assert cli.main(["diff", "--branch", "--base", "origin/main"]) == 0
     assert seen["argv"] == ["--branch", "--base", "origin/main"]
+    monkeypatch.setattr("cockpit.ports_cmd.main", fake)
+    assert cli.main(["ports", "--json"]) == 0
+    assert seen["argv"] == ["--json"]
+    monkeypatch.setattr("cockpit.status.main", fake)
+    assert cli.main(["status"]) == 0
+    assert seen["argv"] == []
