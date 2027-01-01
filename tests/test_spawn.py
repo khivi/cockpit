@@ -1667,7 +1667,6 @@ def test_linear_seeds_smart_prompt_with_no_mcp_pre_flight(spawn_main, cockpit_re
 
 
 @pytest.mark.covers("tickets.no-preflight~1")
-@pytest.mark.covers("slack.no-preflight~2")
 def test_spawn_never_shells_out_to_claude_mcp_list(spawn_main, cockpit_repo):
     """The probe is gone at the source, not just unused: a Linear spawn must
     make no `claude mcp list` subprocess call at all. Guards against it being
@@ -2287,7 +2286,6 @@ def test_linear_key_routing_disabled_without_a_provider(
     assert "cannot determine repo" in err
 
 
-@pytest.mark.covers("spawn.ticket-prompt~1")
 @pytest.mark.covers("ticket-routing.provider-on-candidates~1")
 def test_linear_key_routing_reads_the_candidates_not_the_global_block(
     spawn_main, cockpit_repo, monkeypatch

@@ -40,7 +40,7 @@ and the rationale behind each rule.
 - [cache.strip-control~2] Given a `pr-title` cell that carries its own OSC 8
   escape sequence, `read_text` returns it with no ESC byte. It returns one
   replacement character per control byte. The codepoint count stays the same.
-  The tampering stays visible. `read_text` strips surrounding whitespace
+  `read_text` strips surrounding whitespace
   before it replaces control characters. A trailing newline never becomes
   U+FFFD. Given a cell that is not valid UTF-8, `read_text` returns U+FFFD in
   place of each bad byte and never raises.
@@ -113,13 +113,13 @@ and the rationale behind each rule.
   once, on the next footer tick. An unchanged session stashes nothing there.
 - [mod.footer~2] `cockpit mod footer` reads cells only, drops the fields
   `statusline_hide` lists, and prints two lines (session state, then the
-  PR) with each field's icon and colour. Control characters from cell text
-  never reach the footer; only the printers' own colour codes do. `short`
+  PR) with each field's icon and color. Control characters from cell text
+  never reach the footer; only the printers' own color codes do. `short`
   and `action` stay plain.
 - [mod.footer-action~1] `cockpit mod footer` sets `action` to the
   `pr-nudge` cell after a bell. It stays empty when the cell is empty.
 - [footer.attention~1] The context and rate-limit fields print only from 70%
-  (the highest window, for rate-limit), where their colour turns orange.
+  (the highest window, for rate-limit), where their color turns orange.
 - [footer.repo-tint~1] The footer's repo name takes its repo's `sidebar_color`
   tint, the same one the TUI uses. The tag stays slate, and a repo with no
   `sidebar_color` prints its name in slate.

@@ -27,8 +27,8 @@
 ## Delivery
 
 - [deliver.enqueue~2] An entry is written atomically under the workspace's
-  UUID, named by a nanosecond stamp and the writer's pid. It carries
-  `wait_idle`, which holds the entry until the session is idle. A ref with no UUID queues
+  UUID, named by a nanosecond stamp and the writer's pid. A queued nudge carries
+  `wait_idle`, which holds it until the session is idle. A ref with no UUID queues
   nothing. A `--dry` nudge writes nothing.
 - [deliver.surface-queue~1] A spawn on cmux queues its seed texts under
   `<workspace-uuid>/<surface-uuid>/` while the new workspace has one surface,
@@ -160,7 +160,7 @@
   first reply the nudge fires as before.
 - [nudge-prefs.repo-key~1] Given prefs for the same PR number in two repos,
   deleting or snoozing one leaves the other's file and nudge decision
-  untouched. Every key carries the nwo name of the repo.
+  untouched. Every key carries the `owner/name` of the repo.
 - [nudge.restamp~1] Given `restamp_pref` for one PR, only that PR's snapshot
   and its own `pr-*` cells for its one worktree change. A sibling PR, a second
   worktree, and the daemon-derived cells on the same cwd stay byte-identical.

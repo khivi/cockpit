@@ -393,7 +393,7 @@ def test_footer_is_a_strict_cache_reader() -> None:
 _MCP_PROBE = COCKPIT_ROOT / "lib" / "mcp.py"
 
 
-@pytest.mark.covers("slack.no-preflight~2")
+@pytest.mark.covers("tickets.no-preflight~1")
 def test_only_the_diagnostic_leaf_shells_out_to_claude_mcp_list() -> None:
     """`claude mcp list` health-checks by connecting, which false-negatives on
     an async-handshaking managed connector — the exact setup the ticket feature

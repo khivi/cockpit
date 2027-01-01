@@ -7,8 +7,8 @@ and the rationale behind each rule.
 ## Repo selection
 
 - [cycle.select.no-repos~1] Given a config with no managed repos, when the slow cycle runs, then it prints a hint and reconciles nothing.
-- [cycle.select.hidden-skipped~1] Given a repo the user parked, when a full cycle runs, then the daemon fetches nothing for that repo and writes no cells for it.
-- [cycle.select.scoped-reaches-hidden~1] Given a cycle scoped to one parked repo, when it runs, then the daemon reconciles that repo.
+- [cycle.select.hidden-skipped~1] Given a repo the user hid, when a full cycle runs, then the daemon fetches nothing for that repo and writes no cells for it.
+- [cycle.select.scoped-reaches-hidden~1] Given a cycle scoped to one hidden repo, when it runs, then the daemon reconciles that repo.
 - [cycle.select.serial-publish~1] Given several repos, when the slow cycle runs, then it reconciles them one at a time and calls the progress callback after each repo.
 - [cycle.select.callback-isolated~1] Given a progress callback that raises, when the slow cycle runs, then every later repo still reconciles.
 
@@ -32,10 +32,7 @@ and the rationale behind each rule.
 ## Cache writes
 
 - [cycle.cache.dry-writes-nothing~1] Given a dry run, when the cycle runs, then the daemon writes no cache, closes no duplicate and keeps every queued close.
-- [cycle.cache.prune-full-only~1] Given a scoped or dry cycle, when a repo reconciles, then the daemon deletes no PR snapshot.
-- [cycle.cache.other-author~1] Given a coworker's PR, when the daemon writes its cache, then the snapshot names the author. Given my own PR, the author field stays empty.
-- [cycle.cache.reused-branch-clears~1] Given a branch reused after its PR merged and no open PR on it, when the daemon writes caches, then its worktree shows no PR.
-- [cycle.cache.reused-branch-open-pr~1] Given a reused branch that also has an open PR, when the daemon writes caches, then the worktree shows the open PR.
+- [cycle.cache.other-author~1] Given a coworker's PR, when the daemon writes its cache, then the snapshot names the author. Given the user's own PR, the author field stays empty.
 
 ## Base distance
 
@@ -63,8 +60,6 @@ and the rationale behind each rule.
 - [cycle.autoclose.reused-lineage~1] Given a branch name reused on a lineage that no longer holds the merge head, when autoclose runs, then the daemon keeps the worktree.
 - [cycle.autoclose.squash-pulled~1] Given a squash-merged branch whose worktree later pulled the default branch, when autoclose runs, then the daemon removes the clean worktree.
 - [cycle.autoclose.holds~1] Given a merged worktree that is dirty, locked, draft, failing CI, has unaddressed threads or an open PR, then autoclose keeps it.
-- [cycle.autoclose.mute-no-hold~1] Given a merged, clean worktree whose PR is muted or snoozed, when autoclose runs, then the daemon removes it.
-- [cycle.autoclose.busy-defers~1] Given a merged, clean worktree whose session is mid-turn or awaiting permission, when autoclose runs, then the daemon defers removal to a later cycle.
 - [cycle.autoclose.branch-kept-with-work~1] Given a merged worktree with commits on top of the merge head, when autoclose removes it, then the daemon keeps the local branch.
 - [cycle.autoclose.main-sibling~1] Given a clean, unlocked secondary worktree on the default branch with no unlanded commits, when autoclose runs, then the daemon removes it.
 

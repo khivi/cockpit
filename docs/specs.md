@@ -128,7 +128,7 @@ its id and its `(untested: …)` waiver sit on different lines and a line count
 silently disagrees with itself.
 
 Then `/spec-audit` (branch scope) or `/spec-audit all`. The whole ledger is
-~127 auditable bullets, too many for one honest pass, so `all` fans out across
+~445 auditable bullets, too many for one honest pass, so `all` fans out across
 subagents by spec file.
 
 Three verdicts, and each obliges something different:

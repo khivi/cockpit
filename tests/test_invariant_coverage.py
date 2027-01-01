@@ -37,7 +37,6 @@ _MARKER_RE = re.compile(r"^([a-z0-9.-]+)~(\d+)$")
 # here is pinned at zero.
 WAIVED_PER_FILE = {
     "cache.md": 1,
-    "dev.md": 13,
     "github.md": 1,
     "sends.md": 2,
     "sidebar.md": 5,

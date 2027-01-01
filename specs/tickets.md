@@ -13,8 +13,9 @@
 - [tickets.provider-fields~1] (untested: design rationale) Provider behavior
   hangs off `TicketProvider` fields, never provider-name ternaries.
 - [tickets.no-preflight~1] A ticket spawn makes no `claude mcp list`
-  subprocess call. The availability-probe helper does not exist. Each provider
-  prompt carries its own retry-then-STOP step.
+  subprocess call. Each provider prompt carries its own retry-then-STOP step.
+  Asserted structurally: only the ticket check's own leaf shells it. No spawn,
+  tick or gate imports that leaf.
 - [tickets.url~1] Given a Linear issue URL from the clipboard, `detect_source`
   classifies it into the same mode as the bare id. It extracts the identifier.
   The worktree branch derives from the id, never the URL.
@@ -79,9 +80,9 @@
   on another group's answer. A group with an unset credential is skipped.
 - [ticket-routing.one-fetch~1] Given candidates that share one credential,
   narrowing costs one fetch.
-- [ticket-routing.provider-on-candidates~1] Given a provider declared only on a
-  repo block, key routing still returns that repo. The global block alone never
-  switches routing off.
+- [ticket-routing.provider-on-candidates~1] Given a provider declared only on
+  a repo block, key routing still returns that repo. The routing gate asks the
+  matched candidates about their provider, never the global block alone.
 - [ticket-routing.trello-opt-in~1] Given no repo that declares `tickets.board`, a
   Trello card has no candidates. Given one declarer, the route names it.
 - [ticket-routing.trello-label~1] Given a board tie where some repo claims a

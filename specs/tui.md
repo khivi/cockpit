@@ -3,8 +3,7 @@
 ## Table
 
 - [table.links~1] A `link` span in a rendered DataTable line comes out as a
-  real OSC 8 escape. The test pins this against the actual render. The hover
-  tooltip names the destination.
+  real OSC 8 escape. The hover tooltip names the destination.
 - [table.ports~1] A worktree whose workspace has dev servers listening shows
   `:<first port>` after its name, plus `+N` for the rest, linked to
   `http://localhost:<first port>`. The tooltip lists every port. A worktree
@@ -14,11 +13,11 @@
   its Workspace label. An unlocked worktree shows no glyph there.
 - [table.status-slot~1] A belled row, a muted row and a quiet row all start
   their label at the same cell column. The status glyph sits in a fixed-width
-  slot. A glyphless row pays in blanks. The slot is measured in cells, not
-  bytes.
+  slot. A glyphless row fills the slot with spaces. The slot is measured in
+  cells, not bytes.
 - [table.review-glyph~2] A coworker's PR shows 👓 in the status slot, and
   its hover names the author. 🔇 and 🔔 win over it. A snoozed coworker PR
-  still shows 👓. My own PR never shows it.
+  still shows 👓. The user's own PR never shows it.
 - [table.answer-glyph~1] With no dialog open, the ✋ column shows ● for an
   unread answer and ○ for a read one. Its tooltip starts with "New answer"
   or "Last answer" and carries the body. A dialog glyph wins over both.
@@ -66,7 +65,7 @@
   `review` flips, a rise in review comments, and a snooze that woke. It names
   nothing for an unchanged PR.
 - [brief.live~1] The brief shows only PRs the last full cycle saw open in a
-  configured, unparked repo. A stale snapshot on disk never reaches it, and a
+  configured, visible repo. A stale snapshot on disk never reaches it, and a
   cycle where any repo failed to report records nothing.
 - [brief.needs-you~1] "Needs you" lists open PRs with a nudge issue that are
   neither muted nor snoozed.
@@ -115,14 +114,13 @@
 
 ## Palette, global keys, footer
 
-- [tui.output-escapes~1] Captured tick output keeps only SGR colour, newlines
+- [tui.output-escapes~1] Captured tick output keeps only SGR color, newlines
   and tabs before it reaches the Output overlay or watch.log. Any other escape,
   an OSC 8 link included, becomes U+FFFD. The overlay applies the same filter
   to every body it shows.
 
 - [palette.order~1] `discover` yields `COMMANDS` in tuple order. That order
-  runs in-app overlays, then `$EDITOR`, then the browser pair. An entry
-  appended to the end fails.
+  runs in-app overlays, then `$EDITOR`, then the browser pair.
 - [palette.discover~1] Every entry appears on an empty palette via
   `discover`. A provider that implements `search` alone shows none of
   cockpit's entries.
@@ -133,14 +131,14 @@
   bar's tooltip to that action's explanation. The tooltip reads the segment's
   own `@click` meta. The footer is one widget, never a widget per key.
 - [hidden.h-key~1] `h` is the one park key. It expands or collapses the hidden
-  section, un-parks a revealed repo, or parks the cursor row's repo. A second
+  section, unhides a revealed repo, or hides the cursor row's repo. A second
   key for reveal never exists.
 - [hidden.park-closes~1] Parking a repo closes its idle workspaces. It never
   closes the daemon's own workspace or another repo's. Un-parking closes
   nothing.
-- [hidden.disclosure~1] Given parked repos, the table shows one disclosure row.
-  Enter or a click expands it into parked repo rows. `h` on a parked repo
-  un-parks it.
+- [hidden.disclosure~1] Given hidden repos, the table shows one disclosure row.
+  Enter or a click expands it into hidden repo rows. `h` on a hidden repo
+  unhides it.
 - [footer.row-gating~1] The footer shows PR, Mute and Snooze only on a row with
   a PR. It shows Ticket only on a row with a ticket. It shows Focus only under
   cmux or limux.
@@ -157,7 +155,7 @@
 - [tui.signals~1] Signal handlers install through `loop.add_signal_handler`.
   Installing one off the main thread cannot raise. Asserted structurally:
   `signal.signal(` appears nowhere in `tui/app.py`.
-- [tui.diff-key~1] No row key opens a diff. The `d` key does not exist.
+- [tui.diff-key~1] No row key opens a diff. `d` opens the day view, not a diff.
   Asserted structurally: `render_diff` appears nowhere under `cockpit/tui/`.
 - [tui.focus-limux~1] Given limux, `f` selects the row's workspace, or the one
   it just spawned, as on cmux. A select that the backend refuses shows a

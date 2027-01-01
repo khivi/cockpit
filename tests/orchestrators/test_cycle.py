@@ -465,7 +465,6 @@ def _autoclose_merged(tmp_path):
     return teardown_mock
 
 
-@pytest.mark.covers("cycle.autoclose.mute-no-hold~1")
 @pytest.mark.covers("teardown.prefs-do-not-hold~1")
 @pytest.mark.parametrize(
     "pref",
@@ -518,7 +517,6 @@ def _autoclose_with_session(tmp_path, reason):
     return teardown_mock
 
 
-@pytest.mark.covers("cycle.autoclose.busy-defers~1")
 @pytest.mark.covers("teardown.busy-defers~1")
 @pytest.mark.parametrize("reason", ["mid-turn", "awaiting permission"])
 def test_autoclose_defers_while_session_busy(tmp_path, capsys, reason):
@@ -1887,7 +1885,6 @@ def test_cycle_repo_marks_folds_partial_when_the_repo_is_skipped():
     assert folds.partial is True
 
 
-@pytest.mark.covers("cycle.cache.prune-full-only~1")
 @pytest.mark.parametrize(
     ("full_cycle", "dry", "fetched", "prunes"),
     [
@@ -4534,7 +4531,7 @@ def _write_caches_ctx(tmp_path, prs, wt):
     return ctx
 
 
-@pytest.mark.covers("cycle.cache.reused-branch-clears~1")
+@pytest.mark.covers("cache.reused-branch-clear~1")
 def test_write_pr_caches_clears_cells_for_reused_branch(tmp_path):
     wt = Worktree(path=tmp_path / "wt", branch="khivi/feat", dirty_count=0)
     ctx = _write_caches_ctx(tmp_path, [_reused_pr()], wt)
@@ -4628,7 +4625,7 @@ def test_write_pr_caches_passes_coworker_author(tmp_path):
     assert wbpc.call_args.kwargs["author"] == "octocat"
 
 
-@pytest.mark.covers("cycle.cache.reused-branch-open-pr~1")
+@pytest.mark.covers("cache.reused-branch-clear~1")
 def test_write_pr_caches_keeps_cells_when_open_pr_shares_branch(tmp_path):
     """Reused merged PR + a live OPEN PR on the same branch: don't clear the
     cells — the open PR's own iteration writes them and rank resolves the card."""

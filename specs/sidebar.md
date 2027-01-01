@@ -28,7 +28,7 @@
   loop. Re-park, rename and re-member still run.
 - [folds.pending-spawn~1] Given a review or snoozed PR whose worktree exists
   but whose workspace is not live yet, the repo pass sets
-  `ReviewFolds.partial`. My own unsnoozed PR without a workspace does not.
+  `ReviewFolds.partial`. The user's own unsnoozed PR without a workspace does not.
 - [folds.anchor-title~1] Every slow pass re-titles a matched group's anchor
   workspace to the group name. This holds for stacks and trailing folds. It
   holds when the group name is already right.

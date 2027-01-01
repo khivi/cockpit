@@ -26,12 +26,12 @@
   reply address.
 - [spawn.report-back-refused~1] Given `--report-back` outside a workspace, or
   with no `--context` and no `--` text, the spawn errors and creates nothing.
-- [spawn.coworker-pr~1] Given the same failing-CI PR tracked once as mine and
-  once as a coworker's, only mine is nudged. Pills and tracking are identical.
-  The send gates on `PR.mine`.
-- [spawn.picker-parked~1] Given a parked repo, the new-workspace picker still
+- [spawn.coworker-pr~1] Given the same failing-CI PR tracked once as the user's
+  and once as a coworker's, only the user's is nudged. Pills and tracking are
+  identical. The send gates on `PR.mine`.
+- [spawn.picker-parked~1] Given a hidden repo, the new-workspace picker still
   offers it. The picker sinks it below the live repos and labels it hidden.
-  Picking it un-parks the repo on the same gesture.
+  Picking it unhides the repo on the same gesture.
 - [spawn.plan-fallback~1] Given a source that no `(mode, provider)` pair
   matches, the fallback plan-only prompt carries the ref (`o/r#42`) in its
   Source slot. One such source is a GitHub issue URL with no ticket provider
@@ -62,7 +62,7 @@
 - [spawn.session-color~3] Given a `sidebar_color` with a Claude Code hue, a
   new session gets `/color <hue>` queued as a `command` entry before its task
   body. The hue is one of red, orange, green, blue or purple, never yellow,
-  cyan or pink. A colour with no hue (Charcoal, or unset) queues nothing.
+  cyan or pink. A color with no hue (Charcoal, or unset) queues nothing.
 - [spawn.cmux-seed-order~2] Given a new cmux or limux session, `claude`
   launches with no prompt. The session's `/color`, then the `prompt_prefix`,
   then the task body are queued whole in that order. A long prefix turn
@@ -80,10 +80,6 @@
   seconds. If the body is still refused, it exits non-zero. The message names the
   workspace and says the task was not delivered. A background PR spawn records
   a failed spawn. It never types the body.
-- [spawn.ticket-prompt~1] Given a repo that declares a Linear team key and no
-  global `tickets` block at all, its bare ticket id still routes to it. The
-  routing gate asks the matched candidates about their provider. It never asks
-  the global block.
 - [spawn.resume~3] Given a worktree that already holds a Claude Code
   conversation and no workspace, the daemon and `f` start the session with
   `claude --continue`. They seed no first-turn prompt and queue no delivery.
@@ -99,8 +95,8 @@
   starts with no plan-only prompt. Text the caller passes after `--` still
   arrives. `--no-prompt` with `--review` or `--skill` exits 1 and creates
   nothing.
-- [spawn.unhide~1] Given a spawn into a parked repo by any mode (`--pr`, an
-  existing branch, a named branch, a ticket ref), one shared gate un-parks it.
+- [spawn.unhide~1] Given a spawn into a hidden repo by any mode (`--pr`, an
+  existing branch, a named branch, a ticket ref), one shared gate unhides it.
   The gate keys on the resolved repo root. It never keys on the new worktree's
   own path.
 - [spawn.review-mcp~1] Given a review launch (a coworker's or external PR
@@ -165,8 +161,3 @@
 - [prompts.plan-unread~2] No tick, renderer or teardown depends on the plan
   artifact. Asserted structurally: no Python source under cockpit/ names it,
   except `cockpit/lib/git.py`, whose spawn-time ignore rule never reads it.
-- [slack.no-preflight~2] No provider's spawn gates its fetch on probing for an
-  MCP connector. Each provider prompt carries its own retry-then-STOP step.
-  Asserted structurally: the Linear spawn path shells no `claude mcp list` at
-  runtime. Tree-wide, the only source that shells it is the ticket check's own
-  leaf. No spawn, tick or gate imports that leaf.
