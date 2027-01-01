@@ -1306,15 +1306,6 @@ async def test_update_inventory_renders_a_stack_tip_first(cache_dir):
         assert table.get_row_at(2)[0].plain == _ws("khivi-root", depth=1)
 
 
-def test_a_snoozed_row_carries_no_glyph(cache_dir):
-    """Snooze is expressed by the `▾ N snoozed` fold the row sits in, not by a
-    per-row glyph — that's what makes the slot free for the 🔇 below."""
-    wt = _wt(branch="khivi/dozing", branch_prefix="khivi/")
-    cache_mod.cwd_cache("pr-snoozed", wt.path).write_text("snoozed")
-    cell = worktree_cells(wt, None, "none", payload=None, show_tickets=False)[0]
-    assert cell.plain == _ws("dozing")
-
-
 @pytest.mark.covers("bands.snoozed~1")
 def test_a_snoozed_row_shows_no_bell(cache_dir):
     """Dropping the 💤 glyph must not drop snooze's *suppression* of the bell.

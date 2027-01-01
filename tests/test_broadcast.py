@@ -138,10 +138,11 @@ def test_skips_grouped_by_reason_largest_first(monkeypatch, capsys):
     }
 
 
-def test_cmux_unavailable_returns_nonzero_and_no_success(monkeypatch, capsys):
+def test_cmux_unavailable_returns_nonzero_and_no_success(tmp_path, monkeypatch, capsys):
     def raise_unavailable(*, include_self=False):
         raise CmuxUnavailable("rpc failed")
 
+    real_cwds = broadcast.workspace_cwds
     monkeypatch.setattr(broadcast, "workspace_cwds", raise_unavailable)
     monkeypatch.setattr(broadcast, "nudge_if_idle", lambda *a, **k: True)
 
@@ -150,6 +151,15 @@ def test_cmux_unavailable_returns_nonzero_and_no_success(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "queued for" not in captured.out
     assert "unavailable" in captured.err
+
+    # No backend binary on PATH at all reads the same way.
+    monkeypatch.setattr(broadcast, "workspace_cwds", real_cwds)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert broadcast.main(["/compact", "--dry"]) == 1
+
+    cap = capsys.readouterr()
+    assert cap.err.startswith("cockpit broadcast: workspace backend unavailable:")
+    assert cap.out == ""
 
 
 def test_no_workspaces_is_not_an_error(monkeypatch, capsys):
@@ -639,13 +649,3 @@ def test_worktree_lists_a_busy_session_as_skipped_without_the_mod(
     assert "queued until idle" not in out
     assert "mid-turn (1): workspace:a" in out
     assert not deliver.all_entries()
-
-
-def test_no_backend_binary_on_path_exits_1(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("PATH", str(tmp_path))
-
-    assert broadcast.main(["/compact", "--dry"]) == 1
-
-    cap = capsys.readouterr()
-    assert cap.err.startswith("cockpit broadcast: workspace backend unavailable:")
-    assert cap.out == ""
