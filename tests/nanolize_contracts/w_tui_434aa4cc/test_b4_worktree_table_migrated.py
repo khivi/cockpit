@@ -89,8 +89,6 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     wt = Worktree(path=tmp_path / "feat", branch="khivi/feat-x")
     cache_mod.write_session_wait_cache(wt.path, wait)
     cache_mod.write_session_answer_cache(wt.path, "Merged #31." if state else "", state)
-    seed("session-wait", wt, wait)
-    seed("session-answer", wt, "Merged #31." if state else "")
     col = 1  # the wait column follows Workspace
     assert column_labels(show_tickets=False)[0] == "Workspace"
     cells = worktree_cells(
@@ -102,7 +100,9 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     )[col]
     if tip is None:
         assert got is None
+    elif wait:
+        assert got == "Waiting on your answer to a question"
     else:
         assert got is not None
         assert got.startswith(tip)
-        assert got.endswith("Merged #31.") or wait
+        assert got.endswith("Merged #31.")

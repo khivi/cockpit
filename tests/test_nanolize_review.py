@@ -44,3 +44,18 @@ def test_post_delivery_checks_pass_on_the_original() -> None:
         if subprocess.run(argv, cwd=ROOT).returncode
     ]
     assert failed == []
+
+
+def test_execution_review_checks_have_valid_shape() -> None:
+    start = REVIEW["start_execution_review"]
+    for group in ("candidate_checks", "installation_checks"):
+        checks = start[group]
+        assert checks, f"{group} must not be empty"
+        names = [c["name"] for c in checks]
+        assert all(isinstance(n, str) and n for n in names)
+        assert len(names) == len(set(names)), f"duplicate check names in {group}"
+        for check in checks:
+            argv = check["argv"]
+            assert isinstance(argv, list) and argv
+            assert all(isinstance(arg, str) and arg for arg in argv)
+            assert isinstance(check["timeout"], int) and check["timeout"] > 0
