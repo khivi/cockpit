@@ -398,3 +398,17 @@ def test_held_by_ignores_own_session_when_an_open_workspace_shares_its_slug(
     lookalike.mkdir()
     sessions = {transcript._claude_project_slug(wt): [wt]}
     assert transcript.held_by(wt, sessions, [lookalike]) is None
+
+
+def test_a_non_dict_message_is_skipped_not_fatal(project):
+    """A string `message` on one line must not abort the scan of the rest."""
+    cwd, write = project
+    write(
+        "s1",
+        _tool_use("c1"),
+        {"type": "user", "message": "oops"},
+        _tool_result("c1"),
+        _text("Opened PR #4."),
+    )
+    assert transcript.turns_since(cwd, 0.0) == [("idle", "Opened PR #4.")]
+    assert transcript.turn_in_flight(cwd) is False

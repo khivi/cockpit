@@ -162,6 +162,23 @@ def test_repo_tickets_defaults_none(tmp_path, monkeypatch):
     assert cockpit_config.repo_tickets(repo_entry={}) == "none"
 
 
+def test_tickets_field_skips_load_config_when_repo_entry_sets_field(
+    tmp_path, monkeypatch
+):
+    cockpit_config = _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+
+    def boom():
+        raise AssertionError(
+            "load_config must not run when the repo block sets the field"
+        )
+
+    monkeypatch.setattr(cockpit_config, "load_config", boom)
+    assert (
+        cockpit_config.repo_tickets(repo_entry={"tickets": {"provider": "github"}})
+        == "github"
+    )
+
+
 # ── find_repo_by_nwo (owner/name → registered repo, via origin remote) ──────
 
 
@@ -402,6 +419,20 @@ def test_base_remote_falls_back_to_global(tmp_path, monkeypatch):
 def test_base_remote_blank_falls_through_to_default(tmp_path, monkeypatch):
     cockpit_config = _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
     assert cockpit_config.base_remote(repo_entry={"base_remote": "  "}) == "origin"
+
+
+def test_base_remote_skips_load_config_when_repo_entry_sets_it(tmp_path, monkeypatch):
+    cockpit_config = _setup_cockpit_config(tmp_path, monkeypatch, {"repos": []})
+
+    def _no_load():
+        raise AssertionError(
+            "load_config must not run when repo_entry sets base_remote"
+        )
+
+    monkeypatch.setattr(cockpit_config, "load_config", _no_load)
+    assert (
+        cockpit_config.base_remote(repo_entry={"base_remote": "upstream"}) == "upstream"
+    )
 
 
 # ── statusline_hide ─────────────────────────────────────────────────────────

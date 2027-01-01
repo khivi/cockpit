@@ -14,7 +14,7 @@ import pytest
 from cockpit.lib.gh import PR
 from cockpit.lib.git import Worktree
 from cockpit.lib.nudges import NudgePref
-from cockpit.lib.pills import KIND_ORDER, decide_pills, pr_status
+from cockpit.lib.pills import decide_pills, pr_status
 
 
 # `_pr()`'s defaults rendered as the trailing PR-identity pill. Every PR emits
@@ -205,7 +205,6 @@ def test_state_pill_only_for_non_open():
 def test_pr_pill_is_last_and_names_the_pr():
     pills = decide_pills(_pr(number=332), _wt())
     assert pills[-1] == _pr_kind(number=332)
-    assert KIND_ORDER[-1] == "pr"
 
 
 def test_pr_pill_emitted_for_every_state_including_open():
@@ -298,10 +297,6 @@ def test_full_house_canonical_order():
 
 
 # ── muted pill ──────────────────────────────────────────────────────────────
-
-
-def test_muted_first_in_kind_order():
-    assert KIND_ORDER[0] == "muted"
 
 
 def test_muted_pref_none_or_empty_emits_no_muted():

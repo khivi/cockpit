@@ -19,7 +19,7 @@ def _linear_repo(name):
 def test_single_candidate_returned_without_fetch(monkeypatch):
     monkeypatch.setenv("LINEAR_API_KEY", "k")
     one = [_linear_repo("a")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project") as fetch:
+    with patch("cockpit.lib.linear.fetch_ticket_project") as fetch:
         cfg = {**LINEAR_CFG, "repos": one}
         assert tickets._narrow_candidates("PE-1", one, cfg) == one
         fetch.assert_not_called()
@@ -30,7 +30,7 @@ def test_two_candidates_do_fetch(monkeypatch):
     # Contrast: the no-fetch result above is due to the single candidate.
     monkeypatch.setenv("LINEAR_API_KEY", "k")
     two = [_linear_repo("a"), _linear_repo("b")]
-    with patch("cockpit.lib.tickets.fetch_ticket_project", return_value="a") as fetch:
+    with patch("cockpit.lib.linear.fetch_ticket_project", return_value="a") as fetch:
         tickets._narrow_candidates("PE-1", two, {**LINEAR_CFG, "repos": two})
         fetch.assert_called()
 
@@ -123,9 +123,9 @@ def test_jira_github_narrow_unchanged_no_fetch(monkeypatch, prov):
     cands = [_linear_repo("a"), _linear_repo("b")]
     cfg = {"tickets": {"provider": prov}, "repos": cands}
     with (
-        patch("cockpit.lib.tickets.fetch_ticket_project") as f1,
-        patch("cockpit.lib.tickets.fetch_card_board") as f2,
-        patch("cockpit.lib.tickets.fetch_card_labels") as f3,
+        patch("cockpit.lib.linear.fetch_ticket_project") as f1,
+        patch("cockpit.lib.trello.fetch_card_board") as f2,
+        patch("cockpit.lib.trello.fetch_card_labels") as f3,
     ):
         assert tickets._narrow_candidates("PE-1", cands, cfg) == cands
         for f in (f1, f2, f3):
@@ -144,7 +144,7 @@ def _ticket(i):
 
 
 def _ids(bucket):
-    return [t["id"] for t in cache.read_ticket_inbox(bucket)]
+    return [t["id"] for t in cache.load_ticket_inboxes().get(bucket, [])]
 
 
 def _run_publish(tmp_path, outcomes):

@@ -57,7 +57,6 @@ from cockpit.tui.widgets.worktree_table import (
     _linear_status_icon,
     _snoozed_cells,
     _split_snoozed,
-    _stack_rows,
     column_labels,
     row_capabilities,
     row_tooltips,
@@ -341,7 +340,7 @@ def test_ticket_cell_non_trello_keeps_id_despite_title(cache_dir, monkeypatch):
 # Every cell naming something on the web carries a terminal hyperlink, so the
 # terminal (not cockpit) owns the click. The link is a Rich `link <url>` span,
 # which Textual passes straight through to the terminal — see
-# `_apply_links`. These assert the *mapping*: which column points where, and
+# `worktree_cells`. These assert the *mapping*: which column points where, and
 # which deliberately point nowhere.
 
 _PR_URL = "https://github.com/khivi/cockpit/pull/435"
@@ -432,6 +431,26 @@ def test_blank_cells_are_never_linked(cache_dir, monkeypatch):
     for label in ("Author", "CI", "💬"):
         assert cells[label].plain == ""
         assert _links(cells[label]) == set()
+
+
+def test_ticket_url_without_ticket_columns_still_renders(cache_dir, monkeypatch):
+    wt = _wt(branch="khivi/linked")
+    payload = {
+        "url": _PR_URL,
+        "ticket": {
+            "provider": "linear",
+            "tickets": [{"id": "ENG-1", "url": "https://linear.app/x/ENG-1"}],
+        },
+    }
+    cache_mod.cwd_cache("pr-num", wt.path).write_text("435")
+    cache_mod.cwd_cache("pr-state", wt.path).write_text("OPEN")
+    labels = column_labels(show_tickets=False)
+    cells = worktree_cells(wt, None, "linear", payload=payload, show_tickets=False)
+    assert len(cells) == len(labels)
+    assert _links(cells[labels.index("PR")]) == {_PR_URL}
+    tips = row_tooltips(wt, "linear", payload=payload, show_tickets=False)
+    assert len(tips) == len(labels)
+    assert tips[labels.index("PR")] == _PR_URL
 
 
 def test_no_pr_no_links(cache_dir, monkeypatch):
@@ -1168,11 +1187,16 @@ async def test_a_hostile_pr_title_cannot_paint_its_own_hyperlink(
 # ── stacked-PR indentation (rows derived off the `pr-base` cells) ───────────
 
 
+def _flat_rows(wts):
+    live, snoozed = _split_snoozed(wts)
+    return live + snoozed
+
+
 def test_stacked_row_is_indented_under_the_chain_tip(cache_dir):
     root = _wt(path="root", branch="khivi/a")
     child = _wt(path="child", branch="khivi/b")
     cache_mod.cwd_cache("pr-base", child.path).write_text(root.branch)
-    rows = _stack_rows([root, child])
+    rows = _flat_rows([root, child])
     assert [(wt.path, depth) for wt, depth in rows] == [(child.path, 0), (root.path, 1)]
     assert worktree_cells(
         root, None, "none", payload=None, show_tickets=False, depth=1
@@ -1187,7 +1211,7 @@ def test_a_deep_stack_indents_every_member_the_same_single_step(cache_dir):
     c = _wt(path="c", branch="khivi/c")
     cache_mod.cwd_cache("pr-base", b.path).write_text(a.branch)
     cache_mod.cwd_cache("pr-base", c.path).write_text(b.branch)
-    assert [(wt.path, depth) for wt, depth in _stack_rows([a, b, c])] == [
+    assert [(wt.path, depth) for wt, depth in _flat_rows([a, b, c])] == [
         (c.path, 0),
         (a.path, 1),
         (b.path, 1),
@@ -1196,7 +1220,7 @@ def test_a_deep_stack_indents_every_member_the_same_single_step(cache_dir):
 
 def test_unstacked_row_has_no_indent(cache_dir):
     wt = _wt(path="solo", branch="khivi/solo")
-    assert _stack_rows([wt]) == [(wt, 0)]
+    assert _flat_rows([wt]) == [(wt, 0)]
     assert _plain(wt)[0] == _ws("khivi-solo")
 
 
@@ -1219,7 +1243,7 @@ def test_reviews_and_snoozed_rows_sink_below_my_queue(cache_dir):
     mine = _wt(path="mine", branch="khivi/mine")
     _snooze(dozing)
     _coworker(review)
-    rows = _stack_rows([dozing, review, mine])
+    rows = _flat_rows([dozing, review, mine])
     assert [wt.path for wt, _ in rows] == [mine.path, review.path, dozing.path]
 
 
@@ -1231,14 +1255,14 @@ def test_a_snoozed_coworker_pr_sinks_past_the_reviews_band(cache_dir):
     _coworker(read)
     _coworker(unread)
     _snooze(read)
-    rows = _stack_rows([read, unread])
+    rows = _flat_rows([read, unread])
     assert [wt.path for wt, _ in rows] == [unread.path, read.path]
 
 
 def test_banding_keeps_git_order_within_a_band(cache_dir):
     # Stable sort: rows that share a band must not be reshuffled.
     a, b, c = (_wt(path=f"{n}", branch=f"khivi/{n}") for n in "abc")
-    assert [wt.path for wt, _ in _stack_rows([a, b, c])] == [a.path, b.path, c.path]
+    assert [wt.path for wt, _ in _flat_rows([a, b, c])] == [a.path, b.path, c.path]
 
 
 def test_a_stack_sinks_whole_and_bands_by_its_tip(cache_dir):
@@ -1249,7 +1273,7 @@ def test_a_stack_sinks_whole_and_bands_by_its_tip(cache_dir):
     mine = _wt(path="mine", branch="khivi/mine")
     cache_mod.cwd_cache("pr-base", tip.path).write_text(root.branch)
     _snooze(tip)  # the tip heads the chain, so the whole chain sinks
-    assert [(wt.path, depth) for wt, depth in _stack_rows([root, tip, mine])] == [
+    assert [(wt.path, depth) for wt, depth in _flat_rows([root, tip, mine])] == [
         (mine.path, 0),
         (tip.path, 0),
         (root.path, 1),
@@ -1265,7 +1289,7 @@ def test_a_snooze_below_the_tip_does_not_sink_the_chain(cache_dir):
     mine = _wt(path="mine", branch="khivi/mine")
     cache_mod.cwd_cache("pr-base", tip.path).write_text(root.branch)
     _snooze(root)  # a member below the tip, so the chain keeps its band
-    assert [(wt.path, depth) for wt, depth in _stack_rows([root, tip, mine])] == [
+    assert [(wt.path, depth) for wt, depth in _flat_rows([root, tip, mine])] == [
         (tip.path, 0),
         (root.path, 1),
         (mine.path, 0),
@@ -1278,7 +1302,7 @@ def test_a_muted_row_stays_in_my_queue(cache_dir):
     muted = _wt(path="muted", branch="khivi/muted")
     plain = _wt(path="plain", branch="khivi/plain")
     cache_mod.cwd_cache("pr-muted", muted.path).write_text("muted")
-    assert [wt.path for wt, _ in _stack_rows([muted, plain])] == [
+    assert [wt.path for wt, _ in _flat_rows([muted, plain])] == [
         muted.path,
         plain.path,
     ]
@@ -1360,13 +1384,13 @@ async def test_chain_paths_covers_a_folded_stack(cache_dir):
         assert table.chain_paths(str(root.path)) == [str(tip.path), str(root.path)]
 
 
-def test_stack_rows_still_returns_every_row_in_band_order(cache_dir):
-    # `_stack_rows` is the un-folded view (the band order the fold builds on) —
+def test_flat_rows_still_returns_every_row_in_band_order(cache_dir):
+    # `_flat_rows` is the un-folded view (the band order the fold builds on) —
     # splitting it must not drop the snoozed half.
     dozing = _wt(path="dozing", branch="khivi/dozing")
     mine = _wt(path="mine", branch="khivi/mine")
     _snooze(dozing)
-    assert [wt.path for wt, _ in _stack_rows([dozing, mine])] == [
+    assert [wt.path for wt, _ in _flat_rows([dozing, mine])] == [
         mine.path,
         dozing.path,
     ]

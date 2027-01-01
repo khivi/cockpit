@@ -52,13 +52,14 @@ from cockpit.lib.cache import (
 from cockpit.lib.cmux import (
     MOD_REQUIRED_MSG,
     CmuxUnavailable,
+    apply_color,
     blocked_reasons,
     latest_answers,
     mod_missing_for_spawn,
     nudge_if_idle,
+    owned_refs,
     reassert_idle_pills,
     reconcile_workspace_names,
-    set_workspace_color,
     workspace_ports,
     workspace_state,
 )
@@ -81,25 +82,12 @@ from cockpit.orchestrators.ticket_inbox import active_ids as active_ticket_ids
 DEFAULT_SLOW_POLL_SECS = 300
 DEFAULT_FAST_POLL_SECS = 30
 MIN_POLL_SECS = 5
-
-# Fan-out for the fast tick's per-worktree cell writes. Bounded well below the
-# worktree count so a large fleet can't spawn its whole census of `git`
-# subprocesses at once — the process-table churn is the cost being avoided,
-# not the wall clock alone.
-CELL_WRITE_WORKERS = 8
-
-# Slow + fast tick bodies are lock-free; the only caller is the TUI
-# (`cockpit.tui.app`), which serializes them under its own lock so it can tell
-# "running" (holds the lock) from "waiting" (blocked on it) for the header.
+CELL_WRITE_WORKERS = 8  # bounds concurrent git subprocesses in the fast tick
+DIFF_COMMENTS_NUDGE = "/cockpit-diff apply"
 
 
 def _build_state(dry: bool = False) -> dict:
-    return {
-        "self_user": None,
-        "pr_cache": {},
-        "pill_state": {},
-        "dry": dry,
-    }
+    return {"self_user": None, "pr_cache": {}, "pill_state": {}, "dry": dry}
 
 
 def _once_with(
@@ -124,54 +112,21 @@ def _once_with(
 
 
 def _tint_repo_workspaces(
-    repo_entry: dict,
-    repo_path: Path,
-    wts: list,
-    cwds: dict,
-    pill_state: dict,
+    repo_entry: dict, repo_path: Path, wts: list, cwds: dict, pill_state: dict
 ) -> None:
-    """Fast-tick counterpart to `cycle._apply_repo_colors`: tint this repo's
-    workspaces to its `sidebar_color`, deduped in `pill_state` under
-    `color:<ref>` (the same key + persistent dict the slow tick uses, so the two
-    never re-apply each other's work). A freshly spawned workspace lands on
-    cmux's auto colour until it's tinted; running here — not just on the slow
-    tick — closes that window to ~30s, mirroring the name reconcile.
-
-    No-op without a `sidebar_color` or a cmux backend (`set_workspace_color`
-    no-ops on limux/none). Ownership is cwd→path, matching `_repo_owned_refs`.
-    """
     color = repo_entry.get("sidebar_color")
     if not color:
         return
-    roots = {repo_path.resolve()} | {wt.path.resolve() for wt in wts}
-    for ref, cwd in cwds.items():
-        resolved = cwd.resolve()
-        if not any(parent in roots for parent in (resolved, *resolved.parents)):
-            continue
-        if pill_state.get(f"color:{ref}") == color:
-            continue
-        set_workspace_color(ref, color)
-        pill_state[f"color:{ref}"] = color
+    apply_color(owned_refs(cwds, repo_path, wts), color, pill_state)
 
 
 def _write_diff_comment_cells(
     repo_path: Path, wts: list[Worktree]
 ) -> dict[Path, list[diff_comments.Comment]]:
-    """Write the `diff-comments` cell for every worktree of one repo, and return
-    what it found so the nudge pass doesn't re-glob the store.
-
-    One glob of cmux's local diff-comment store via `pending_by_root`, batched at
-    repo granularity — the two-candidate-root lookup (a worktree's own toplevel,
-    or the main checkout it was cut from) done once per repo instead of once per
-    worktree.
-
-    Local disk only, like the git-state cells below — not gated on `--dry`.
-    Advisory as a *cell*: it exists for the 📝 column. The returned lists are not
-    advisory, since `_nudge_diff_comments` keys its dedup on the ids in them.
-    """
     repo_root = str(repo_path.resolve())
-    roots = {repo_root} | {str(wt.path.resolve()) for wt in wts}
-    by_root = diff_comments.pending_by_root(roots)
+    by_root = diff_comments.pending_by_root(
+        {repo_root} | {str(wt.path.resolve()) for wt in wts}
+    )
     found: dict[Path, list[diff_comments.Comment]] = {}
     for wt in wts:
         wt_root = str(wt.path.resolve())
@@ -184,44 +139,11 @@ def _write_diff_comment_cells(
     return found
 
 
-# What a session is told when notes are waiting on its worktree. The bundled
-# `/cockpit-diff` command carries the actual procedure (read, address, ack), so the
-# line stays one short invocation rather than a paragraph re-stating it here.
-DIFF_COMMENTS_NUDGE = "/cockpit-diff apply"
-
-
 def _nudge_diff_comments(
-    found: dict[Path, list[diff_comments.Comment]],
-    cwds: dict[str, Path],
-    pill_state: dict,
-    *,
-    dry: bool,
+    found: dict, cwds: dict[str, Path], pill_state: dict, *, dry: bool
 ) -> list[str]:
-    """Tell a session that review notes are waiting on its own worktree.
-
-    This is the only *automatic* send that isn't about a PR, and it earns that
-    the same way the PR nudge does — it is **derived from real state**, not a
-    canned message on a key (the reason the `N` key was removed): a note exists,
-    in this exact worktree, addressed to the session sitting in it. The comments
-    are line-anchored to files only that session has, so unlike a PR nudge there
-    is no other workspace it could sensibly go to.
-
-    **Deliberately no `pref_key`, so mute and snooze do not silence it.** Those
-    mean "stop telling me about this PR"; a diff note is something the user just
-    *wrote*, and dropping it would discard their own input rather than suppress
-    cockpit's. Same reasoning as `a` and `broadcast`, which also pass none. Every
-    other guard in `nudge_if_idle` still applies, so a mid-turn session is never
-    interrupted.
-
-    **Dedup is on the comment ids, not on "did we nudge this worktree".** Keying
-    on the worktree alone would either fire every 30s until the agent acked, or
-    fire once and silently swallow every note written afterwards. Keying on the
-    id set means a nudge per *batch of notes*: an agent that reads them and never
-    runs `--ack` is not re-nudged (the ids are unchanged and the 📝 column still
-    shows them), while a note added afterwards changes the set and does send.
-    The record lands only once the session takes the queued entry, so a
-    refusal or an expired entry retries on a later tick.
-    """
+    # No pref_key on purpose: mute/snooze must not swallow the user's own notes.
+    # Dedup is on the comment-id set, recorded only once the session takes the queued entry.
     sent = []
     for path, pend in found.items():
         ref = next((r for r, cwd in cwds.items() if cwd.resolve() == path), None)
@@ -247,37 +169,21 @@ def _nudge_diff_comments(
 
 
 def _write_worktree_cells(wts: Iterable[Worktree]) -> None:
-    """Write the two per-worktree flat cells for every worktree, concurrently.
-
-    Each worktree costs four `git` subprocesses (branch, status, ahead, behind)
-    plus a scan of its Claude project dir, and every one of those is independent
-    of every other worktree's. Serially that is ~48ms x N, which at a 30-worktree
-    fleet is ~1.5s of the fast tick spent waiting on `fork`/`exec` — measured, and
-    the dominant term. Both writers touch only cwd-keyed paths under
-    `FLAT_CACHE_DIR`, so there is no shared state to guard.
-
-    `_git` never raises, so a vanished or broken worktree writes empty cells
-    exactly as it does serially; a pool worker therefore has nothing to swallow.
-    """
     wts = list(wts)
-    if not wts:
-        return
 
     def _one(wt: Worktree) -> None:
         write_git_state_cache(wt.path, wt.repo_name, wt.sidebar_tag, wt.sidebar_color)
         write_worktree_cost_cache(wt.path)
 
-    if len(wts) == 1:
-        _one(wts[0])
+    if len(wts) <= 1:
+        for wt in wts:
+            _one(wt)
         return
     with ThreadPoolExecutor(max_workers=min(CELL_WRITE_WORKERS, len(wts))) as pool:
         list(pool.map(_one, wts))
 
 
 def _write_session_wait_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None:
-    """Write each worktree's `session-wait` cell from its workspaces' `blocked=`
-    pills, matched by exact cwd. Several sessions at one cwd: any one waiting
-    marks the row. Always writes, "" included, so an answered dialog clears."""
     reasons = blocked_reasons(cwds)
     by_cwd = {cwds[ref].resolve(): v for ref, v in reasons.items()}
     for wt in wts:
@@ -285,9 +191,6 @@ def _write_session_wait_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) ->
 
 
 def _write_session_answer_cells(wts: Iterable[Worktree]) -> None:
-    """Write each worktree's latest-answer cells from cmux's notifications,
-    matched by exact cwd. "" for a worktree with none, so a cleared
-    notification clears the row. An unreadable list writes nothing."""
     answers = latest_answers()
     if answers is None:
         return
@@ -297,15 +200,14 @@ def _write_session_answer_cells(wts: Iterable[Worktree]) -> None:
         if a is None:
             write_session_answer_cache(wt.path, "", "")
         else:
-            read = "read" if a.is_read else "unread"
-            write_session_answer_cache(wt.path, a.body, f"{read} {a.created_at}")
+            write_session_answer_cache(
+                wt.path, a.body, f"{'read' if a.is_read else 'unread'} {a.created_at}"
+            )
 
 
 def _write_ports_cells(
     wts: Iterable[Worktree], cwds: dict[str, Path], ports: dict[str, list[int]]
 ) -> None:
-    """Write each worktree's `ports` cell from the workspaces at its exact cwd.
-    Always writes, "" included, so a stopped server clears."""
     by_cwd: dict[Path, set[int]] = {}
     for ref, cwd in cwds.items():
         by_cwd.setdefault(cwd.resolve(), set()).update(ports.get(ref, ()))
@@ -352,54 +254,15 @@ def _write_held_by_cells(wts: Iterable[Worktree], cwds: dict[str, Path]) -> None
 
 
 def _fast_tick(state: dict) -> None:
-    """Cheap, local-only refresh: reconcile each workspace's name and sidebar
-    colour to its worktree, write git-state cells for every worktree of every
-    registered repo, then re-publish PR flat cells from the persistent JSON
-    snapshots. Network-free (cmux/git are local); safe at a tight cadence.
-
-    The cell writes are collected across repos and run last (see
-    `_write_worktree_cells`) so they fan out over the whole fleet. Nothing in
-    the tick reads them back, and the cmux reconcile above works off the
-    `Worktree` objects rather than the cells, so the two halves are independent
-    and the order between them carries no meaning.
-
-    The slow tick already does all this after fetching `gh` data; the fast
-    tick fills the 300s gap between slow ticks so:
-      • `git checkout` reflects in the footer within ~30s instead of ~300s
-      • a workspace whose name drifted recovers within ~30s
-      • a freshly spawned workspace picks up its repo's sidebar colour within
-        ~30s instead of waiting for the next slow tick
-      • PR flat cells repopulate within ~30s after an OS tmpdir wipe
-        (cells live under `$TMPDIR/cockpit-cache/`; JSON survives under
-        `$COCKPIT_HOME/cache/`)
-      • each worktree's total session spend (`wt-cost`) tracks the running
-        agents' cost within ~30s — it only moves while a session is live, so
-        the slow tick's cadence would lag visibly behind the work
-      • a pending cmux diff-viewer comment (`diff-comments`) shows up in the
-        table within ~30s of being written, entirely local — no `gh` needed
-      • a session at rest gets its `idle=` pill recorded while cmux still
-        reports native `Idle`, so it stays reachable to `a`/`A`/nudge after
-        that native state goes away (see `reassert_idle_pills`)
-
-    Lock-free: the TUI serializes this against the slow tick under its own lock
-    (both write the same cache cells).
-    """
-    reassert_pidfile()  # self-heal a pidfile lost mid-run (~30s recovery)
+    reassert_pidfile()
     cfg = load_config()
     pill_state = state.setdefault("pill_state", {})
-    # Names/cwds are a local (non-network) cmux query; fetch once and reuse
-    # across repos. A backend hiccup degrades to no rename, never a crash.
+    dry = state.get("dry", False)
     try:
         names, cwds = workspace_state()
     except CmuxUnavailable:
         names, cwds = {}, {}
-    # Accumulated across repos so the cell writes fan out over the whole fleet
-    # rather than per repo — most repos hold one worktree, so a per-repo pool
-    # would leave the fan-out idle exactly where the fleet is widest.
     pending: list[Worktree] = []
-    # Accumulated for the same reason the cell writes are: the nudge needs the
-    # workspace map, which is fleet-wide, and one pass keeps the "one send per
-    # batch of notes" dedup in a single place.
     notes: dict[Path, list[diff_comments.Comment]] = {}
     for repo_entry in cfg.get("repos", []):
         repo_path = Path(os.path.expanduser(repo_entry["path"]))
@@ -417,41 +280,21 @@ def _fast_tick(state: dict) -> None:
             continue
         pending.extend(wts)
         notes.update(_write_diff_comment_cells(repo_path, wts))
-        # The disk-cache writes are local and always run; these two reach cmux
-        # and *rename and recolour the user's live workspaces*, which `--dry`
-        # promises not to do. The slow tick's equivalents are gated on
-        # `ctx.dry` already.
-        if cwds and not state.get("dry"):
+        # rename/recolour touch live workspaces, which --dry promises not to do
+        if cwds and not dry:
             reconcile_workspace_names(names, cwds, wts)
             _tint_repo_workspaces(repo_entry, repo_path, wts, cwds, pill_state)
-    # Same self-heal shape as the pidfile / name / colour re-asserts above: a
-    # trailing fold lost mid-interval is otherwise only rebuilt by the cross-repo
-    # pass at the end of a full slow cycle, leaving the sidebar flat for up to
-    # `slow_poll_interval_seconds`. Replays the slow pass's own recorded
-    # decision — it never derives a fold, and never dissolves one.
-    if not state.get("dry"):
+    if not dry:
         restore_trailing_folds(pill_state)
-        # Record `idle=` while cmux still reports native `Idle`. Same self-heal
-        # family as the pidfile / name / colour re-asserts, but it guards a
-        # one-way door: native state is perishable and the pill is not, so a
-        # workspace that loses the former without ever having had the latter
-        # written is unreachable to every send path for good. Writes into live
-        # cmux, hence the `dry` gate.
         for ref in reassert_idle_pills(cwds):
             print(f"  idle pill re-asserted for {ref}", flush=True)
-    # After the idle re-assert above, deliberately: that pass is what makes a
-    # session at rest reachable at all, so nudging first would refuse exactly the
-    # workspaces it was about to heal. `nudge_if_idle` carries its own `dry`
-    # gate, so unlike the block above this runs either way and prints instead.
-    # Before the diff nudge: a confirmed delivery records its ids, and a pruned
-    # entry frees its ref from the pending gate.
+    # after the idle re-assert: that is what makes a resting session reachable;
+    # before the diff nudge, so a confirmed delivery records its ids and a pruned entry frees its ref
     deliver.confirm()
-    if not state.get("dry"):
+    if not dry:
         for path in deliver.prune_expired():
             print(f"  delivery expired unsent: {path.parent.name}", flush=True)
-    for ref in _nudge_diff_comments(
-        notes, cwds, pill_state, dry=state.get("dry", False)
-    ):
+    for ref in _nudge_diff_comments(notes, cwds, pill_state, dry=dry):
         print(f"  diff comments queued for {ref}", flush=True)
     _write_worktree_cells(pending)
     # Once per run: cells under the pre-hash worktree key are orphaned.
@@ -466,25 +309,12 @@ def _fast_tick(state: dict) -> None:
         with contextlib.suppress(CmuxUnavailable):
             _write_ports_cells(pending, cwds, workspace_ports())
     republish_pr_caches_from_disk({str(wt.path): wt.branch for wt in pending})
-    # The inbox's `in_flight` flags, re-derived from the worktrees this tick just
-    # listed plus the PR snapshots on disk. Local and free — the *fetch* that
-    # fills the inbox is the slow tick's, but a ticket's worktree can appear at
-    # any point in between, and until this runs the row still offers to start
-    # work that is already underway. Not `dry`-gated: it writes only under
-    # `$COCKPIT_HOME`, like the rest of the disk republish above.
     stamp_inbox_in_flight(
         active_ticket_ids((wt.branch for wt in pending), delivered_ticket_ids())
     )
 
 
 def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
-    """Launch the Textual TUI daemon. TUI-only: requires a terminal.
-
-    The pidfile is claimed *before* the app starts (a half-initialised Textual
-    terminal on a pidfile collision is worse than a clean message) and released
-    by the app on unmount. The slow/fast tick functions are injected so the TUI
-    package never imports back into this module.
-    """
     if not sys.stdout.isatty():
         print(
             "cockpit watch requires a terminal (TTY); run it in a terminal "
@@ -497,7 +327,6 @@ def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
     from cockpit.tui.app import CockpitApp
 
     claim_pidfile()  # exits 1 if a live daemon already holds it
-    self_ws = own_workspace_id()
 
     def _slow(
         on_repo_done: Callable[[], None] | None = None,
@@ -511,35 +340,21 @@ def _watch(state: dict, watch_secs: int, fast_secs: int) -> int:
         fast_tick=lambda: _fast_tick(state),
         slow_secs=watch_secs,
         fast_secs=fast_secs,
-        self_ws=self_ws,
+        self_ws=own_workspace_id(),
         dry=bool(state.get("dry", False)),
     )
-    # Run on a loop we own, NOT Textual's default `asyncio.run()`. A slow-tick
-    # worker runs `gh`/`git` in a non-daemon executor thread (Textual dispatches
-    # `@work(thread=True)` via `loop.run_in_executor(None, …)`, the default
-    # ThreadPoolExecutor). `asyncio.run()` joins that executor at shutdown with a
-    # 300s timeout (`shutdown_default_executor`), so if `q` lands while a tick is
-    # blocked in a subprocess, `app.run()` itself hangs ~300s *before returning*
-    # — the "q, then it hangs until ^C" bug. `App.run(loop=…)` makes Textual use
-    # `loop.run_until_complete()`, which does NOT join the executor, so `app.run()`
-    # returns the instant the app exits, leaving the blocked worker abandoned.
-    # There's a single loop across the code: `tui/app.py`'s signal handlers bind
-    # to this same loop via `get_running_loop()`.
+    # Own loop, not asyncio.run(): its shutdown joins the default executor for up to
+    # 300s when `q` lands while a tick is blocked in a subprocess.
     loop = asyncio.new_event_loop()
     app.run(loop=loop)
     rc = app.return_code or 0
-    # The blocked worker thread is still alive here (see above). A normal return
-    # would then hang at interpreter exit, where concurrent.futures' atexit
-    # handler joins that thread. Nothing lives in memory (cache writes already
-    # hit disk atomically; the pidfile was released on_unmount), so exit hard and
-    # skip that join.
     sys.stdout.flush()
     sys.stderr.flush()
+    # hard exit: interpreter-exit would join the abandoned worker thread
     os._exit(rc)
 
 
 def _report_backend() -> None:
-    """Print the resolved workspace backend so the user sees what's active."""
     from cockpit.lib.tool import resolve_tool
 
     tool = resolve_tool()
@@ -603,7 +418,6 @@ def main(argv: list[str] | None = None) -> int:
 
     require_git()
     require_gh()
-
     ensure_state_dirs()
     preflight(load_config(), for_setup=args.setup)
 
@@ -615,43 +429,37 @@ def main(argv: list[str] | None = None) -> int:
         # preflight skipped for setup run now.
         preflight_daemon_checks(load_config())
 
-    if args.watch:
-        # Migrate and re-assert an *existing* integration (a pre-mod install,
-        # or a mod entry a `brew upgrade` left stale), but never install onto a
-        # user who hasn't run `cockpit setup`. Writes only on content change.
-        # Not under --dry: from `./dev.sh` it would point the real settings.json
-        # at this worktree's mod and .venv python.
-        if not args.dry and claude_integration_present():
-            migrate_claude_integration()
-        if mod_missing_for_spawn():
-            print(
-                f"warn: {MOD_REQUIRED_MSG}; spawns are refused until then.",
-                file=sys.stderr,
-            )
-        elif not args.dry and not claude_integration_present():
-            print(
-                "tip: run `cockpit setup` to load the cockpit mod into Claude "
-                "Code (footer, idle pills, /cockpit-new /cockpit-close).",
-                file=sys.stderr,
-            )
-        cfg = load_config()
-        slow_secs = int(cfg.get("slow_poll_interval_seconds", DEFAULT_SLOW_POLL_SECS))
-        fast_secs = int(cfg.get("fast_poll_interval_seconds", DEFAULT_FAST_POLL_SECS))
-        if slow_secs < MIN_POLL_SECS:
-            print(
-                f"config slow_poll_interval_seconds must be >= {MIN_POLL_SECS}",
-                file=sys.stderr,
-            )
-            return 2
-        if fast_secs < 0 or (0 < fast_secs < MIN_POLL_SECS):
-            print(
-                f"config fast_poll_interval_seconds must be 0 (disable) or >= {MIN_POLL_SECS}",
-                file=sys.stderr,
-            )
-            return 2
-        state = _build_state(args.dry)
-        return _watch(state, slow_secs, fast_secs)
-    return 0
+    # re-assert an existing integration (and migrate a pre-mod one), but never install uninvited;
+    # not under --dry, which would point the real settings.json at this worktree's mod and .venv python
+    if not args.dry and claude_integration_present():
+        migrate_claude_integration()
+    if mod_missing_for_spawn():
+        print(
+            f"warn: {MOD_REQUIRED_MSG}; spawns are refused until then.",
+            file=sys.stderr,
+        )
+    elif not args.dry and not claude_integration_present():
+        print(
+            "tip: run `cockpit setup` to load the cockpit mod into Claude "
+            "Code (footer, idle pills, /cockpit-new /cockpit-close).",
+            file=sys.stderr,
+        )
+    cfg = load_config()
+    slow_secs = int(cfg.get("slow_poll_interval_seconds", DEFAULT_SLOW_POLL_SECS))
+    fast_secs = int(cfg.get("fast_poll_interval_seconds", DEFAULT_FAST_POLL_SECS))
+    if slow_secs < MIN_POLL_SECS:
+        print(
+            f"config slow_poll_interval_seconds must be >= {MIN_POLL_SECS}",
+            file=sys.stderr,
+        )
+        return 2
+    if fast_secs < 0 or (0 < fast_secs < MIN_POLL_SECS):
+        print(
+            f"config fast_poll_interval_seconds must be 0 (disable) or >= {MIN_POLL_SECS}",
+            file=sys.stderr,
+        )
+        return 2
+    return _watch(_build_state(args.dry), slow_secs, fast_secs)
 
 
 if __name__ == "__main__":

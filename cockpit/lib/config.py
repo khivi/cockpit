@@ -1,17 +1,3 @@
-"""Cockpit config + state-dir paths.
-
-Owns:
-  - filesystem paths under $COCKPIT_HOME
-  - config.json read
-  - apply_org_defaults(): merge the `orgs` block into its member repo entries at
-    load, so every downstream `repo_entry.get(...)` gains an org rung for free
-  - state-dir bootstrap (copies config.example.json on first run)
-  - discover_repo(): resolve cwd to a registered repo entry
-  - install_mod() / uninstall_mod() / migrate_claude_integration(): the one
-    ~/.claude/settings.json entry that loads the cockpit mod, and the removal
-    of a pre-mod install's hooks, statusLine and command files.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -25,7 +11,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, overload
 
 from .git import main_worktree_path, url_host
 from .jira import JIRA_API_TOKEN_ENV
@@ -34,33 +20,13 @@ from .trello import TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    """Write text via a temp file + os.replace so a crash can't leave a
-    truncated config.
-
-    The temp name carries the pid (as `daemon_signal.enqueue` already does):
-    several cockpit processes write these files concurrently — the daemon, a
-    `cockpit close` CLI, a detached `cockpit new` — and a fixed `<name>.tmp`
-    means two of them share one scratch path. Both write it, both `os.replace`
-    it, and the loser's content lands under the winner's name: not a torn file,
-    which is what `os.replace` protects against, but a whole wrong one. The
-    window is wide enough to hit on a synced directory, where a write can block
-    on the sync client.
-
-    The temp is removed if the write fails, so a crash mid-write leaves no
-    litter next to the real file (on a synced dir, litter is uploaded and then
-    propagated to every other machine).
-
-    The thread id joins the pid because the TUI and the daemon write from worker
-    threads, and two threads of one process would otherwise share a temp too.
-
-    The target is resolved first, so a symlinked file is written through and
-    stays a link: `os.replace` on the link path would swap it for a plain file.
-    """
+    # pid- and thread-scoped temp: a shared scratch path lets one writer's content land
+    # under another's name. Resolve first, so a symlinked target is written through.
     path = Path(path).resolve()
     tmp = path.parent / f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}"
     try:
-        tmp.write_text(text)
-        os.replace(tmp, path)  # noqa: PTH105 - the atomicity contract above is written against this call
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
     except OSError:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -71,39 +37,17 @@ COCKPIT_HOME = Path(os.environ.get("COCKPIT_HOME", Path.home() / ".config" / "co
 CONFIG_PATH = COCKPIT_HOME / "config.json"
 CACHE_DIR = COCKPIT_HOME / "cache"
 
-
-def _default_runtime_dir() -> Path:
-    xdg = os.environ.get("XDG_STATE_HOME")
-    return (Path(xdg) if xdg else Path.home() / ".local" / "state") / "cockpit"
-
-
-# Machine-local runtime state, deliberately NOT under COCKPIT_HOME: that
-# directory holds host-neutral, worth-syncing things (config, PR cache, nudge
-# prefs) and is commonly a symlink into Dropbox/iCloud/Drive. The pidfile is a
-# bare integer and a close-request's `ref` is a cmux workspace id — both mean a
-# different thing on a different machine, so syncing them lets two machines
-# fight over one pidfile and drain each other's teardown queue.
-#
-# NOT $TMPDIR, which is where FLAT_CACHE_DIR lives: the pidfile is an IPC
-# rendezvous between the daemon and the `cockpit close`/`cockpit new` CLIs, and
-# TMPDIR resolves differently per launch context (/var/folders/... from a login
-# shell, /tmp under launchd or a stripped env), so the two would look in
-# different places. Flat cells tolerate that; a rendezvous point cannot.
-# `or` not a `get` default: an empty override (`COCKPIT_RUNTIME_DIR=`) would
-# otherwise be Path("") -> Path("."), putting the pidfile in each process's
-# cwd — the daemon and a `cockpit close` in a worktree would then look in
-# different places, the exact rendezvous break the TMPDIR note above warns of.
-_RUNTIME_OVERRIDE = os.environ.get("COCKPIT_RUNTIME_DIR")
-COCKPIT_RUNTIME_DIR = (
-    Path(_RUNTIME_OVERRIDE) if _RUNTIME_OVERRIDE else _default_runtime_dir()
+# Machine-local: see AGENTS.md runtime-dir rule. `or`, not a .get default: an empty override
+# would become Path(".") and put the pidfile in each process's cwd.
+COCKPIT_RUNTIME_DIR = Path(
+    os.environ.get("COCKPIT_RUNTIME_DIR")
+    or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    / "cockpit"
 )
 PID_FILE = COCKPIT_RUNTIME_DIR / "cockpit.pid"
-CONFIG_EXAMPLE = Path(__file__).resolve().parent.parent / "config.example.json"
 
 
 def stable_brew_path(path: str) -> str:
-    """Map a brew `Cellar/<formula>/<version>/...` path to its `opt/<formula>/...`
-    symlink, which `brew upgrade` leaves in place. Other paths pass through."""
     m = re.match(r"(.*)/Cellar/([^/]+)/[^/]+/(.+)", path)
     if not m:
         return path
@@ -113,14 +57,11 @@ def stable_brew_path(path: str) -> str:
 
 
 def stable_python(executable: str = sys.executable) -> str:
-    """The interpreter path to bake into on-disk configs or to launch a detached
-    child from a long-running process."""
     return stable_brew_path(executable)
 
 
 VALID_THEMES = ("dark", "light")
-# Every footer field name — one per key of `footer_fields.py::FIELDS`. `statusline_hide` lists a subset to
-# suppress; preflight validates entries against this set.
+# One per key of `footer_fields.py::FIELDS`; `statusline_hide` lists a subset to suppress.
 STATUSLINE_FIELDS = frozenset(
     {
         "model",
@@ -142,52 +83,21 @@ STATUSLINE_FIELDS = frozenset(
         "pr-muted",
     }
 )
-# Default Textual theme for the `cockpit watch` TUI when `tui_theme` is unset.
-# Mirrors Textual's own default (constants.DEFAULT_THEME = $TEXTUAL_THEME or
-# "textual-dark"), so an absent key changes nothing.
+# Textual's own default, so an unset `tui_theme` changes nothing.
 TUI_THEME_DEFAULT = "textual-dark"
 
 
 def resolve_theme(cfg: dict | None = None) -> str:
-    """Return the validated `theme` from config ("dark" | "light").
-
-    Anything missing or unrecognized falls back to "dark" — the palette tuned
-    for dark terminal backgrounds. `cfg`
-    is accepted so callers that already hold a loaded config avoid a second read.
-    """
     theme = (cfg if cfg is not None else load_config()).get("theme", "dark")
     return theme if theme in VALID_THEMES else "dark"
 
 
 def resolve_tui_theme(cfg: dict | None = None) -> str:
-    """Return the configured Textual theme name for the `cockpit watch` TUI.
-
-    Distinct from `theme`: that is the dark|light palette tuning the cmux pills
-    (`lib.colors`) and the mod's footer (`resolve_theme`), both
-    rendered *outside* this process. `tui_theme` names a *Textual* theme (e.g.
-    "textual-dark", "nord", "gruvbox") styling only the TUI's own chrome. The
-    two are intentionally independent. The name is NOT validated here — the
-    valid set is Textual's registered-theme registry, known only to the running
-    App — so the caller (`CockpitApp.on_mount`) falls back to the App default
-    when the name isn't registered.
-    """
     name = (cfg if cfg is not None else load_config()).get("tui_theme")
     return name if isinstance(name, str) and name else TUI_THEME_DEFAULT
 
 
 def save_tui_theme(name: str) -> None:
-    """Persist the chosen Textual theme to config.json's `tui_theme` key.
-
-    Textual holds the active theme in memory only (`App.theme` defaults to
-    $TEXTUAL_THEME / "textual-dark") and never writes it to disk, so a theme
-    picked from the Ctrl+P "Change theme" palette resets on the next launch
-    unless we store it. This is the one sanctioned config write from the TUI:
-    `tui_theme` is a TUI-only cosmetic — never a cache cell, never read by the
-    daemon's reconcile — so it doesn't touch the daemon-is-sole-writer
-    invariant. Read-modify-writes the on-disk file atomically (preserving every
-    other key) and drops the per-process cache so a later `load_config()` in the
-    same run sees it. A no-op when the value is unchanged.
-    """
     try:
         data = _read_config()
     except (OSError, ValueError):
@@ -195,17 +105,16 @@ def save_tui_theme(name: str) -> None:
     if data.get("tui_theme") == name:
         return
     data["tui_theme"] = name
+    _write_config(data)
+
+
+def _write_config(data: dict) -> None:
     ensure_state_dirs()
     _atomic_write_text(CONFIG_PATH, json.dumps(data, indent=2) + "\n")
     reset_config_cache()
 
 
 def save_config_value(key: str, value: Any) -> None:
-    """Atomically set a single top-level `config.json` key, preserving all other
-    keys, and drop the per-process cache. Used by interactive `cockpit setup` to
-    persist a feature toggle the user opts into. No-op when
-    the value is unchanged. Same read-modify-write contract as `save_tui_theme`.
-    """
     try:
         data = _read_config()
     except OSError:
@@ -221,9 +130,7 @@ def save_config_value(key: str, value: Any) -> None:
     if data.get(key) == value:
         return
     data[key] = value
-    ensure_state_dirs()
-    _atomic_write_text(CONFIG_PATH, json.dumps(data, indent=2) + "\n")
-    reset_config_cache()
+    _write_config(data)
 
 
 _CONFIG_CACHE: dict | None = None
@@ -239,140 +146,63 @@ def _read_config() -> dict:
             "theme": "dark",
             "tui_theme": TUI_THEME_DEFAULT,
         }
-    with CONFIG_PATH.open() as f:
-        data: dict = json.load(f)
-        return data
+    with CONFIG_PATH.open(encoding="utf-8") as f:
+        return cast("dict", json.load(f))
 
 
 def apply_org_defaults(cfg: dict) -> dict:
-    """Fill each repo's unset keys from its org's block in the top-level `orgs`
-    object, in place. Returns the same dict for chaining.
-
-    An org is nothing but a *named block of repo defaults* — one `sidebar_color`
-    so a whole org tints alike in the cmux sidebar and the TUI, one
-    `use_worktree: false` instead of the same key on twenty small repos, a shared
-    `branch_prefix` / `tickets`. Merging it in here is the whole feature: every
-    reader already resolves repo → global → default off `repo_entry.get(...)`,
-    so an org rung slots in with **zero** call-site changes and nothing below
-    this function ever learns orgs exist.
-
-    **One level deep for block-valued keys.** A scalar the repo sets wins whole;
-    but where both sides hold a dict (`tickets`, `skills`), the two are unioned
-    per *field* with the repo's winning — the same per-field granularity
-    `_tickets_field` / `_skills_field` already give repo-over-global. A whole-block
-    override would defeat the one field meant to be set per repo *inside* an org:
-    a repo adding `tickets.project` (the routing discriminator) would silently
-    drop the org's `keys` and `api_key_env`, so it would stop matching its own
-    team and read the wrong credential. Exactly one level — nothing nests below a
-    block, and a recursive merge would be harder to reason about than the config
-    it serves.
-
-    Block values are always rebuilt into a fresh dict, never aliased onto the
-    repo: an org's block is shared by every member, so handing out the same object
-    would make any later mutation of one repo's block hit all its siblings'.
-
-    Idempotent (a second pass re-unions an already-merged block to itself), which
-    is what lets `preflight.validate_config` call it on a raw dict. Config
-    *writers* (`registry.register_cwd`, `save_config_value`) re-read `config.json`
-    from disk rather than reusing `load_config()`, so an inherited value is never
-    persisted onto the repo entry.
-    """
+    """Merge each repo's `orgs` block into it in place; dict values union one level (repo wins)."""
     orgs = cfg.get("orgs")
     if not isinstance(orgs, dict):
         return cfg
     for repo in cfg.get("repos", []):
         org = repo.get("org")
-        # A non-string org is rejected by preflight; skip it here rather than
-        # blowing up on an unhashable dict key — load runs before validation.
+        # Load runs before preflight, so an unhashable org must not reach the lookup.
         defaults = orgs.get(org) if isinstance(org, str) else None
         if not isinstance(defaults, dict):
             continue
         for key, val in defaults.items():
             own = repo.get(key)
             if isinstance(val, dict) and isinstance(own, dict):
-                repo[key] = {**val, **own}  # per-field union, repo wins
+                repo[key] = {**val, **own}
             elif isinstance(val, dict) and key not in repo:
-                repo[key] = dict(val)  # copy: never alias the org's block
+                repo[key] = dict(val)
             else:
                 repo.setdefault(key, val)
     return cfg
 
 
-# A literal placeholder substituted by `str.replace` in `expand_sidebar_tags`,
-# not a credential. Deliberately not `str.format`, which would raise on any
-# `sidebar_tag` containing an unrelated `{` or `}`.
+# Path basename is the fallback: under bare clones every basename is `.bare`.
+def repo_label(repo: dict) -> str:
+    return str(repo.get("name") or Path(os.path.expanduser(repo["path"])).name)
+
+
 REPO_TAG_TOKEN = "{repo}"  # noqa: S105
 
 
 def expand_sidebar_tags(cfg: dict) -> dict:
-    """Substitute `{repo}` in each repo's `sidebar_tag` with its own name, in
-    place. Returns the same dict for chaining.
-
-    The token exists so the tag can be declared **once on an org** and still name
-    each member: `apply_org_defaults` copies a scalar verbatim, so a literal
-    org-level tag labels the org rather than the repo, and the ambiguity that
-    motivates tagging at all — several repos holding a worktree of the same
-    branch name — survives it. A repo setting its own tag still wins outright,
-    which is what makes the pair useful: `{repo}` on the org is the fallback that
-    leaves nothing unlabelled, and a short literal overrides it where the full
-    name is too wide for the sidebar.
-
-    Runs at `load_config` time, immediately after the org merge, for the same
-    reason that merge lives there: every reader resolves `sidebar_tag` off
-    `repo_entry.get(...)`, so expanding here reaches all five of them with zero
-    call-site changes and nothing below this function learns the token exists.
-    Never persisted — the config writers re-read `config.json` from disk.
-
-    The substituted value is the repo's one identity (`name`, else the path
-    basename), matching `broadcast._repo_label` and what the TUI's group header
-    shows.
-    """
     for repo in cfg.get("repos", []):
         tag = repo.get("sidebar_tag")
         if not isinstance(tag, str) or REPO_TAG_TOKEN not in tag:
             continue
         name = repo.get("name") or Path(os.path.expanduser(repo.get("path", ""))).name
+        # Not str.format: a tag with an unrelated `{` or `}` would raise.
         repo["sidebar_tag"] = tag.replace(REPO_TAG_TOKEN, name)
     return cfg
 
 
 def repos_grouped_by_org(cfg: dict) -> list[dict]:
-    """Configured repos with same-`org` entries adjacent, each org sitting at the
-    position of its first member.
-
-    Display ordering only — nothing here changes what a repo *is*. `cockpit new`
-    appends to `config.json`, so without this an org's repos interleave with
-    everyone else's as they accumulate, and "kept together" degrades to whatever
-    order they happened to be registered in. A repo with no org keeps its own
-    config position, so an org-less config renders in exactly the order it always
-    did.
-    """
+    """Same-org repos adjacent, each org at its first member's position."""
     repos = list(cfg.get("repos", []) or [])
     first: dict[str, int] = {}
-    order: list[int] = []
+    order = []
     for i, repo in enumerate(repos):
         org = repo.get("org")
-        org = org if isinstance(org, str) and org else ""
-        order.append(first.setdefault(org, i) if org else i)
-    return [
-        repo
-        for _, repo in sorted(zip(order, repos, strict=True), key=lambda pair: pair[0])
-    ]
+        order.append(first.setdefault(org, i) if isinstance(org, str) and org else i)
+    return [r for _, r in sorted(zip(order, repos, strict=True), key=lambda p: p[0])]
 
 
 def load_config() -> dict:
-    """Return the cockpit config, read from disk once per process.
-
-    The config file is parsed on the first call and the result is reused for
-    the process lifetime — `resolve_tool`/`is_cmux` and the per-tick reconcile
-    would otherwise re-read + re-parse `config.json` dozens of times per tick.
-    The workspace backend and repo set are stable within a daemon run, so an
-    edit to `config.json` is picked up on the next daemon start, not mid-run.
-
-    Tests that vary config across cases call `reset_config_cache()` (an autouse
-    fixture does this between tests) so each starts like a fresh process; the
-    `COCKPIT_HOME`-reloading fixtures also reset it by re-importing the module.
-    """
     global _CONFIG_CACHE
     if _CONFIG_CACHE is None:
         _CONFIG_CACHE = expand_sidebar_tags(apply_org_defaults(_read_config()))
@@ -380,7 +210,6 @@ def load_config() -> dict:
 
 
 def reset_config_cache() -> None:
-    """Drop the cached config so the next `load_config()` re-reads from disk."""
     global _CONFIG_CACHE
     _CONFIG_CACHE = None
 
@@ -389,82 +218,45 @@ def ensure_state_dirs() -> None:
     for p in (COCKPIT_HOME, CACHE_DIR, COCKPIT_RUNTIME_DIR):
         p.mkdir(parents=True, exist_ok=True)
     if not CONFIG_PATH.exists():
-        # Seed an empty, valid config rather than copying config.example.json:
-        # the example's placeholder repos (fake /absolute/path/to/... paths)
-        # used to land verbatim in a fresh install, erroring every daemon tick
-        # forever since registry.register_cwd only appends. config.example.json
-        # itself stays untouched as documentation of the schema.
+        # Never copy config.example.json: its placeholder repo paths would error every tick.
         CONFIG_PATH.write_text(json.dumps({"repos": []}, indent=2) + "\n")
 
 
 def discover_repo() -> dict | None:
-    """Return the config entry whose `path` matches the main repo of cwd, else None."""
     main = main_worktree_path()
     if main is None:
         return None
-    cfg = load_config()
-    for r in cfg.get("repos", []):
-        repo: dict = r
+    repos: list[dict] = load_config().get("repos", [])
+    for repo in repos:
         if Path(repo["path"]).expanduser().resolve() == main:
             return repo
     return None
 
 
 def find_repo_by_name(name: str) -> dict | None:
-    """Return the config entry whose `name` matches, else None."""
-    for r in load_config().get("repos", []):
-        repo: dict = r
-        if repo.get("name") == name:
-            return repo
-    return None
+    return next(
+        (r for r in load_config().get("repos", []) if r.get("name") == name), None
+    )
 
 
 def find_repos_by_ticket_key(identifier: str) -> list[dict]:
-    """Return configured repos whose `tickets.keys` contain the prefix of
-    `identifier` (case-insensitive match on `<PREFIX>-<digits>`).
-
-    Provider-neutral in substance: a Linear *team* key (`PE-1234`) and a Jira
-    *project* key (`PROJ-123`) are the same thing — the outer container baked
-    into the identifier — so both route through `tickets.keys`
-    via `linear_team_keys`. Empty list when the identifier
-    doesn't parse or no repo declares the prefix. Callers handle the empty /
-    single / multi cases explicitly — this function does not pick a winner on a
-    multi match.
-
-    ponytail: the shape gate is `LINEAR_RE_CI` (2-6 letters + digits), shared
-    with `tickets.detect_source` — which is what classifies the positional as a
-    ticket in the first place, so widening it *here* alone would be a no-op. A
-    Jira project key with digits or >6 letters therefore doesn't route *from its
-    bare form* (it falls to plain branch mode) — but it does from an issue URL,
-    where the key is positional and `detect_source` reads it out of the path
-    without a shape guard, so this gate is the only thing left rejecting it.
-    Widen both together if that ever bites, accepting that a plain branch named
-    `feature2-1` then reads as a ticket.
-    """
     from .linear import LINEAR_RE_CI
 
     if not LINEAR_RE_CI.fullmatch(identifier):
         return []
     prefix = identifier.split("-", 1)[0].upper()
-    out: list[dict] = []
-    for r in load_config().get("repos", []):
-        keys = linear_team_keys(repo_entry=r)
-        if any(str(k).upper() == prefix for k in keys):
-            out.append(r)
-    return out
+    return [
+        r
+        for r in load_config().get("repos", [])
+        if any(str(k).upper() == prefix for k in linear_team_keys(repo_entry=r))
+    ]
 
 
 def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
-    """Return the config entry whose `origin` remote is `nwo` (owner/name) on
-    `host` ("" is github.com, as in `git.url_host`).
-
-    Reads `remote.origin.url` for each configured repo. Accepts SSH
-    (`git@host:o/n.git`) and HTTPS (`https://host/o/n[.git]`) forms. An ssh-alias
-    remote (`ghe:o/n.git`) reports the alias as its host, so it never matches.
-    """
     target = nwo.lower().removesuffix(".git")
     pat = re.compile(r"(?:^|[:/])([^/:]+/[^/]+?)(?:\.git)?/?$")
-    for r in load_config().get("repos", []):
+    repos: list[dict] = load_config().get("repos", [])
+    for r in repos:
         path = Path(r["path"]).expanduser()
         if not path.exists():
             continue
@@ -478,325 +270,145 @@ def find_repo_by_nwo(nwo: str, host: str = "") -> dict | None:
         url = res.stdout.strip()
         m = pat.search(url)
         if m and m.group(1).lower() == target and url_host(url) == host:
-            found: dict = r
-            return found
+            return r
     return None
 
 
-def _skills_block(src: dict | None) -> dict:
-    """The `skills` object off a config source (global or a repo entry), or `{}`."""
-    if src is None:
-        return {}
-    block = src.get("skills")
-    return block if isinstance(block, dict) else {}
-
-
 def _skills_field(cfg: dict | None, repo_entry: dict | None, field: str) -> str | None:
-    """One `skills` field, resolved repo-block → global-block → None. A
-    non-string/blank value falls through to the next level."""
     for src in (repo_entry, cfg if cfg is not None else load_config()):
-        v = _skills_block(src).get(field)
+        block = (src or {}).get("skills")
+        v = block.get(field) if isinstance(block, dict) else None
         if isinstance(v, str) and v.strip():
             return v.strip()
     return None
 
 
 def prompt_prefix() -> str:
-    """Slash command seeded as its own first turn in every workspace cockpit
-    spawns (e.g. `/session-coordination`), or "" when unset. Configured via
-    `skills.session` (global — it applies to every spawn).
-    """
     return _skills_field(load_config(), None, "session") or ""
 
 
 VALID_TICKETS = ("none", "linear", "github", "jira", "trello")
-
-# The single label that lights the `devdone=` pill for a GitHub issue when
-# `tickets.dev_done` is unset — GitHub has no named workflow states, so a
-# label stands in for Linear's dev-done state. "ready for review" is the common
-# "development complete, awaiting review" label. (NB: a label like "accepted"
-# usually means *work started*, not done — that's `tickets.start_label`.)
 GITHUB_DEV_DONE_DEFAULT = "ready for review"
-
-# The Jira status name that lights the `devdone=` pill when `tickets
-# .dev_done_status` is unset. Jira boards vary, so this is just a sensible
-# convention — a dedicated "dev complete, awaiting review" lane distinct from the
-# terminal "Done" (the Jira analog of Linear's "Dev Done" default).
 JIRA_DEV_DONE_DEFAULT = "Dev Done"
 
 
 def _tickets_block(src: dict | None) -> dict:
-    """Normalize a config source's `tickets` value to a dict: a bare string
-    (shorthand) becomes ``{"provider": <str>}``, an object passes through,
-    anything else (or missing) → ``{}``."""
-    if src is None:
-        return {}
-    val = src.get("tickets")
+    val = (src or {}).get("tickets")
     if isinstance(val, str):
         return {"provider": val}
-    if isinstance(val, dict):
-        return val
-    return {}
+    return val if isinstance(val, dict) else {}
 
 
 def _tickets_field(
     cfg: dict | None, repo_entry: dict | None, field: str
 ) -> object | None:
-    """One `tickets` field, resolved **per-field** repo-block → global-block →
-    None. Per-field (not whole-block) so a global default for one setting — e.g.
-    `close_on_merge` — still applies to a repo whose own `tickets` block omits
-    that field but sets others.
-
-    There is deliberately **no** alias/fallback parameter: one name per field,
-    or the effective schema drifts from the documented one. **Do not** re-add one.
-    """
-    rb = _tickets_block(repo_entry)
-    if field in rb:
-        repo_val: object = rb[field]
-        return repo_val
-    gb = _tickets_block(cfg if cfg is not None else load_config())
-    if field in gb:
-        global_val: object = gb[field]
-        return global_val
+    # Per-field repo -> global, so a global default survives a repo block that omits it.
+    block = _tickets_block(repo_entry)
+    if field not in block:
+        block = _tickets_block(cfg if cfg is not None else load_config())
+    if field in block:
+        return cast("object", block[field])
     return None
 
 
-def tickets(cfg: dict | None = None) -> str:
-    """Return the *global* ticket provider: ``"none" | "linear" | "github"``.
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: str = ...
+) -> str: ...
+@overload
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: None
+) -> str | None: ...
+def _str(
+    cfg: dict | None, repo_entry: dict | None, field: str, default: str | None = ""
+) -> str | None:
+    val = _tickets_field(cfg, repo_entry, field)
+    return val.strip() if isinstance(val, str) and val.strip() else default
 
-    Reads the global ``tickets`` block's ``provider`` (or the bare-string shorthand). Names
-    which tracker cockpit integrates: the spawn fetch/rename prompt, the
-    `devdone=` pill, and the done-on-merge writer. Unset/unrecognized →
-    ``"none"``. Use `repo_tickets` to resolve the provider for a specific repo.
-    """
+
+def _str_list(cfg: dict | None, repo_entry: dict | None, field: str) -> list[str]:
+    val = _tickets_field(cfg, repo_entry, field)
+    if isinstance(val, str):
+        val = [val]
+    if isinstance(val, list):
+        return [s.strip() for s in val if isinstance(s, str) and s.strip()]
+    return []
+
+
+def tickets(cfg: dict | None = None) -> str:
     val = _tickets_block(cfg if cfg is not None else load_config()).get("provider")
     return str(val) if val in VALID_TICKETS else "none"
 
 
 def repo_tickets(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Resolve the ticket provider for one repo: ``"none" | "linear" | "github"``.
-
-    The `tickets` block's ``provider`` (per-field repo → global), else ``"none"``.
-
-    The slow tick (devdone pill, done-on-merge), the spawn fetch/rename prompt
-    and the TUI ticket columns all gate on this per-repo value rather than the
-    global one.
-    """
     provider = _tickets_field(cfg, repo_entry, "provider")
-    if provider in VALID_TICKETS:
-        return str(provider)
-    return "none"
+    return str(provider) if provider in VALID_TICKETS else "none"
 
 
 def github_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The single issue label that lights the `devdone=` pill under
-    ``tickets: github`` — an issue carrying it counts as dev-done.
-
-    Default ``"ready for review"``. Override with the `tickets` block's
-    ``dev_done`` (a string). Matched case-insensitively against each
-    delivered issue's label names — the GitHub analog of Linear's
-    ``dev_done``.
-    """
-    val = _tickets_field(cfg, repo_entry, "dev_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return GITHUB_DEV_DONE_DEFAULT
+    return _str(cfg, repo_entry, "dev_done", GITHUB_DEV_DONE_DEFAULT)
 
 
 def linear_team_keys(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> list[str]:
-    """The repo's Linear team-key prefixes (e.g. ``["PE"]``) — used to route a
-    `PE-1234` spawn to this repo and to gate the Linear slow-tick reads/writes.
-
-    Read from the `tickets` block's ``keys`` (per-field repo → global). Empty
-    when unset (the repo isn't Linear-configured).
-    """
     keys = _tickets_field(cfg, repo_entry, "keys")
-    if isinstance(keys, list):
-        return [str(k) for k in keys]
-    return []
+    return [str(k) for k in keys] if isinstance(keys, list) else []
 
 
 def ticket_mcp_server(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> str | None:
-    """The MCP server name a session should reach this repo's tracker through
-    (`tickets.mcp_server`), or None.
-
-    One Linear API key opens exactly one workspace, so an account spanning two
-    Linear orgs needs a *server* per org — and which one a repo belongs to is a
-    fact only cockpit's config holds. Declared on an `orgs` block it covers every
-    member repo through the ordinary per-field merge, the same rung `token_env`
-    rides; that indirection is the point, since config carries the server's
-    *name* and never a credential.
-
-    Provider-neutral (a Jira account can span two sites the same way), so it
-    lives in `tickets._COMMON_CONFIG_FIELDS` rather than being split per
-    provider. Read-only from cockpit's side: nothing here registers, probes or
-    validates a server — an unregistered name surfaces when the session tries it,
-    and the provider prompts carry their own retry-then-STOP for that.
-    """
-    val = _tickets_field(cfg, repo_entry, "mcp_server")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return None
+    return _str(cfg, repo_entry, "mcp_server", None)
 
 
 def linear_project(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> str | None:
-    """The Linear project this repo's work lives in (`tickets.project`), or None.
-
-    Routing-only, and only a *tiebreaker*: when several repos share a Linear team
-    they all declare the same `keys`, so `ENG-1234` matches them all. The project
-    isn't in the identifier, so `tickets.narrow_repos` resolves it with one fetch
-    — but only once the cheap key match is already ambiguous, so a config without
-    this field costs nothing. Matched by name, casefolded, like every other
-    provider state/list/status name.
-    """
-    val = _tickets_field(cfg, repo_entry, "project")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return None
+    return _str(cfg, repo_entry, "project", None)
 
 
 def github_start_label(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> str | None:
-    """Issue label cockpit applies when it spawns a worktree on a GitHub issue
-    (`tickets.start_label`, e.g. "accepted" = work started). Opt-in: None when
-    unset, so cockpit performs no GitHub write. The one spawn-time tracker write.
-    """
-    val = _tickets_field(cfg, repo_entry, "start_label")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return None
+    return _str(cfg, repo_entry, "start_label", None)
 
 
 def ticket_close_on_merge(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> bool:
-    """Whether the daemon performs its terminal tracker write when a PR merges
-    (default: False) — `gh issue close` for GitHub, the "Done" state transition
-    for Linear. Reads the `tickets` block's ``close_on_merge`` **per-field** (a
-    repo without its own value inherits a global ``tickets.close_on_merge``).
-    Opt-in because it makes the daemon a tracker *writer*.
-    """
     return bool(_tickets_field(cfg, repo_entry, "close_on_merge"))
 
 
 def ticket_inbox_states(
     cfg: dict | None = None, repo_entry: dict | None = None
 ) -> list[str]:
-    """The state/list names the ticket inbox shows (`tickets.inbox_states`), or
-    [] when unset.
-
-    Unset keeps the provider's built-in active filter (Linear's unstarted/started
-    types, Jira's `statusCategory != Done`, every Trello list) plus the
-    dev_done/merge_done drop. Set, it **is** the whole filter: only tickets in a
-    listed state appear, and the done drop is skipped — an explicitly listed
-    state is wanted even when it equals `dev_done`.
-
-    Matched by name: casefolded for Jira statuses and Trello lists, but
-    **case-exact for Linear**, whose filter rides the GraphQL query and cannot
-    casefold server-side. Ignored under `tickets: github` (issues are only
-    open/closed) — `preflight._validate_inbox_states` warns rather than letting
-    it silently do nothing.
-
-    Declared on an org block it reaches every member through the ordinary
-    per-field merge; a repo's own value wins outright.
-    """
-    val = _tickets_field(cfg, repo_entry, "inbox_states")
-    if isinstance(val, str):
-        return [val.strip()] if val.strip() else []
-    if isinstance(val, list):
-        return [s.strip() for s in val if isinstance(s, str) and s.strip()]
-    return []
+    return _str_list(cfg, repo_entry, "inbox_states")
 
 
 def review_command(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The slash command seeded as the first turn of an auto-spawned review
-    worktree (per-repo `review_prs`).
-
-    Default ``""`` — unset means cockpit seeds its own built-in review prose
-    (`cockpit/prompts/review_prose.txt`). Override with `skills.review` per-repo
-    or globally — e.g. a personal ``"/pr-review"``. Resolved `skills.review` repo
-    → global → default; a non-string/blank value falls through to the next level.
-
-    It deliberately does **not** default to Claude Code's built-in `/review`.
-    All four `skills` fields name a command cockpit cannot see the definition of;
-    the one thing cockpit can guarantee reaches a spawned workspace is prose it
-    ships itself, so an unset field always resolves to a bundled template rather
-    than a command whose behaviour belongs to someone else.
-    """
-    cfg = cfg if cfg is not None else load_config()
     return _skills_field(cfg, repo_entry, "review") or ""
 
 
 def plan_command(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The slash command seeded as the first turn of a plan-only spawn (a PR or
-    branch worth studying before implementing).
-
-    Default ``""`` — unset means cockpit seeds its own built-in plan-only prose
-    (`cockpit/prompts/plan_only.txt`). Override with `skills.plan` per-repo or
-    globally — e.g. a personal ``"/plan-pr"``. Resolved `skills.plan` repo →
-    global → default, same shape as `review_command`.
-    """
-    cfg = cfg if cfg is not None else load_config()
     return _skills_field(cfg, repo_entry, "plan") or ""
 
 
 def actions_command(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The slash command seeded as the first turn of a GitHub-Actions-run-URL
-    spawn.
-
-    Default ``""`` — unset means cockpit seeds its own built-in Actions
-    investigation prose (`cockpit/prompts/actions.txt`). Override with
-    `skills.actions` per-repo or globally — e.g. a personal ``"/actions-pr"``.
-    Resolved `skills.actions` repo → global → default, same shape as
-    `review_command`.
-    """
-    cfg = cfg if cfg is not None else load_config()
     return _skills_field(cfg, repo_entry, "actions") or ""
 
 
 def base_remote(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The git remote the footer ahead/staleness count measures against.
+    def pick(src: dict | None) -> str:
+        v = (src or {}).get("base_remote")
+        return v.strip() if isinstance(v, str) else ""
 
-    Default ``"origin"``. On a fork whose `origin/<default>` is a stale mirror of
-    the real upstream, the `↗` ahead-of-base count is dominated by that drift
-    rather than the branch's own commits. Point this at the remote that carries
-    upstream history (e.g. `"upstream"`) so `<remote>/<base>..HEAD` reflects the
-    true delta. The base *branch* is still the PR's base (or the repo default);
-    this only swaps the remote half of `<remote>/<branch>`. Worktree creation and
-    push stay on `origin` — this is a read-only measurement knob.
-
-    Resolved repo-block → global-block → default; a non-string/blank value falls
-    through to the next level.
-    """
-    if repo_entry is not None:
-        rv = repo_entry.get("base_remote")
-        if isinstance(rv, str) and rv.strip():
-            return rv.strip()
-    cfg = cfg if cfg is not None else load_config()
-    gv = cfg.get("base_remote")
-    if isinstance(gv, str) and gv.strip():
-        return gv.strip()
-    return "origin"
+    return (
+        pick(repo_entry) or pick(cfg if cfg is not None else load_config()) or "origin"
+    )
 
 
 def review_external(repo_entry: dict) -> bool:
-    """Whether `review_prs` also auto-spawns a review workspace for a PR
-    authored by someone who isn't a repo collaborator (default: False).
-
-    `list_open_pr_heads` reports each candidate's `authorAssociation`; the
-    `_spawn_missing_workspaces` gate only spawns OWNER/MEMBER/COLLABORATOR by
-    default — an external/fork PR's body and diff are untrusted content that
-    would otherwise reach a Bash-capable auto-spawned agent (prompt-injection
-    risk on a public repo). Opt in per-repo with `review_external: true`, same
-    shape as the `dependabot` per-repo bool.
-    """
     return bool(repo_entry.get("review_external"))
 
 
@@ -814,14 +426,7 @@ def auto_prompt(cfg: dict, repo_entry: dict | None = None) -> bool:
 
 
 def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
-    """Claude Code permission rules (`mcp__<server>`, `WebFetch`, `Bash(curl *)`)
-    denied in every session cockpit launches for this repo.
-
-    The global list and the repo's are **unioned**, unlike every other repo-over-
-    global field: a deny is a floor, and a repo setting its own list must not
-    re-enable what the global one keeps off. An org's list still sits in the
-    repo rung, so a repo's own list replaces it (`apply_org_defaults`).
-    """
+    """Global and repo lists are unioned: a deny is a floor, a repo list never replaces the global one."""
     cfg = cfg if cfg is not None else load_config()
     rules: list[str] = []
     for src in (cfg, repo_entry or {}):
@@ -832,30 +437,13 @@ def deny_tools(cfg: dict | None = None, repo_entry: dict | None = None) -> list[
 
 
 def update_stale_branches(cfg: dict, repo_entry: dict | None = None) -> bool:
-    """Whether the slow tick may bring my own stale PR branches up to date with
-    their base (default: False — opt in per repo, or globally).
-
-    Opt-in because it is a *write* to GitHub from an unattended process, which
-    follows the done-on-merge precedent (opt-in, viewer-gated, idempotent,
-    logged). Scoped by `_update_branch_candidates` to PRs that are approved or
-    snoozed — the two quiescent states, where no session is mid-turn on the
-    branch.
-    """
     if repo_entry is not None and "update_stale_branches" in repo_entry:
         return bool(repo_entry.get("update_stale_branches"))
     return bool(cfg.get("update_stale_branches"))
 
 
 def update_branch_method(cfg: dict, repo_entry: dict | None = None) -> str:
-    """`REBASE` (default) or `MERGE` for `update_stale_branches`.
-
-    REBASE keeps history linear but rewrites the head, so a local worktree on
-    that branch diverges from origin — `cycle._sync_updated_worktree` reconciles
-    it. MERGE adds a merge commit and the local worktree fast-forwards instead.
-    """
-    raw = None
-    if repo_entry is not None:
-        raw = repo_entry.get("update_branch_method")
+    raw = repo_entry.get("update_branch_method") if repo_entry is not None else None
     if raw is None:
         raw = cfg.get("update_branch_method")
     value = str(raw or "rebase").strip().upper()
@@ -863,16 +451,7 @@ def update_branch_method(cfg: dict, repo_entry: dict | None = None) -> str:
 
 
 def statusline_hidden(cfg: dict | None = None) -> set[str]:
-    """Statusline field names the user has hidden (global, default none).
-
-    Each entry is a footer field (see `STATUSLINE_FIELDS`);
-    `footer_fields.field` skips a listed field so its footer segment renders empty.
-    Lets a user drop pills they don't care about (e.g. `cost`, `session-time`,
-    `rate-limit`). Non-string / unknown entries are ignored here — preflight
-    hard-fails on them so a typo surfaces at daemon start rather than silently.
-    """
-    cfg = cfg if cfg is not None else load_config()
-    raw = cfg.get("statusline_hide")
+    raw = (cfg if cfg is not None else load_config()).get("statusline_hide")
     if not isinstance(raw, list):
         return set()
     return {x.strip() for x in raw if isinstance(x, str) and x.strip()}
@@ -890,23 +469,6 @@ def self_approval_only(cfg: dict | None = None) -> bool:
 
 
 def use_slack() -> bool:
-    """Whether Slack-thread spawn sources are enabled (default: False).
-
-    When False (default), a Slack permalink passed to `cockpit new` still
-    classifies as `slack` mode in `tickets.detect_source` (so the worktree lands
-    on a codename branch instead of a garbage branch named after the URL), but
-    spawn skips the Slack-MCP-fetch prompt — the workspace starts on the
-    codename branch with the generic plan-only prompt carrying the URL as
-    context, and the user can fetch the thread manually. Safer default for users
-    without the Slack MCP configured.
-
-    When True, spawn seeds the Slack-MCP fetch + branch/workspace rename prompt.
-    There is deliberately no `claude mcp list` pre-flight — that probe is
-    unreliable for claude.ai-managed connectors, so the fetch prompt's own
-    retry-then-STOP logic handles a genuinely absent connector in-session (see
-    `cockpit.lib.slack`). Every provider follows this rule; Linear was the last
-    exception and its pre-flight has been removed.
-    """
     return bool(load_config().get("use_slack", False))
 
 
@@ -916,260 +478,92 @@ def mod_toasts() -> bool:
 
 
 def linear_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Linear workflow state that the `devdone=` pill keys off
-    (default: "Dev Done"). Matched case-insensitively against the ticket's live
-    `state.name`. Set via the `tickets` block's ``dev_done`` (a string).
-    """
-    val = _tickets_field(cfg, repo_entry, "dev_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return "Dev Done"
+    return _str(cfg, repo_entry, "dev_done", "Dev Done")
 
 
 def linear_merge_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Linear workflow state a delivered ticket is moved to when its
-    PR merges (default: "Done"). Distinct from `linear_dev_done` ("Dev
-    Done") — that's where the passive `devdone=` pill lights up while the PR is
-    *open*; this is the terminal state the `ticket_close_on_merge` writer
-    transitions to on merge. Set via the `tickets` block's ``merge_done``.
-    """
-    val = _tickets_field(cfg, repo_entry, "merge_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return "Done"
+    return _str(cfg, repo_entry, "merge_done", "Done")
 
 
 def linear_token_env(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the env var holding this repo's Linear API key (`tickets
-    .api_key_env`, default ``LINEAR_API_KEY``).
-
-    Config stores the env var *name*, never the key itself — the indirection is
-    what lets two orgs on separate Linear workspaces each point at their own
-    credential (`api_key_env` resolves repo → org → global → default like every
-    other `tickets` field, so an org block covers all its repos for free).
-    """
-    val = _tickets_field(cfg, repo_entry, "token_env")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return LINEAR_API_KEY_ENV
+    return _str(cfg, repo_entry, "token_env", LINEAR_API_KEY_ENV)
 
 
 def linear_api_key(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Linear API key for this repo — `os.environ` read of the env var named
-    by `linear_token_env`. Empty when unset (the Linear feature is then off).
-    Never logged, never written to config or the cache."""
     return os.environ.get(linear_token_env(cfg, repo_entry)) or ""
 
 
 def jira_site_url(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Jira Cloud site base URL (e.g. ``https://acme.atlassian.net``) used by
-    the `tickets: jira` provider's REST calls. Read from the `tickets` block's
-    ``site_url`` (per-field repo → global), trailing slash stripped so the daemon
-    never builds a ``//rest`` 404. Empty when unset — the provider then makes no
-    REST call (feature off), same as Linear with no `LINEAR_API_KEY`.
-    """
-    val = _tickets_field(cfg, repo_entry, "site_url")
-    if isinstance(val, str) and val.strip():
-        return val.strip().rstrip("/")
-    return ""
+    return _str(cfg, repo_entry, "site_url").rstrip("/")
 
 
 def jira_email(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Jira account email paired with ``$JIRA_API_TOKEN`` for HTTP Basic auth.
-    Read from the `tickets` block's ``email`` (per-field repo → global). Empty
-    when unset (the provider then makes no REST call). Not a secret — the token
-    is the credential — so it lives in config, not the env.
-    """
-    val = _tickets_field(cfg, repo_entry, "email")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return ""
+    return _str(cfg, repo_entry, "email")
 
 
 def jira_token_env(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the env var holding this repo's Jira API token (`tickets
-    .token_env`, default ``JIRA_API_TOKEN``) — the Jira half of the same env-name
-    indirection as `linear_token_env`, so two orgs on separate Jira sites each
-    carry their own token."""
-    val = _tickets_field(cfg, repo_entry, "token_env")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return JIRA_API_TOKEN_ENV
+    return _str(cfg, repo_entry, "token_env", JIRA_API_TOKEN_ENV)
 
 
 def jira_api_token(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Jira API token for this repo — `os.environ` read of the env var named
-    by `jira_token_env`. Empty when unset (Jira REST is then off)."""
     return os.environ.get(jira_token_env(cfg, repo_entry)) or ""
 
 
 def jira_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Jira status that the `devdone=` pill keys off (default
-    "Dev Done"). Matched case-insensitively against the issue's live status name
-    — the Jira analog of `linear_dev_done`. Set via the `tickets` block's
-    ``dev_done`` (a string).
-    """
-    val = _tickets_field(cfg, repo_entry, "dev_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return JIRA_DEV_DONE_DEFAULT
+    return _str(cfg, repo_entry, "dev_done", JIRA_DEV_DONE_DEFAULT)
 
 
 def jira_merge_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Jira status a delivered issue is transitioned to when its PR
-    merges (default "Done"). Distinct from `jira_dev_done` ("Dev Done") —
-    that's the passive pill while the PR is *open*; this is the terminal status
-    the opt-in `ticket_close_on_merge` writer moves to on merge. Set via the
-    `tickets` block's ``merge_done`` (a string).
-    """
-    val = _tickets_field(cfg, repo_entry, "merge_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return "Done"
+    return _str(cfg, repo_entry, "merge_done", "Done")
 
 
 def trello_dev_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Trello list (board column) that lights the `devdone=` pill —
-    the Trello analog of `jira_dev_done`, matched case-insensitively
-    against the card's current list name. Set via the `tickets` block's
-    ``dev_done``. **No default** — Trello boards name their lists
-    arbitrarily, so an unset value (empty string) means the pill never lights
-    (feature off), never a guessed list name.
-    """
-    val = _tickets_field(cfg, repo_entry, "dev_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return ""
+    return _str(cfg, repo_entry, "dev_done")
 
 
 def trello_merge_done(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the Trello list a delivered card is moved to when its PR merges —
-    the Trello analog of `jira_merge_done`. Set via the `tickets` block's
-    ``merge_done``. **No default** — an unset value (empty string) leaves
-    the opt-in merge-move off, never guessing a list name.
-    """
-    val = _tickets_field(cfg, repo_entry, "merge_done")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return ""
+    return _str(cfg, repo_entry, "merge_done")
 
 
 def trello_boards(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
-    """The Trello boards this repo's cards live on (`tickets.board`), or [].
-
-    Two jobs, and the list is for the second. **Routing**: a card short link
-    (`trello.com/c/aB3xY`) carries no board, no project and no key prefix, so
-    unlike Linear/Jira there's no free identifier match to start from — the board
-    has to be fetched. Declaring one is therefore the opt-in: with no repo
-    declaring a board, `cockpit new <card-url>` makes zero network calls and
-    routes exactly as before. **Scope**: it is also what the ticket inbox asks
-    for, and there it is required — see `tickets._trello_my_open`.
-
-    A bare string is one board; a list is several, which one repo genuinely has
-    (a team splits planning, engineering and ops across boards while every card
-    on them is the same repo's work). Matched by name, casefolded, like every
-    other provider state/list/status name.
-
-    (The Linear analogue is `tickets.project`; there is deliberately no Trello
-    `project` field — a board is the container a card's identity is missing.)
-    """
-    val = _tickets_field(cfg, repo_entry, "board")
-    if isinstance(val, str):
-        return [val.strip()] if val.strip() else []
-    if isinstance(val, list):
-        return [b.strip() for b in val if isinstance(b, str) and b.strip()]
-    return []
+    return _str_list(cfg, repo_entry, "board")
 
 
 def trello_labels(cfg: dict | None = None, repo_entry: dict | None = None) -> list[str]:
-    """The Trello labels marking a card as this repo's work (`tickets.label`), or [].
-
-    Routing only, and only below the board: `tickets._trello_narrow_repos` reaches
-    it when several repos share one board, the shape `board` cannot express. A
-    label is orthogonal to the list, so unlike routing on the list name it does
-    not compete with `inbox_states` / `dev_done` / `merge_done` for the one field
-    that says how far along a card is — the card keeps its stage flow and carries
-    its owner throughout.
-
-    A repo declaring none is the board's default, taking every card no label
-    claims. A bare string is one label, a list several; matched by name,
-    casefolded, like every other provider state/list/board name.
-    """
-    val = _tickets_field(cfg, repo_entry, "label")
-    if isinstance(val, str):
-        return [val.strip()] if val.strip() else []
-    if isinstance(val, list):
-        return [lb.strip() for lb in val if isinstance(lb, str) and lb.strip()]
-    return []
+    return _str_list(cfg, repo_entry, "label")
 
 
 def trello_key_env(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the env var holding this repo's Trello API key (`tickets.key_env`,
-    default ``TRELLO_API_KEY``). Trello needs a key *and* a token, so it has two
-    name fields (`key_env` / `token_env`) where Linear/Jira have one."""
-    val = _tickets_field(cfg, repo_entry, "key_env")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return TRELLO_API_KEY_ENV
+    return _str(cfg, repo_entry, "key_env", TRELLO_API_KEY_ENV)
 
 
 def trello_token_env(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """Name of the env var holding this repo's Trello API token (`tickets
-    .token_env`, default ``TRELLO_API_TOKEN``). Shares the field *name* with
-    Jira's token — the provider decides which one is in play, so preflight
-    accepts `token_env` under either."""
-    val = _tickets_field(cfg, repo_entry, "token_env")
-    if isinstance(val, str) and val.strip():
-        return val.strip()
-    return TRELLO_API_TOKEN_ENV
+    return _str(cfg, repo_entry, "token_env", TRELLO_API_TOKEN_ENV)
 
 
 def trello_api_key(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Trello API key for this repo — `os.environ` read of `trello_key_env`.
-    Empty when unset (Trello REST is then off)."""
     return os.environ.get(trello_key_env(cfg, repo_entry)) or ""
 
 
 def trello_api_token(cfg: dict | None = None, repo_entry: dict | None = None) -> str:
-    """The Trello API token for this repo — `os.environ` read of
-    `trello_token_env`. Empty when unset (Trello REST is then off)."""
     return os.environ.get(trello_token_env(cfg, repo_entry)) or ""
 
 
-# The env-*name* readers, one per credential. Used to enumerate every name a
-# config could resolve to (`credential_env_names`).
 _CREDENTIAL_ENV_READERS = (
     linear_token_env,
     jira_token_env,
     trello_key_env,
     trello_token_env,
 )
-
-# The names cockpit uses when nothing is configured — always treated as
-# credential-bearing, even if some repo points its own field elsewhere.
 _DEFAULT_CREDENTIAL_ENVS = frozenset(
-    {
-        LINEAR_API_KEY_ENV,
-        JIRA_API_TOKEN_ENV,
-        TRELLO_API_KEY_ENV,
-        TRELLO_API_TOKEN_ENV,
-    }
+    {LINEAR_API_KEY_ENV, JIRA_API_TOKEN_ENV, TRELLO_API_KEY_ENV, TRELLO_API_TOKEN_ENV}
 )
 
 
 def credential_env_names(cfg: dict | None = None) -> set[str]:
-    """Every env var *name* that holds a ticket-provider credential under `cfg`.
+    """Names only (never values) of every ticket credential env var the config can resolve to.
 
-    The union of each provider's resolved name across the global `tickets` block,
-    every repo entry, and every `orgs` block (orgs are scanned directly as well as
-    via their already-merged member repos, so a name is caught even from an org
-    with no loaded member), plus the four defaults.
-
-    The daemon holds these; spawned agent sessions must not (they read trackers
-    through their MCP connectors), so `_bg_spawn_pr` strips exactly this set from
-    the child environment, and every claude launch carries the same set as an
-    `env -u` prefix (`prompts.claude_command(strip_env=...)`). Names only — a
-    value never leaves `os.environ`.
+    Stripped from every spawned session's env: narrowing this set leaks tracker tokens to agents.
     """
     cfg = cfg if cfg is not None else load_config()
     sources: list[dict | None] = [None]
@@ -1191,8 +585,6 @@ _MOD_SUFFIX = "/cockpit/mod"
 
 
 def mod_dir() -> Path:
-    """The shipped mod, under brew's unversioned `opt/` path when installed from
-    a Cellar, so `brew upgrade` cannot dangle the settings entry."""
     return Path(stable_brew_path(str(Path(__file__).resolve().parent.parent / "mod")))
 
 
@@ -1201,8 +593,6 @@ def _settings_path() -> Path:
 
 
 def _load_settings(path: Path) -> tuple[str | None, dict | None]:
-    """(original text, parsed object); parsed is None when the file is not a
-    JSON object, which every writer here refuses to rewrite."""
     if not path.exists():
         return None, {}
     original = path.read_text()
@@ -1235,8 +625,6 @@ _Transform = Callable[[dict | None, Path], str | None]
 
 
 def _edit_settings(path: Path, *transforms: _Transform) -> bool:
-    """Load settings.json once, apply `transforms` in order, write once (one
-    backup) only if the text changed. True iff the file was written."""
     original, data = _load_settings(path)
     messages = [m for t in transforms if (m := t(data, path))]
     if data is None or not messages or not _write_settings(path, original, data):
@@ -1286,12 +674,6 @@ def _drop_mod_entry(data: dict | None, path: Path) -> str | None:
 
 
 def install_mod(settings_path: Path | None = None) -> bool:
-    """Point `CLAUDE_CODE_PLUGIN_DIRS` at `mod_dir()` and write `COCKPIT_ARGV`.
-
-    Replaces a stale `/cockpit/mod` part (an old Cellar or worktree path) and
-    keeps every other part. A malformed file or a non-string value is left
-    untouched. True iff the file changed.
-    """
     refused: list[bool] = []
     if _edit_settings(settings_path or _settings_path(), _add_mod_entry(refused)):
         return True
@@ -1301,28 +683,21 @@ def install_mod(settings_path: Path | None = None) -> bool:
 
 
 def uninstall_mod(settings_path: Path | None = None) -> bool:
-    """Inverse of `install_mod`: drop cockpit's parts and `COCKPIT_ARGV`, then any
-    key and `env` left empty. True iff the file changed."""
     return _edit_settings(settings_path or _settings_path(), _drop_mod_entry)
 
 
-# Ownership test for the pre-mod hook sweep — never a bare substring match, so
-# an unrelated hook that merely mentions "cockpit statusline" isn't swept up.
+# Ownership test for the pre-mod hook sweep: never a bare substring match.
 _COCKPIT_HOOK_CMD_RE = re.compile(r"^cockpit (statusline|idle-pill)(\s|$)")
 
 
 def _is_cockpit_hook_group(group: dict) -> bool:
-    """True if a settings.json hook group is one a pre-mod cockpit installed."""
-    for h in group.get("hooks", []):
-        cmd = str(h.get("command", "")).strip()
-        if _COCKPIT_HOOK_CMD_RE.match(cmd):
-            return True
-    return False
+    return any(
+        _COCKPIT_HOOK_CMD_RE.match(str(h.get("command", "")).strip())
+        for h in group.get("hooks", [])
+    )
 
 
 def mod_installed(settings_path: Path | None = None) -> bool:
-    """True iff ~/.claude/settings.json loads the cockpit mod, the only reader
-    of a queued delivery."""
     _, data = _load_settings(settings_path or _settings_path())
     env = data.get("env") if data else None
     dirs = env.get(MOD_DIRS_ENV) if isinstance(env, dict) else None
@@ -1332,9 +707,6 @@ def mod_installed(settings_path: Path | None = None) -> bool:
 
 
 def claude_integration_present(settings_path: Path | None = None) -> bool:
-    """True iff `cockpit setup` has run: the mod entry, or a pre-mod hook or
-    statusLine, is in ~/.claude/settings.json. `cockpit watch` uses this to
-    migrate and re-assert without installing onto someone who never opted in."""
     path = settings_path or _settings_path()
     if mod_installed(path):
         return True
@@ -1418,11 +790,6 @@ _LEGACY_COMMAND_SHA256: dict[str, frozenset[str]] = {
 
 
 def uninstall_claude_commands(commands_dir: Path | None = None) -> bool:
-    """Remove the pre-mod slash-command files from `~/.claude/commands/`.
-
-    Deletes a file only when its bytes match a template cockpit shipped. An
-    edited file, or the user's own command with the same name, stays and is
-    named on stderr. True iff it removed a file."""
     commands_dir = commands_dir or (Path.home() / ".claude" / "commands")
     removed = False
     for name, shipped in _LEGACY_COMMAND_SHA256.items():
@@ -1456,8 +823,7 @@ def _drop_cockpit_hooks(data: dict | None, path: Path) -> str | None:
     removed = False
     for event in list(hooks):
         kept = [g for g in hooks[event] if not _is_cockpit_hook_group(g)]
-        if len(kept) != len(hooks[event]):
-            removed = True
+        removed |= len(kept) != len(hooks[event])
         if kept:
             hooks[event] = kept
         else:
@@ -1482,31 +848,16 @@ def _drop_cockpit_statusline(data: dict | None, path: Path) -> str | None:
 
 
 def uninstall_claude_hooks(settings_path: Path | None = None) -> bool:
-    """Drop the hook groups a pre-mod `cockpit setup` installed.
-
-    Removes every hook group `_is_cockpit_hook_group` matches, prunes any event
-    list (and the whole `hooks` block) left empty, and preserves unrelated user
-    hooks. Backs up before rewriting. Returns True iff it changed the file.
-    """
     return _edit_settings(settings_path or _settings_path(), _drop_cockpit_hooks)
 
 
 def clear_cockpit_statusline(settings_path: Path | None = None) -> bool:
-    """Drop the statusLine a pre-mod `cockpit setup` installed.
-
-    Removes Claude Code's `statusLine` only when it points at cockpit's shim
-    (`cockpit.cli statusline` / `cockpit statusline`) — a user's own statusLine
-    is left untouched. Backs up before rewriting. Returns True iff it changed
-    the file.
-    """
     return _edit_settings(settings_path or _settings_path(), _drop_cockpit_statusline)
 
 
 def migrate_claude_integration(
     settings_path: Path | None = None, commands_dir: Path | None = None
 ) -> None:
-    """Move a pre-mod install onto the mod, idempotently: command files, then
-    the statusLine and hooks, then the mod entry, so a session never sees both."""
     uninstall_claude_commands(commands_dir)
     _edit_settings(
         settings_path or _settings_path(),
@@ -1517,14 +868,6 @@ def migrate_claude_integration(
 
 
 def teardown_claude_integration() -> None:
-    """Reverse the Claude-Code-facing writes `cockpit setup` made.
-
-    `brew uninstall cockpit` removes only the Cellar; the settings entries live
-    outside the brew prefix and would otherwise point at a missing mod. This
-    drops the mod entry, any pre-mod hooks, statusLine and command files, and
-    turns cmux's native sidebar PR row back on. It does **not** touch
-    `~/.config/{cship,starship}.toml` or `~/.config/cockpit`.
-    """
     changed = _edit_settings(
         _settings_path(), _drop_mod_entry, _drop_cockpit_hooks, _drop_cockpit_statusline
     )

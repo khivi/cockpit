@@ -27,10 +27,14 @@ def test_every_carried_path_is_a_tracked_regular_file() -> None:
     assert bad == []
 
 
-def test_every_mod_file_is_carried() -> None:
+def test_every_mod_file_but_its_tests_is_carried() -> None:
     carried = set(REVIEW["start_execution_review"]["carry"])
-    mod_files = {p for p in _tracked() if p.startswith("cockpit/mod/")}
-    assert mod_files and mod_files - carried == set()
+    tracked = _tracked()
+    mod_files = {p for p in tracked if p.startswith("cockpit/mod/")}
+    # nanolize refuses a test file in carry: tests stay the verifier's.
+    tests = {p for p in mod_files if p.endswith(".test.ts")}
+    assert tests and mod_files - tests - carried == set()
+    assert tests & carried == set()
 
 
 def test_post_delivery_checks_pass_on_the_original() -> None:
@@ -40,3 +44,18 @@ def test_post_delivery_checks_pass_on_the_original() -> None:
         if subprocess.run(argv, cwd=ROOT).returncode
     ]
     assert failed == []
+
+
+def test_execution_review_checks_have_valid_shape() -> None:
+    start = REVIEW["start_execution_review"]
+    for group in ("candidate_checks", "installation_checks"):
+        checks = start[group]
+        assert checks, f"{group} must not be empty"
+        names = [c["name"] for c in checks]
+        assert all(isinstance(n, str) and n for n in names)
+        assert len(names) == len(set(names)), f"duplicate check names in {group}"
+        for check in checks:
+            argv = check["argv"]
+            assert isinstance(argv, list) and argv
+            assert all(isinstance(arg, str) and arg for arg in argv)
+            assert isinstance(check["timeout"], int) and check["timeout"] > 0

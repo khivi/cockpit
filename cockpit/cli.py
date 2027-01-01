@@ -1,34 +1,8 @@
-"""cockpit — unified console entry point (`[project.scripts] cockpit`).
-
-A thin subcommand dispatcher over the per-feature modules. Each subcommand
-lazily imports only the module it needs, so the latency-sensitive paths
-(`cockpit mod <verb>`) never pay to import the
-heavy reconcile/spawn modules.
-
-Subcommands:
-  watch                 long-running daemon (Textual TUI)
-  setup                 (re)install the cockpit mod into ~/.claude/settings.json
-  teardown              reverse setup's ~/.claude writes (run before brew uninstall)
-  new    [args]         create a worktree + workspace
-  close  [args]         queue a worktree + workspace teardown for the daemon
-  diff   [args]         open the cwd worktree's diff in cmux's viewer
-  nudge  [args]         manage nudge mutes
-  status                list parked repos and queued retries (read-only)
-  ports  [--all]        show who holds each port a repo declares (read-only)
-  broadcast <message>   send a line of text to every idle workspace
-  config inspect [args] print the effective (post-org-merge) config
-  config tickets [args] print the cwd repo's resolved ticket provider + scope
-
-Config-invoked shims — dispatched exactly like the above, but never typed:
-  mod <verb>            the cockpit mod's calls (stash/stop/state/footer/dir)
-  statusline, idle-pill, seed, starship
-                        retired; exit 0 so a pre-mod settings.json stays quiet
-"""
-
 from __future__ import annotations
 
+import importlib
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     import argparse
@@ -46,20 +20,23 @@ _SUBCOMMANDS = (
     "broadcast",
     "config",
 )
-
-# Called by the mod, a pre-mod settings.json, or a retired starship.toml, so
-# those spellings outlive any rename here. Kept out of `_SUBCOMMANDS` so the
-# usage line lists only what a human types; dispatch treats both tuples alike.
-_SHIM_SUBCOMMANDS = (
-    "mod",
-    "statusline",
-    "starship",
-    "idle-pill",
-    "seed",
-)
-# Until the next major release: the window between `brew upgrade` and the
-# migration that `watch`/`setup` run leaves the old statusLine and hooks live.
+# called by the mod, a pre-mod settings.json or a retired starship.toml, so they must outlive any rename
+_SHIM_SUBCOMMANDS = ("mod", "statusline", "starship", "idle-pill", "seed")
+# the window between `brew upgrade` and the migration `watch`/`setup` run leaves the old hooks live
 _RETIRED_SHIMS = ("statusline", "idle-pill", "seed", "starship")
+
+# subcommand -> module holding main(argv)
+_MODULES = {
+    "close": "cockpit.close",
+    "diff": "cockpit.diff",
+    "nudge": "cockpit.lib.nudge_cli",
+    "status": "cockpit.status",
+    "ports": "cockpit.ports_cmd",
+    "broadcast": "cockpit.broadcast",
+    "config": "cockpit.config_cmd",
+    "new": "cockpit.spawn",
+    "mod": "cockpit.mod_cmd",
+}
 
 
 def _usage() -> str:
@@ -71,11 +48,6 @@ def _usage() -> str:
 
 
 def parsers() -> dict[str, argparse.ArgumentParser | None]:
-    """Each subcommand's argparse parser, `None` where it takes no flags.
-
-    Read by `scripts/check_doc_cli_drift.py`. Imports every subcommand module,
-    so it stays off the dispatch path.
-    """
     from cockpit import broadcast, close, config_cmd, diff, mod_cmd, ports_cmd, spawn
     from cockpit import cockpit as daemon
     from cockpit.lib import nudge_cli
@@ -108,21 +80,14 @@ def main(argv: list[str] | None = None) -> int:
 
         print(f"cockpit {running_version()}")
         return 0
-    # Bare `cockpit` defaults to `watch` — the daemon TUI is the primary entry
-    # point; every other subcommand is a hook/render shim or one-off.
-    if not argv:
-        argv = ["watch"]
-    sub, rest = argv[0], argv[1:]
+    sub, rest = (argv[0], argv[1:]) if argv else ("watch", [])
 
-    # watch / setup share cockpit.cockpit's argparse (require_git/gh +
-    # preflight live there); translate the subcommand back to its flag.
     if sub in ("watch", "setup"):
         from cockpit.cockpit import main as daemon_main
 
         return daemon_main([f"--{sub}", *rest])
-
     if sub == "teardown":
-        # No argparse here, so an ignored `--help` would run the uninstall.
+        # no argparse here, so an ignored --help would run the uninstall
         if rest in (["-h"], ["--help"]):
             print("usage: cockpit teardown  (reverse setup's ~/.claude writes)")
             return 0
@@ -133,53 +98,10 @@ def main(argv: list[str] | None = None) -> int:
 
         teardown_claude_integration()
         return 0
-
     if sub in _RETIRED_SHIMS:
         return 0
-    if sub == "mod":
-        from cockpit.mod_cmd import main as mod_main
-
-        return mod_main(rest)
-
-    if sub == "close":
-        from cockpit.close import main as close_main
-
-        return close_main(rest)
-
-    if sub == "diff":
-        from cockpit.diff import main as diff_main
-
-        return diff_main(rest)
-
-    if sub == "nudge":
-        from cockpit.lib.nudge_cli import main as nudge_main
-
-        return nudge_main(rest)
-
-    if sub == "status":
-        from cockpit.status import main as status_main
-
-        return status_main(rest)
-
-    if sub == "ports":
-        from cockpit.ports_cmd import main as ports_main
-
-        return ports_main(rest)
-
-    if sub == "broadcast":
-        from cockpit.broadcast import main as broadcast_main
-
-        return broadcast_main(rest)
-
-    if sub == "config":
-        from cockpit.config_cmd import main as config_main
-
-        return config_main(rest)
-
-    if sub == "new":
-        from cockpit.spawn import main as spawn_main
-
-        return spawn_main(rest)
+    if sub in _MODULES:
+        return cast("int", importlib.import_module(_MODULES[sub]).main(rest))
 
     print(f"cockpit: unknown subcommand {sub!r}\n{_usage()}", file=sys.stderr)
     return 2

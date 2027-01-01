@@ -141,6 +141,12 @@ def test_fetch_issue_timeout_returns_none():
         assert gh.fetch_issue("#1", repo_nwo="o/r") is None
 
 
+def test_run_bounds_the_child_with_the_module_timeout():
+    with patch.object(gh.subprocess, "run", return_value=_run("")) as run:
+        gh._run(["issue", "view", "1"], None)
+    assert run.call_args.kwargs["timeout"] == gh._TIMEOUT
+
+
 def test_fetch_issue_unparseable_ref_no_network():
     with patch.object(gh.subprocess, "run") as run:
         assert gh.fetch_issue("not-a-ref", repo_nwo="o/r") is None
@@ -325,6 +331,16 @@ def test_gh_json_states_the_host_derived_from_the_repo_dir(tmp_path, monkeypatch
     with patch("cockpit.lib.github_issues.subprocess.run", return_value=done) as m:
         gh._gh_json(["issue", "view", "1"], repo_dir=str(tmp_path))
     assert m.call_args.kwargs["env"]["GH_HOST"] == "ghe.example.org"
+
+
+def test_issue_writes_state_the_host_derived_from_the_repo_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(gh, "origin_host", lambda _p: "ghe.example.org")
+    done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    with patch("cockpit.lib.github_issues.subprocess.run", return_value=done) as m:
+        assert gh.close_issue("#1", repo_nwo="o/r", repo_dir=str(tmp_path)) is True
+        assert m.call_args.kwargs["env"]["GH_HOST"] == "ghe.example.org"
+        assert gh.add_label("#1", "x", repo_nwo="o/r", repo_dir=str(tmp_path)) is True
+        assert m.call_args.kwargs["env"]["GH_HOST"] == "ghe.example.org"
 
 
 def test_gh_json_leaves_the_environment_alone_without_a_repo_dir():

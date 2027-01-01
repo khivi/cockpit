@@ -24,7 +24,7 @@ cmux resolves a branch to a PR by name alone, so it shows the first of several P
 - `lib/cmux_config.py` edits `~/.config/cmux/cmux.json` as text, because the file is JSONC and a `json` round-trip strips comments. A trailing `MARKER` comment owns the line, so `teardown` undoes only its own edit. A file already reading `false` is the user's: no marker. Skip any layout the edit cannot prove by re-parsing, and print a by-hand instruction.
 - The write is setup-only and gated on `is_cmux()`. **Do not** move it to `watch` startup, which would override a user who turned the row back on.
 
-cmux shows three card rows before "Show more". Cockpit drops `wip` while `rebase` or `merge` is in flight, because it restates that pill. **Do not** fix a buried pill by reordering `KIND_ORDER`.
+cmux shows three card rows before "Show more". Cockpit drops `wip` while `rebase` or `merge` is in flight, because it restates that pill. **Do not** fix a buried pill by reordering the kinds `pills.py::decide_pills` emits.
 
 ## Stacked PRs: one cmux group + one indented TUI row, derived from `PR.base`, never stored
 
@@ -39,7 +39,7 @@ cmux shows three card rows before "Show more". Cockpit drops `wip` while `rebase
 - `create_workspace_group` refuses only an empty ref list. Callers set their own floor.
 - A stack whose tip is snoozed joins the `snoozed` fold whole and stays out of `desired`, because groups do not nest. Key on the tip. Gate the divert on `folds is not None`, or a repo-scoped kick strands members. **Do not** use a position-based answer.
 
-The TUI indents from the flat cell `pr-base`: `stacks.py::stack_order` returns `(index, depth)` and `_stack_rows` sorts each chain under its tip. Nesting is one level. **Do not** restore the per-level cascade. Key by index, not branch, so a base cycle falls back to flat rows.
+The TUI indents from the flat cell `pr-base`: `stacks.py::stack_order` returns `(index, depth)` and `_chains` sorts each chain under its tip. Nesting is one level. **Do not** restore the per-level cascade. Key by index, not branch, so a base cycle falls back to flat rows.
 
 ## Reviews and snoozed PRs sink to the bottom: row bands + two trailing cmux folds
 
@@ -85,7 +85,7 @@ Whatever destroys the folds is still unidentified. **Do not** treat it as solved
 
 `sidebar_tag` is opt-in per repo, applied by one function, `git.py::tag_workspace_name`.
 
-- Expand `{repo}` once at load time (`config.py::expand_sidebar_tags`), right after the org merge, so an org can declare a tag and all five `repo_entry.get("sidebar_tag", "")` readers see it. **Do not** teach `tag_workspace_name` the token. The value is the repo's `name`, else path basename, as in `broadcast._repo_label`. Never persist it.
+- Expand `{repo}` once at load time (`config.py::expand_sidebar_tags`), right after the org merge, so an org can declare a tag and all five `repo_entry.get("sidebar_tag", "")` readers see it. **Do not** teach `tag_workspace_name` the token. The value is the repo's `name`, else path basename, as in `config.repo_label`. Never persist it.
 - Apply the tag in both naming halves, or a fresh workspace is renamed a tick later: `Worktree.sidebar_tag` for the daemon, `spawn.py`'s `ws_name` for `cockpit new`. **Do not** add a third naming site.
 - `spawn.py` resolves the tag after every routing hop, since routing rewrites `args.repo`. With no determined repo (`--cwd` alone), apply no tag. **Do not** fall back to `discover_repo()`.
 - Pass the tag only where `workspace_name` is read: the fast tick's rename pass, `cycle_all`, the orphan reap's `wt_by_name`, and the TUI's `_resolve_worktree`.

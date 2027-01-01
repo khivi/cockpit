@@ -491,3 +491,19 @@ async def test_a_cleanly_routed_inbox_shows_no_legend_at_all():
         await _open(app, {"acme": [_ticket("PE-1")]}, routes={"PE-1": ["widgets"]})
         await pilot.pause()
         assert not app.screen.query("#tk-legend")
+
+
+@pytest.mark.asyncio
+async def test_rebuild_with_a_cursor_row_that_vanished_does_not_raise():
+    """A refresh can filter the cursor's ticket out between rebuilds; the cursor
+    then has nothing to land on, and the rebuild must still finish."""
+    app = _Host()
+    async with app.run_test() as pilot:
+        await _open(app, {"acme": [_ticket("PE-1")]})
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, TicketsScreen)
+        screen._rebuild(cursor_key="acme\x00PE-gone")
+        await pilot.pause()
+        table = screen.query_one(DataTable)
+        assert table.row_count == 2  # header + PE-1; the lone org starts open

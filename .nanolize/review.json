@@ -7,6 +7,11 @@
       {
         "name": "pre-push",
         "argv": [
+          "fnox",
+          "exec",
+          "-P",
+          "nanolize",
+          "--",
           "pre-commit",
           "run",
           "--all-files",
@@ -19,6 +24,11 @@
       {
         "name": "pre-commit",
         "argv": [
+          "fnox",
+          "exec",
+          "-P",
+          "nanolize",
+          "--",
           "pre-commit",
           "run",
           "--all-files"
@@ -37,25 +47,44 @@
       "cockpit/mod/.claude-plugin/plugin.json",
       "cockpit/mod/hooks/hooks.json",
       "cockpit/mod/hooks/register.tsx",
-      "cockpit/mod/hooks/testkit.ts",
-      "cockpit/mod/hooks/commands-clash.test.ts",
-      "cockpit/mod/hooks/commands-turn.test.ts",
-      "cockpit/mod/hooks/commands.test.ts",
-      "cockpit/mod/hooks/commands-broadcast.test.ts",
-      "cockpit/mod/hooks/deliver-ask-expiry.test.ts",
-      "cockpit/mod/hooks/deliver-command.test.ts",
-      "cockpit/mod/hooks/deliver-expiry.test.ts",
-      "cockpit/mod/hooks/refresh.test.ts",
-      "cockpit/mod/hooks/render.test.ts",
-      "cockpit/mod/hooks/deliver-once.test.ts",
-      "cockpit/mod/hooks/deliver-inflight.test.ts",
-      "cockpit/mod/hooks/deliver-id.test.ts",
-      "cockpit/mod/hooks/deliver-surface.test.ts",
-      "cockpit/mod/hooks/deliver-seed.test.ts",
-      "cockpit/mod/hooks/deliver-submit.test.ts",
-      "cockpit/mod/hooks/headless.test.ts",
-      "cockpit/mod/hooks/timeout.test.ts",
-      "cockpit/mod/hooks/toasts.test.ts"
+      "cockpit/mod/hooks/testkit.ts"
+    ],
+    "installation_checks": [
+      {
+        "name": "install",
+        "argv": [
+          "{python}",
+          "-m",
+          "pip",
+          "install",
+          "--quiet",
+          "{repo}"
+        ],
+        "timeout": 600
+      },
+      {
+        "name": "smoke-cli",
+        "argv": [
+          "{python}",
+          "-P",
+          "-m",
+          "cockpit.cli",
+          "--help"
+        ],
+        "timeout": 60
+      },
+      {
+        "name": "smoke-mod",
+        "argv": [
+          "{python}",
+          "-P",
+          "-m",
+          "cockpit.cli",
+          "mod",
+          "--help"
+        ],
+        "timeout": 60
+      }
     ]
   },
   "post_delivery_checks": [

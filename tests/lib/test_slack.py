@@ -8,46 +8,46 @@ normalization that keeps the codename branch idempotent.
 
 from __future__ import annotations
 
-from cockpit.lib.slack import is_slack_url, slack_seed
+from cockpit.lib.slack import SLACK_URL_RE, slack_seed
 
 _ARCHIVES = "https://acme.slack.com/archives/C0123ABC/p1700000000123456"
 _CLIENT = "https://app.slack.com/client/T01234567/C0123ABC"
 
 
-# ── is_slack_url ───────────────────────────────────────────────────────────
+# ── SLACK_URL_RE ───────────────────────────────────────────────────────────
 
 
 def test_archives_permalink_recognized():
-    assert is_slack_url(_ARCHIVES)
+    assert SLACK_URL_RE.match(_ARCHIVES)
 
 
 def test_archives_permalink_with_query_recognized():
-    assert is_slack_url(_ARCHIVES + "?thread_ts=1700000000.123456&cid=C0123ABC")
+    assert SLACK_URL_RE.match(_ARCHIVES + "?thread_ts=1700000000.123456&cid=C0123ABC")
 
 
 def test_client_deep_link_recognized():
-    assert is_slack_url(_CLIENT)
+    assert SLACK_URL_RE.match(_CLIENT)
 
 
 def test_client_thread_deep_link_recognized():
-    assert is_slack_url(_CLIENT + "/thread/C0123ABC-1700000000.123456")
+    assert SLACK_URL_RE.match(_CLIENT + "/thread/C0123ABC-1700000000.123456")
 
 
 def test_http_scheme_also_recognized():
-    assert is_slack_url(_ARCHIVES.replace("https://", "http://"))
+    assert SLACK_URL_RE.match(_ARCHIVES.replace("https://", "http://"))
 
 
 def test_plain_branch_name_not_a_url():
-    assert not is_slack_url("khivi/slack-feature")
+    assert not SLACK_URL_RE.match("khivi/slack-feature")
 
 
 def test_non_slack_https_url_not_recognized():
-    assert not is_slack_url("https://github.com/owner/repo/pull/42")
+    assert not SLACK_URL_RE.match("https://github.com/owner/repo/pull/42")
 
 
 def test_slack_homepage_without_message_not_recognized():
     # The marketing/homepage URL carries no thread identity — not a source.
-    assert not is_slack_url("https://acme.slack.com/")
+    assert not SLACK_URL_RE.match("https://acme.slack.com/")
 
 
 # ── slack_seed (stable identity) ───────────────────────────────────────────

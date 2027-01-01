@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -1386,24 +1387,27 @@ def _inbox_ticket(tid="PE-412", **over) -> dict:
     return ticket
 
 
+def _inbox_on_disk(json_cache, bucket):
+    return json.loads((json_cache / f"{bucket}__tickets.json").read_text())["tickets"]
+
+
 def test_ticket_inbox_round_trips(json_cache):
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket()])
-    assert [t["id"] for t in cache_mod.read_ticket_inbox("acme")] == ["PE-412"]
+    assert [t["id"] for t in _inbox_on_disk(json_cache, "acme")] == ["PE-412"]
 
 
 def test_ticket_inbox_write_replaces_rather_than_appends(json_cache):
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1")])
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-2")])
-    assert [t["id"] for t in cache_mod.read_ticket_inbox("acme")] == ["PE-2"]
+    assert [t["id"] for t in _inbox_on_disk(json_cache, "acme")] == ["PE-2"]
+
+
+def test_loading_a_corrupt_inbox_is_empty_not_a_crash(json_cache):
+    (json_cache / "acme__tickets.json").write_text("{not json")
+    assert cache_mod.load_ticket_inboxes() == {}
 
 
 def test_reading_a_missing_inbox_is_empty(json_cache):
-    assert cache_mod.read_ticket_inbox("nobody") == []
-
-
-def test_reading_a_corrupt_inbox_is_empty_not_a_crash(json_cache):
-    (json_cache / "acme__tickets.json").write_text("{not json")
-    assert cache_mod.read_ticket_inbox("acme") == []
     assert cache_mod.load_ticket_inboxes() == {}
 
 
@@ -1427,14 +1431,14 @@ def test_stamp_in_flight_writes_both_values(json_cache):
     advertising work already underway."""
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1"), _inbox_ticket("PE-2")])
     cache_mod.stamp_inbox_in_flight({"pe-1"})
-    got = {t["id"]: t["in_flight"] for t in cache_mod.read_ticket_inbox("acme")}
+    got = {t["id"]: t["in_flight"] for t in _inbox_on_disk(json_cache, "acme")}
     assert got == {"PE-1": True, "PE-2": False}
 
 
 def test_stamp_in_flight_clears_a_stale_true(json_cache):
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1", in_flight=True)])
     cache_mod.stamp_inbox_in_flight(set())
-    assert cache_mod.read_ticket_inbox("acme")[0]["in_flight"] is False
+    assert _inbox_on_disk(json_cache, "acme")[0]["in_flight"] is False
 
 
 def test_stamp_in_flight_spans_every_bucket(json_cache):
@@ -1442,14 +1446,14 @@ def test_stamp_in_flight_spans_every_bucket(json_cache):
     cache_mod.write_ticket_inbox("widgets-co", [_inbox_ticket("WID-2")])
     cache_mod.stamp_inbox_in_flight({"pe-1", "wid-2"})
     for bucket in ("acme", "widgets-co"):
-        assert cache_mod.read_ticket_inbox(bucket)[0]["in_flight"] is True
+        assert _inbox_on_disk(json_cache, bucket)[0]["in_flight"] is True
 
 
 def test_stamp_in_flight_survives_a_corrupt_payload(json_cache):
     (json_cache / "broken__tickets.json").write_text("{not json")
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1")])
     cache_mod.stamp_inbox_in_flight({"pe-1"})
-    assert cache_mod.read_ticket_inbox("acme")[0]["in_flight"] is True
+    assert _inbox_on_disk(json_cache, "acme")[0]["in_flight"] is True
 
 
 def test_delivered_ticket_ids_reads_the_pr_snapshots(json_cache):
@@ -1585,7 +1589,7 @@ def test_stamp_in_flight_skips_a_malformed_inbox_and_stamps_the_rest(json_cache)
     bad.write_text(json.dumps({"tickets": None}))
     cache_mod.write_ticket_inbox("acme", [_inbox_ticket("PE-1")])
     cache_mod.stamp_inbox_in_flight({"pe-1"})
-    assert cache_mod.read_ticket_inbox("acme")[0]["in_flight"] is True
+    assert _inbox_on_disk(json_cache, "acme")[0]["in_flight"] is True
     assert json.loads(bad.read_text()) == {"tickets": None}
 
 

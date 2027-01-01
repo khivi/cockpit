@@ -70,12 +70,13 @@ def stash(sid: str, data: dict) -> None:
     model = data.get("model")
     if isinstance(model, str) and _model_name(model):
         put("model", _model_name(model))
-    mode = data.get("permission_mode")
-    if isinstance(mode, str) and mode:
-        put("permission-mode", mode)
-    transcript = data.get("transcript_path")
-    if isinstance(transcript, str) and transcript:
-        put("transcript-path", transcript)
+    for key, stem in (
+        ("permission_mode", "permission-mode"),
+        ("transcript_path", "transcript-path"),
+    ):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            put(stem, value)
     usage = data.get("usage")
     if not isinstance(usage, dict):
         return
@@ -101,7 +102,7 @@ def stash(sid: str, data: dict) -> None:
             w = by_kind.get(kind)
             resets = w.get("resetsAt") if w else None
             if w and resets not in (None, ""):
-                fields += [str(int(round(w["percentUsed"]))), str(resets)]
+                fields += [str(round(w["percentUsed"])), str(resets)]
             else:
                 fields += ["-", "-"]
         if fields != ["-"] * 4:

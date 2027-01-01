@@ -314,7 +314,7 @@ def test_linear_narrow_returns_a_nonempty_ordered_subset_asked_with_its_own_key(
     with (
         patch.dict("os.environ", env, clear=True),
         patch(
-            "cockpit.lib.tickets.fetch_ticket_project",
+            "cockpit.lib.linear.fetch_ticket_project",
             side_effect=lambda _ref, api_key: answers[api_key],
         ),
     ):
@@ -340,10 +340,10 @@ def test_trello_narrow_returns_a_nonempty_ordered_subset_on_the_cards_board(case
     with (
         patch.dict("os.environ", env, clear=True),
         patch(
-            "cockpit.lib.tickets.fetch_card_board",
+            "cockpit.lib.trello.fetch_card_board",
             side_effect=lambda _s, key, token: boards_by_key[key],
         ),
-        patch("cockpit.lib.tickets.fetch_card_labels", return_value=labels),
+        patch("cockpit.lib.trello.fetch_card_labels", return_value=labels),
     ):
         out = tickets._narrow_candidates("https://trello.com/c/aB3dZ9", repos, cfg)
     assert out
