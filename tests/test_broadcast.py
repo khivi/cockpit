@@ -639,3 +639,13 @@ def test_worktree_lists_a_busy_session_as_skipped_without_the_mod(
     assert "queued until idle" not in out
     assert "mid-turn (1): workspace:a" in out
     assert not deliver.all_entries()
+
+
+def test_no_backend_binary_on_path_exits_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert broadcast.main(["/compact", "--dry"]) == 1
+
+    cap = capsys.readouterr()
+    assert cap.err.startswith("cockpit broadcast: workspace backend unavailable:")
+    assert cap.out == ""

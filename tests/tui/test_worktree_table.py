@@ -1497,9 +1497,11 @@ def test_wait_column_shows_the_latest_answer_when_nothing_waits(
     got = row_tooltips(wt, "none", payload=None, show_tickets=False)[_col(_WAIT_ICON)]
     if tip is None:
         assert got is None
+    elif wait:
+        assert got == "Waiting on your answer to a question"
     else:
         assert got.startswith(tip)
-        assert got.endswith("Merged #31.") or wait
+        assert got.endswith("Merged #31.")
 
 
 @pytest.mark.covers("table.held-glyph~1")

@@ -276,6 +276,18 @@ def test_active_ids_ignores_branches_with_no_ticket_and_empty_ids():
     assert active_ids(["main", "khivi/no-ticket", ""], ["", ""]) == set()
 
 
+def test_active_ids_accepts_iterators_and_ignores_none():
+    from typing import cast
+
+    from cockpit.orchestrators.ticket_inbox import active_ids
+
+    got = active_ids(
+        iter(["khivi/abc-5-x", "khivi/ABC-5-y"]),
+        cast("list[str]", iter(["abc-5", None, ""])),
+    )
+    assert got == {"abc-5"}
+
+
 # ── the done-state filter ───────────────────────────────────────────────────
 
 
