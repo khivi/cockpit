@@ -541,6 +541,7 @@ def test_restore_trailing_folds_failed_read_writes_nothing(world):
     assert world.sidebar.snapshot() == before
 
 
+@pytest.mark.covers("folds.restore-idle~1")
 @PROPERTY_SETTINGS
 @given(restore_worlds())
 def test_restore_trailing_folds_without_records_makes_no_cmux_call(world):

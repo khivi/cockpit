@@ -402,21 +402,11 @@ def test_branch_label_is_a_bounded_slug_empty_only_without_a_letter_or_digit(
     assert len(label) <= 30
     rest = branch[len(prefix) :] if prefix and branch.startswith(prefix) else branch
     assert (label != "") == any(c in _alnum for c in rest)
-
-
-@given(_prefixes)
-def test_branch_label_of_a_detached_worktree_is_empty(prefix):
-    assert branch_label("", prefix) == ""
+    assert branch_label("", prefix) == ""  # a detached worktree has no branch
 
 
 _tags = st.text(max_size=6)
 _ws_names = st.text(min_size=1, max_size=20)
-
-
-@given(_ws_names, _tags)
-def test_empty_tag_or_name_leaves_the_name_unchanged(name, tag):
-    assert tag_workspace_name(name, "") == name
-    assert tag_workspace_name("", tag) == ""
 
 
 @pytest.mark.covers("sidebar-tag.separator~1")
@@ -492,6 +482,7 @@ _filler = st.text(
 ).filter(lambda t: not t.lstrip().lower().startswith(("linear:", "jira:")))
 
 
+@pytest.mark.covers("tickets.footer-anchored~1")
 @pytest.mark.parametrize(
     ("parse", "prefix"),
     [(parse_linear_footers, "Linear:"), (parse_jira_footers, "Jira:")],

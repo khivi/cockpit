@@ -37,6 +37,7 @@ def _cmp(a: tuple, b: tuple) -> int:
     return int(a > b) - int(a < b)
 
 
+@pytest.mark.covers("gh.pr-rank-twin~1")
 @given(_prs(), _prs())
 def test_live_and_cached_rank_order_any_two_prs_alike(a, b):
     """gh.py's `_pr_rank` is "the live-PR twin of `cache._pr_payload_rank`"."""
@@ -89,12 +90,6 @@ def _ids(suites):
     return [s["id"] for s in suites]
 
 
-@given(_suite_lists())
-def test_result_is_an_order_preserving_subset(suites):
-    kept = _ids(_current_check_suites(suites))
-    assert kept == [i for i in _ids(suites) if i in kept]
-
-
 @pytest.mark.covers("gh.ci-superseded-run~1")
 @given(_suite_lists())
 def test_a_suite_with_no_workflow_run_is_always_current(suites):
@@ -143,16 +138,3 @@ def test_workflows_and_events_do_not_supersede_each_other(suites):
         assert {s["id"] for s in group} & kept == set(
             _ids(_current_check_suites(group))
         )
-
-
-@pytest.mark.parametrize("workflow", [None, 1])
-def test_equal_run_numbers_are_both_current(workflow):
-    def wf():
-        return (
-            None
-            if workflow is None
-            else {"runNumber": 3, "event": "push", "workflow": {"databaseId": workflow}}
-        )
-
-    suites = [{"conclusion": "SUCCESS", "workflowRun": wf()} for _ in range(2)]
-    assert _current_check_suites(suites) == suites

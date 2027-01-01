@@ -42,6 +42,7 @@ def pr_lists(draw: st.DrawFn) -> list[PR]:
     ]
 
 
+@pytest.mark.covers("stacks.chains~1")
 @given(pr_lists())
 def test_find_stacks_chains_are_well_formed(prs: list[PR]) -> None:
     live: dict[str, PR] = {}
@@ -67,6 +68,7 @@ def test_find_stacks_chains_are_well_formed(prs: list[PR]) -> None:
     assert len(claimed) == len(set(claimed))
 
 
+@pytest.mark.covers("stacks.chains~1")
 @given(st.permutations(range(1, 6)), st.integers(2, 5))
 def test_find_stacks_linear_chain_in_order(order: list[int], size: int) -> None:
     branches = [f"b{i}" for i in range(size)]
@@ -86,6 +88,7 @@ def graphs(draw: st.DrawFn) -> tuple[list[str], dict[str, str]]:
     return branches, bases
 
 
+@pytest.mark.covers("stacks.order~1")
 @given(graphs())
 def test_stack_order_is_permutation_with_one_level(
     graph: tuple[list[str], dict[str, str]],
@@ -110,6 +113,7 @@ def test_stack_order_line_is_tip_first_and_flat(k: int, rnd) -> None:
     assert sorted(out[1:]) == [(j, 1) for j in range(k - 1)]
 
 
+@pytest.mark.covers("stacks.order~1")
 @given(graphs())
 def test_stack_order_unstacked_keep_original_order(
     graph: tuple[list[str], dict[str, str]],
@@ -127,6 +131,7 @@ def test_stack_order_unstacked_keep_original_order(
     assert all(d == 0 for i, d in out if i in alone)
 
 
+@pytest.mark.covers("stacks.cycle~1")
 @given(st.integers(2, 5))
 def test_stack_order_base_cycle_falls_back_flat(k: int) -> None:
     branches = [f"b{i}" for i in range(k)]

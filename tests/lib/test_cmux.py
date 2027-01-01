@@ -1656,6 +1656,7 @@ def test_create_workspace_group_keeps_a_dedicated_workspace_as_the_header():
     assert {"workspace:1", "workspace:2"} <= set(group.members)
 
 
+@pytest.mark.covers("stacks.anchor-dir~1")
 def test_create_workspace_group_skips_the_fold_when_the_anchor_dir_is_unusable(
     tmp_path, capsys
 ):

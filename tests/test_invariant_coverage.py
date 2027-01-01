@@ -50,7 +50,7 @@ WAIVED_PER_FILE = {
 # volume, and deleting it is the gate working. The pin only falls — tag or
 # delete an orphan and lower it; a new test claims a bullet instead of raising
 # it. At 0 the rule is repo-wide.
-ORPHAN_COUNT = 2074
+ORPHAN_COUNT = 2061
 
 
 def _spec_bullets() -> tuple[dict[str, int], dict[str, str]]:

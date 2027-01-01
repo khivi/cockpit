@@ -29,6 +29,8 @@
   duplicate that is closed, `_one_pr_per_branch` resolves the branch to
   exactly one PR. That PR is the OPEN one, in either input order. OPEN wins
   before `updated_at` and number.
+- [gh.pr-rank-twin~1] The live PR rank and the cached snapshot rank order any
+  two PRs the same way.
 - [pr-list.one-per-branch~2] Given a merged snapshot and a live snapshot that
   share one branch in one repo, the on-disk prune drops the superseded loser.
   It keeps the winner. A snapshot under the same branch name in another repo
