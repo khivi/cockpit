@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 from typing import TypeGuard
@@ -216,13 +217,46 @@ def test_waiver_drift_flags_growth_in_one_file_offset_by_another():
     assert grown == {"new.md": (1, 0)}
 
 
+def _added_test_defs() -> set[tuple[str, str]]:
+    """`(path, name)` of each test whose `def` line this branch adds, against
+    `origin/main` when the ref exists, plus uncommitted and untracked files.
+    Empty when git cannot answer."""
+    added: set[tuple[str, str]] = set()
+
+    def git(*args: str) -> str:
+        r = subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True
+        )
+        return r.stdout if r.returncode == 0 else ""
+
+    def_re = re.compile(r"^\+\s*(?:async\s+)?def\s+(test\w*)")
+    for diff in (git("diff", "-U0", "origin/main...HEAD"), git("diff", "-U0", "HEAD")):
+        path = ""
+        for line in diff.splitlines():
+            if line.startswith("+++ "):
+                path = line[6:] if line.startswith("+++ b/") else ""
+            elif path and (m := def_re.match(line)):
+                added.add((path, m.group(1)))
+    for path in git("ls-files", "--others", "--exclude-standard", "tests").split():
+        for line in (REPO_ROOT / path).read_text(encoding="utf-8").splitlines():
+            if m := def_re.match("+" + line):
+                added.add((path, m.group(1)))
+    return added
+
+
 def test_orphan_tests_only_shrink():
     orphans = _orphans()
-    assert len(orphans) <= ORPHAN_COUNT, (
-        f"{len(orphans) - ORPHAN_COUNT} new test(s) claim no spec bullet. "
-        "Add the bullet to specs/ and mark the test covers('<id>~<rev>'); "
-        "do not raise ORPHAN_COUNT."
-    )
+    if len(orphans) > ORPHAN_COUNT:
+        added = _added_test_defs()
+        suspects = [
+            o for o in orphans if (o.split("::")[0], o.split("::")[-1]) in added
+        ]
+        pytest.fail(
+            f"{len(orphans) - ORPHAN_COUNT} new test(s) claim no spec bullet. "
+            "Add the bullet to specs/ and mark the test covers('<id>~<rev>'); "
+            "do not raise ORPHAN_COUNT. Unmarked tests this branch adds:\n  "
+            + "\n  ".join(suspects or ["(none found)"])
+        )
     assert (
         len(orphans) == ORPHAN_COUNT
     ), f"orphans fell to {len(orphans)}: lower ORPHAN_COUNT to match"

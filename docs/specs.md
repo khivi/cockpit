@@ -98,10 +98,11 @@ both adopt paths refuse a young worktree. None proves the bullet alone.
 
 ## Orphan tests
 
-The gate counts tests that claim no bullet. Once a file's
-specs are written, an orphan in it has two outcomes. It proves a promise, so it
-gets a bullet and a marker. Or it proves nothing the spec cares about, so you
-delete it. Either way, lower `ORPHAN_COUNT` in the same change.
+The gate counts tests that claim no bullet against `ORPHAN_COUNT` in
+`tests/test_invariant_coverage.py`. Once a file's specs are written, an orphan
+in it has two outcomes. It proves a promise, so it gets a bullet and a marker.
+Or it proves nothing the spec cares about, so you delete it. Either way, lower
+`ORPHAN_COUNT` in the same change.
 
 ## Changing or retiring one
 
